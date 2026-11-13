@@ -1059,11 +1059,17 @@ A `wifi` grant reaches the board's one radio:
 /dev/wifi/
   status  (r)  link state, one line
   scan    (r)  results of the last scan, then EOF
+  networks (r) the same scan with each network's security, then EOF
+  rssi    (r)  signal of the current link in dBm, one line
   ctl     (w)  scan | connect <ssid> [pass] | disconnect | ap_start | ap_stop
 ```
 
 There is no per-resource identity in the path — a device has one radio — so
-`readdir /dev/wifi` always lists the same three entries.
+`readdir /dev/wifi` lists the nodes the backing serves. ESP-IDF serves all
+five; NuttX serves `status`, `scan` and `ctl`, and `open` of `networks` or
+`rssi` answers `-ENOENT` there.
+A wapp holds at most 8 descriptors across the nodes on ESP-IDF and 4 on
+NuttX; one more answers `-EMFILE`.
 
 - **`status`** reports one line, re-arming on a fresh `read` whenever the state
   changes (the same per-descriptor latch `gpio`'s `value` uses):
@@ -1075,9 +1081,20 @@ There is no per-resource identity in the path — a device has one radio — so
 - **`scan`**, after `write "scan"` on `ctl`, streams the result as one
   `<ssid> <bssid> <rssi>` line per visible AP, then EOF. A `read` before any
   scan has run on that descriptor also returns EOF.
+- **`networks`** streams the same networks as `scan`, in the same order, as
+  `<ssid> <bssid> <rssi> <security>` lines, then EOF. `<security>` is `open`
+  for an open network and `secured` for every other mode, Enhanced Open
+  included. A scan replaces both results. A `read` before any scan returns EOF.
+- **`rssi`** reads the signal level of the station link in dBm, such as `-61`,
+  once per descriptor and then EOF; a new `open` reads the current level. The
+  driver reads it from the association when the descriptor is read, and polls
+  nothing. It reads EOF at once while the radio is not associated as a
+  station.
 - **`ctl`** takes one command per write, at most 159 bytes; a longer write
   answers `-EINVAL`:
-  - `scan` — runs a blocking scan; the result appears on `scan`.
+  - `scan` — runs a blocking scan; the result appears on `scan` and
+    `networks`. A failed scan answers `-EIO` and leaves no result: both read
+    EOF until a scan succeeds.
   - `connect <ssid> [pass]` — stores the credentials as the live intent and
     associates. An empty `pass` configures an open network. An `<ssid>` that
     starts with `"` runs to the next unescaped `"`, may hold spaces, and uses

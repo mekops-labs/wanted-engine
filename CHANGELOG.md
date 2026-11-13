@@ -4,6 +4,13 @@ Changelog
 Unreleased
 ----------
 
+### Added
+
+- `/dev/wifi/networks` lists the last scan with each network's security,
+  `open` or `secured`. ESP-IDF only.
+- `/dev/wifi/rssi` reads the signal level of the station link in dBm, at the
+  moment of the read. ESP-IDF only.
+
 ### Fixed
 
 - A Sheriff submodule bump or new tag rebuilds the bundled Sheriff wasm. A

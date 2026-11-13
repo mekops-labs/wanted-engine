@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* ESP-IDF WiFi driver: /dev/wifi/{status,scan,ctl}. The driver owns
- * reconnection and derives AP credentials from the hardware serial, so none
- * crosses the wapp boundary. */
+/* ESP-IDF WiFi driver: /dev/wifi/{status,scan,networks,rssi,ctl}. The driver
+ * owns reconnection and derives AP credentials from the hardware serial, so
+ * none crosses the wapp boundary. */
 
 #include <errno.h>
 #include <stdbool.h>
@@ -34,7 +34,7 @@
 
 static const char id[] = {'W', 'i', 'f', 'i'};
 
-#define WIFI_MAX_FDS 4   /* concurrent opens across status/scan/ctl */
+#define WIFI_MAX_FDS 8   /* concurrent opens across all nodes */
 #define WIFI_SSID_MAX 33 /* 32 + NUL */
 #define WIFI_PASS_MAX 64 /* 63 + NUL */
 #define WIFI_CMD_MAX 160 /* longest accepted command line */
@@ -43,6 +43,8 @@ static const char id[] = {'W', 'i', 'f', 'i'};
 #define WIFI_NODE_STATUS 1
 #define WIFI_NODE_SCAN 2
 #define WIFI_NODE_CTL 3
+#define WIFI_NODE_NETWORKS 4
+#define WIFI_NODE_RSSI 5
 
 /* AP credentials never come from a wapp. SSID: "wanted-" plus the low 24 bits
  * of the serial in hex. Passphrase: the first 8 hex digits of
@@ -64,18 +66,19 @@ struct wifi_fd_t {
      * state changes — g_wifiGen bumps on every such change, so comparing
      * against the last-seen value is the whole check. */
     uint32_t seenGen;
-    size_t scan_off; /* this descriptor's read position in g_scanBuf */
+    size_t scan_off; /* this descriptor's read position in g_netsBuf */
+    bool rssiRead;   /* the one line of an rssi descriptor was read */
 };
 
 struct vfs_driver_ctx_t {
     struct wifi_fd_t fds[WIFI_MAX_FDS];
 };
 
-/* Scan results are module-level, like every other radio state here: `ctl`
- * (which triggers a scan) and `scan` (which reads it) are different
- * descriptors, so the result cannot live on either one's own fd. */
-static char *g_scanBuf;
-static size_t g_scanLen;
+/* The last scan is module-level: `ctl` triggers it and `scan`/`networks` read
+ * it on other descriptors. One text holds it; `scan` leaves out the security.
+ */
+static char *g_netsBuf;
+static size_t g_netsLen;
 
 /* Module-level, not per-descriptor: a fire-and-forget wapp raises a link or an
  * AP and exits, and the link must survive it. */
@@ -236,9 +239,15 @@ static bool wifiEnsureStarted(void) {
     return true;
 }
 
-/* Run a blocking scan and return its results as one malloc'd text block of
- * "<ssid> <bssid> <rssi>\n" lines (caller owns it). NULL on failure. */
-static char *scanCollect(void) {
+/* Every mode but an open network reads secured, Enhanced Open included. */
+static const char *securityWord(wifi_auth_mode_t mode) {
+    return mode == WIFI_AUTH_OPEN ? WIFI_CTL_SECURITY_OPEN
+                                  : WIFI_CTL_SECURITY_SECURED;
+}
+
+/* Run a blocking scan. On success `*out` is a malloc'd array of `*num`
+ * records (NULL when none) that the caller owns. */
+static bool scanRecords(wifi_ap_record_t **out, uint16_t *num) {
     wifi_scan_config_t scanCfg;
     memset(&scanCfg, 0, sizeof(scanCfg));
     scanCfg.show_hidden = true;
@@ -246,57 +255,77 @@ static char *scanCollect(void) {
     esp_err_t startErr = esp_wifi_scan_start(&scanCfg, true);
     ESP_LOGI(TAG, "scan_start -> %s", esp_err_to_name(startErr));
     if (startErr != ESP_OK)
-        return NULL;
+        return false;
 
-    uint16_t num = 0;
-    esp_err_t numErr = esp_wifi_scan_get_ap_num(&num);
+    uint16_t count = 0;
+    esp_err_t numErr = esp_wifi_scan_get_ap_num(&count);
     ESP_LOGI(TAG, "scan_get_ap_num -> %s num=%u", esp_err_to_name(numErr),
-             (unsigned)num);
+             (unsigned)count);
     if (numErr != ESP_OK)
-        return NULL;
+        return false;
 
     wifi_ap_record_t *records = NULL;
-    if (num > 0) {
-        records = (wifi_ap_record_t *)WantedMalloc(sizeof(*records) * num);
+    if (count > 0) {
+        records = (wifi_ap_record_t *)WantedMalloc(sizeof(*records) * count);
         if (records == NULL)
-            return NULL;
-        uint16_t got = num;
+            return false;
+        uint16_t got = count;
         if (esp_wifi_scan_get_ap_records(&got, records) != ESP_OK) {
             WantedFree(records);
-            return NULL;
+            return false;
         }
-        num = got;
+        count = got;
     }
+    *out = records;
+    *num = count;
+    return true;
+}
 
+/* Render the records as one malloc'd text block, a line per network with
+ * its security word. NULL on out of memory. */
+static char *scanRender(const wifi_ap_record_t *records, uint16_t num) {
     char line[WIFI_SSID_MAX + 64];
     size_t total = 1; /* trailing NUL */
     for (uint16_t i = 0; i < num; i++) {
-        int n = snprintf(
-            line, sizeof(line), "%s %02x:%02x:%02x:%02x:%02x:%02x %d\n",
-            (const char *)records[i].ssid, records[i].bssid[0],
-            records[i].bssid[1], records[i].bssid[2], records[i].bssid[3],
-            records[i].bssid[4], records[i].bssid[5], (int)records[i].rssi);
+        int n = WifiCtlFormatNetwork(
+            line, sizeof(line), (const char *)records[i].ssid, records[i].bssid,
+            (int)records[i].rssi, securityWord(records[i].authmode));
         if (n > 0)
             total += (size_t)n;
     }
 
     char *out = (char *)WantedMalloc(total);
-    if (out != NULL) {
-        size_t off = 0;
-        for (uint16_t i = 0; i < num; i++) {
-            int n = snprintf(
-                out + off, total - off, "%s %02x:%02x:%02x:%02x:%02x:%02x %d\n",
-                (const char *)records[i].ssid, records[i].bssid[0],
-                records[i].bssid[1], records[i].bssid[2], records[i].bssid[3],
-                records[i].bssid[4], records[i].bssid[5], (int)records[i].rssi);
-            if (n > 0)
-                off += (size_t)n;
-        }
-        out[off] = '\0';
+    if (out == NULL)
+        return NULL;
+    size_t off = 0;
+    for (uint16_t i = 0; i < num; i++) {
+        int n = WifiCtlFormatNetwork(out + off, total - off,
+                                     (const char *)records[i].ssid,
+                                     records[i].bssid, (int)records[i].rssi,
+                                     securityWord(records[i].authmode));
+        if (n > 0)
+            off += (size_t)n;
     }
-
-    WantedFree(records);
+    out[off] = '\0';
     return out;
+}
+
+/* Run a scan and store it. A failed scan leaves none: `scan` and `networks`
+ * read EOF until the next one succeeds. */
+static int scanStore(void) {
+    WantedFree(g_netsBuf);
+    g_netsBuf = NULL;
+    g_netsLen = 0;
+    wifi_ap_record_t *records = NULL;
+    uint16_t num = 0;
+    if (!scanRecords(&records, &num))
+        return -EIO;
+    g_netsBuf = scanRender(records, num);
+    WantedFree(records);
+    if (g_netsBuf == NULL)
+        return -EIO;
+    g_netsLen = strlen(g_netsBuf);
+    return 0;
 }
 
 /* Store the target AP and start an asynchronous association. The event
@@ -348,38 +377,29 @@ static void stopStation(void) {
  * any network's name: a boot log travels, and the answer a bring-up needs is
  * whether the radio can see the target at all. */
 static void reportVisibility(const char *ssid) {
-    char *aps = scanCollect();
-    if (aps == NULL) {
+    wifi_ap_record_t *records = NULL;
+    uint16_t num = 0;
+    if (!scanRecords(&records, &num)) {
         ESP_LOGW(TAG, "bringup: scan failed");
         return;
     }
 
-    size_t count = 0;
-    for (const char *p = aps; *p != '\0'; p++) {
-        if (*p == '\n')
-            count++;
-    }
-
     bool found = false;
-    size_t len = strlen(ssid);
-    for (const char *line = aps; line != NULL && *line != '\0';) {
-        if (strncmp(line, ssid, len) == 0 && line[len] == ' ') {
-            found = true;
-            break;
-        }
-        line = strchr(line, '\n');
-        if (line != NULL)
-            line++;
-    }
+    for (uint16_t i = 0; i < num && !found; i++)
+        found = strcmp((const char *)records[i].ssid, ssid) == 0;
 
-    ESP_LOGI(TAG, "bringup: %u APs visible, target present: %s",
-             (unsigned)count, found ? "yes" : "no");
+    ESP_LOGI(TAG, "bringup: %u APs visible, target present: %s", (unsigned)num,
+             found ? "yes" : "no");
     /* Only when the target is missing, and only then: the operator needs to see
      * what the radio can reach — a 5 GHz-only SSID is invisible here, and the
      * failure otherwise looks identical to a wrong passphrase. */
-    if (!found)
-        ESP_LOGI(TAG, "bringup: visible:\n%s", aps);
-    WantedFree(aps);
+    for (uint16_t i = 0; i < num && !found; i++) {
+        char line[WIFI_SSID_MAX + 64];
+        WifiCtlFormatNetwork(line, sizeof(line), (const char *)records[i].ssid,
+                             records[i].bssid, (int)records[i].rssi, NULL);
+        ESP_LOGI(TAG, "bringup: visible: %s", line);
+    }
+    WantedFree(records);
 }
 
 int EspWifiBringup(const char *ssid, const char *pass, int timeoutSec) {
@@ -499,6 +519,10 @@ static int resolve(const char *path, uint8_t *node) {
         *node = WIFI_NODE_SCAN;
     else if (strcmp(p, "ctl") == 0)
         *node = WIFI_NODE_CTL;
+    else if (strcmp(p, "networks") == 0)
+        *node = WIFI_NODE_NETWORKS;
+    else if (strcmp(p, "rssi") == 0)
+        *node = WIFI_NODE_RSSI;
     else
         return -ENOENT;
     return 0;
@@ -550,8 +574,8 @@ vfs_driver_t *VfsWifiInit(const wapp_t *wapp, const char *options) {
 }
 
 static int _Destroy(struct vfs_driver_t *d) {
-    /* g_scanBuf is module-level, like the connection state — it outlives this
-     * driver instance and is freed only when a fresh scan replaces it. */
+    /* The scan text is module-level, like the connection state: it outlives
+     * this driver instance and is freed only when a fresh scan replaces it. */
     WantedFree(d->ctx);
     WantedFree(d);
     return 0;
@@ -619,13 +643,36 @@ static int _Read(vfs_driver_ctx_t d, int fd, void *buf, size_t nbyte) {
     if (f->node == WIFI_NODE_CTL)
         return -EPERM; /* write-only */
 
-    if (f->node == WIFI_NODE_SCAN) {
-        if (g_scanBuf == NULL || f->scan_off >= g_scanLen)
+    if (f->node == WIFI_NODE_NETWORKS) {
+        if (g_netsBuf == NULL || f->scan_off >= g_netsLen)
             return 0; /* no scan run yet, or this descriptor drained it */
-        size_t left = g_scanLen - f->scan_off;
+        size_t left = g_netsLen - f->scan_off;
         size_t n = (nbyte < left) ? nbyte : left;
-        memcpy(buf, g_scanBuf + f->scan_off, n);
+        memcpy(buf, g_netsBuf + f->scan_off, n);
         f->scan_off += n;
+        return (int)n;
+    }
+
+    if (f->node == WIFI_NODE_SCAN) {
+        if (g_netsBuf == NULL)
+            return 0;
+        return (int)WifiCtlScanFromNetworks(g_netsBuf, g_netsLen, &f->scan_off,
+                                            (char *)buf, nbyte);
+    }
+
+    if (f->node == WIFI_NODE_RSSI) {
+        /* Read once, from the association record: no reader, no polling. */
+        wifi_ap_record_t ap;
+        if (f->rssiRead || !g_wifiConnected || g_apMode ||
+            esp_wifi_sta_get_ap_info(&ap) != ESP_OK)
+            return 0;
+        char line[16];
+        int len = snprintf(line, sizeof(line), "%d\n", (int)ap.rssi);
+        size_t n = (len < 0) ? 0 : (size_t)len;
+        if (n > nbyte)
+            n = nbyte;
+        memcpy(buf, line, n);
+        f->rssiRead = true;
         return (int)n;
     }
 
@@ -647,19 +694,12 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
     const struct wifi_fd_t *f = &d->fds[fd];
     if (f->node == WIFI_NODE_ROOT)
         return -EISDIR;
-    if (f->node == WIFI_NODE_STATUS)
-        return -EPERM; /* read-only */
+    if (f->node != WIFI_NODE_CTL)
+        return -EPERM; /* every other node is read-only */
     if (nbyte == 0)
         return 0;
     if (!wifiEnsureStarted())
         return -EIO;
-
-    if (f->node == WIFI_NODE_SCAN) {
-        /* A scan result reads like a command reply: writing to the node that
-         * carries it would collapse state and action onto the same file.
-         * Scan is triggered from ctl. */
-        return -EPERM;
-    }
 
     char cmd[WIFI_CMD_MAX];
     if (nbyte > sizeof(cmd) - 1)
@@ -672,14 +712,7 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
         cmd[len - 1] = '\0';
 
     if (strcmp(cmd, "scan") == 0) {
-        WantedFree(g_scanBuf);
-        g_scanBuf = scanCollect();
-        if (g_scanBuf == NULL) {
-            g_scanLen = 0;
-            return -EIO;
-        }
-        g_scanLen = strlen(g_scanBuf);
-        return (int)nbyte;
+        return (scanStore() < 0) ? -EIO : (int)nbyte;
     }
 
     if (strncmp(cmd, "connect", 7) == 0) {
@@ -720,7 +753,9 @@ static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
     static const vfs_dir_entry_t entries[] = {
         {"status", VFS_FILETYPE_CHARACTER_DEVICE},
         {"scan", VFS_FILETYPE_CHARACTER_DEVICE},
+        {"networks", VFS_FILETYPE_CHARACTER_DEVICE},
+        {"rssi", VFS_FILETYPE_CHARACTER_DEVICE},
         {"ctl", VFS_FILETYPE_CHARACTER_DEVICE},
     };
-    return VfsFlatDirReadDir(entries, 3, buf, bufLen, cookie, bufUsed);
+    return VfsFlatDirReadDir(entries, 5, buf, bufLen, cookie, bufUsed);
 }

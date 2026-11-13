@@ -3,6 +3,7 @@
 #include "unity_fixture.h"
 
 #include <errno.h>
+#include <stdint.h>
 #include <string.h>
 
 #include <wifi-ctl.h>
@@ -127,6 +128,65 @@ TEST(wifi_ctl, AQuoteInsideABareSsidIsPlainText) {
     TEST_ASSERT_EQUAL_STRING("pw", pass);
 }
 
+static const uint8_t kBssid[6] = {0x0a, 0xbc, 0x01, 0x23, 0x45, 0xff};
+
+TEST(wifi_ctl, AScanLineHasThreeFields) {
+    char line[64];
+    int n = WifiCtlFormatNetwork(line, sizeof(line), "home", kBssid, -61, NULL);
+    TEST_ASSERT_EQUAL_STRING("home 0a:bc:01:23:45:ff -61\n", line);
+    TEST_ASSERT_EQUAL_INT((int)strlen(line), n);
+}
+
+TEST(wifi_ctl, ANetworksLineAddsTheSecurityWord) {
+    char line[64];
+    WifiCtlFormatNetwork(line, sizeof(line), "home", kBssid, -61,
+                         WIFI_CTL_SECURITY_SECURED);
+    TEST_ASSERT_EQUAL_STRING("home 0a:bc:01:23:45:ff -61 secured\n", line);
+    WifiCtlFormatNetwork(line, sizeof(line), "cafe", kBssid, -90,
+                         WIFI_CTL_SECURITY_OPEN);
+    TEST_ASSERT_EQUAL_STRING("cafe 0a:bc:01:23:45:ff -90 open\n", line);
+}
+
+TEST(wifi_ctl, ALineThatDoesNotFitReportsItsLength) {
+    char line[8];
+    int n = WifiCtlFormatNetwork(line, sizeof(line), "home", kBssid, -61, NULL);
+    TEST_ASSERT_EQUAL_INT(27, n);
+}
+
+static const char kNets[] = "home 0a:bc:01:23:45:ff -61 secured\n"
+                            "my cafe 0a:bc:01:23:45:ff -90 open\n";
+
+TEST(wifi_ctl, ScanTextIsNetworksWithoutTheSecurity) {
+    char out[128];
+    size_t off = 0;
+    size_t n = WifiCtlScanFromNetworks(kNets, strlen(kNets), &off, out,
+                                       sizeof(out) - 1);
+    out[n] = '\0';
+    TEST_ASSERT_EQUAL_STRING("home 0a:bc:01:23:45:ff -61\n"
+                             "my cafe 0a:bc:01:23:45:ff -90\n",
+                             out);
+    TEST_ASSERT_EQUAL_size_t(strlen(kNets), off);
+    TEST_ASSERT_EQUAL_size_t(
+        0, WifiCtlScanFromNetworks(kNets, strlen(kNets), &off, out, 8));
+}
+
+TEST(wifi_ctl, ScanTextReadInSmallPiecesIsTheSame) {
+    char out[128];
+    size_t off = 0;
+    size_t w = 0;
+    for (;;) {
+        size_t n =
+            WifiCtlScanFromNetworks(kNets, strlen(kNets), &off, out + w, 3);
+        if (n == 0)
+            break;
+        w += n;
+    }
+    out[w] = '\0';
+    TEST_ASSERT_EQUAL_STRING("home 0a:bc:01:23:45:ff -61\n"
+                             "my cafe 0a:bc:01:23:45:ff -90\n",
+                             out);
+}
+
 TEST_GROUP_RUNNER(wifi_ctl) {
     RUN_TEST_CASE(wifi_ctl, ABareSsidAndAPassphrase);
     RUN_TEST_CASE(wifi_ctl, ABareSsidAloneIsAnOpenNetwork);
@@ -143,4 +203,9 @@ TEST_GROUP_RUNNER(wifi_ctl) {
     RUN_TEST_CASE(wifi_ctl, AnEmptyQuotedSsidIsRefused);
     RUN_TEST_CASE(wifi_ctl, TextRightAfterTheClosingQuoteIsRefused);
     RUN_TEST_CASE(wifi_ctl, AQuoteInsideABareSsidIsPlainText);
+    RUN_TEST_CASE(wifi_ctl, AScanLineHasThreeFields);
+    RUN_TEST_CASE(wifi_ctl, ANetworksLineAddsTheSecurityWord);
+    RUN_TEST_CASE(wifi_ctl, ALineThatDoesNotFitReportsItsLength);
+    RUN_TEST_CASE(wifi_ctl, ScanTextIsNetworksWithoutTheSecurity);
+    RUN_TEST_CASE(wifi_ctl, ScanTextReadInSmallPiecesIsTheSame);
 }
