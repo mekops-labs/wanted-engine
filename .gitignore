@@ -49,3 +49,4 @@ src/include/wanted-config.h
 # Bring-up configs carrying a deployment's own addresses and keys.
 configs/local-*.json
 local-wapps/
+.zig-cache/
