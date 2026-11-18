@@ -1,6 +1,15 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Fixed
+
+- The per-wapp page cap counts the initial memory a wapp declares even when
+  it never grows it. Such a wapp loaded past any cap; now one that declares
+  more than `WASM_MAX_MEMORY_PAGES` is refused at load.
+
 0.33.0 (2026-11-18)
 -------------------
 
