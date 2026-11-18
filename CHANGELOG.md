@@ -13,8 +13,8 @@ Unreleased
 
 ### Fixed
 
-- A Sheriff submodule bump or new tag rebuilds the bundled Sheriff wasm. A
-  build tree that held an older one shipped it under the new version.
+- Any change in the Sheriff submodule, a bump or a new tag included, rebuilds
+  the bundled Sheriff wasm and the wapps built from it.
 
 0.32.1 (2026-11-11)
 -------------------
