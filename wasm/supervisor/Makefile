@@ -11,15 +11,15 @@
 #   wsh, selftest  — compiled from C under wapps/ with the wasi-sdk clang;
 #                    built by the default `all`.
 #   sheriff        — the production supervisor, a Zig wapp built from the
-#                    wapps/sheriff submodule. A SEPARATE target, since the engine
-#                    build does not build it:
+#                    wapps/sheriff submodule. A SEPARATE target, since the
+#                    engine build does not build it:
 #                        make -C wasm/supervisor sheriff
 #                    ZIG is overridable — the wapp-sdk image's zig (default), or
 #                    sheriff's own toolchain container:
 #                        make -C wasm/supervisor sheriff ZIG='./scripts/dev zig'
 #
 #   make -C wasm/supervisor                  # wsh + selftest (default)
-#   make -C wasm/supervisor sheriff          # the sheriff supervisor (needs zig)
+#   make -C wasm/supervisor sheriff          # sheriff supervisor (needs zig)
 #   make -C wasm/supervisor VARIANT=wsh build
 
 # Default build is the C supervisors (wasi-sdk clang, in the wapp-sdk image).
@@ -72,7 +72,8 @@ $(VARIANT_DIR)/app.wasm: $(wildcard $(SELFTEST_SRC)/*.c) $(wildcard $(SELFTEST_S
 endif
 
 # sheriff's app.wasm is built from the wapps/sheriff submodule with Zig
-# (build.zig targets wasm32-wasi / ReleaseSmall). ZIG is overridable (see header).
+# (build.zig targets wasm32-wasi / ReleaseSmall). ZIG is overridable (see
+# header).
 ifeq ($(VARIANT),sheriff)
 ZIG         ?= zig
 SHERIFF_SRC := $(DIR)../../wapps/sheriff
