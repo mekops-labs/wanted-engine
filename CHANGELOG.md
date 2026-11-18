@@ -1,6 +1,14 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Changed
+
+- A flush in the `full` refresh mode names the rectangle to refresh; a backing
+  may still refresh the whole screen.
+
 0.33.0 (2026-11-18)
 -------------------
 

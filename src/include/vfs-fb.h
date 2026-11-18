@@ -13,7 +13,7 @@
 #define FB_NAME_MAX 15
 
 /* Refresh modes of a bistable panel, as a mask in fb_screen_desc_t. */
-#define FB_REFRESH_FULL 0x1    /* whole screen, clearing flash */
+#define FB_REFRESH_FULL 0x1    /* the rectangle, clearing flash */
 #define FB_REFRESH_PARTIAL 0x2 /* the changed area only */
 #define FB_REFRESH_FAST 0x4    /* fastest waveform, no clearing flash */
 

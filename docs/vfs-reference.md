@@ -460,7 +460,9 @@ A bistable panel such as e-paper has refresh modes, and its screen has a
   without a trailing newline, and returns `-EINVAL` for a name the backing does
   not offer. Each writer grant starts in `partial`, or the first mode the
   backing offers when it has no `partial`.
-- `full` refreshes the whole screen with a clearing flash on every flush.
+- `full` refreshes the flushed rectangle with a clearing flash, and `flush`
+  with no rectangle the whole screen. A backing may refresh the whole screen
+  for any `full` flush.
   `partial` refreshes the flushed rectangle, or with no rectangle the pixels
   that changed. `fast` uses the fastest waveform with no clearing flash.
 - `flush full` refreshes the whole screen in the `full` mode for that flush
