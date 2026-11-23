@@ -236,10 +236,12 @@ int FbScreenRegister(const fb_screen_desc_t *desc) {
     s->backing = desc->backing;
     s->refreshModes = desc->refreshModes;
     s->refresh = initialRefresh(desc->refreshModes);
-    s->pixels = WantedMalloc(s->size);
-    if (s->pixels == NULL)
-        return -ENOMEM;
-    memset(s->pixels, 0, s->size);
+    if (!desc->noPixels) {
+        s->pixels = WantedMalloc(s->size);
+        if (s->pixels == NULL)
+            return -ENOMEM;
+        memset(s->pixels, 0, s->size);
+    }
 
     if (table.lock == NULL)
         table.lock = PlatformMutexNew();
@@ -424,8 +426,10 @@ static int claimScreens(struct vfs_driver_ctx_t *ctx) {
 
     PlatformMutexLock(table.lock);
     for (uint8_t i = 0; i < ctx->count; i++) {
-        if (ctx->screens[i]->owner == FB_OWNER_WRITER ||
-            ctx->screens[i]->owner == FB_OWNER_GRAPH)
+        if (ctx->screens[i]->pixels == NULL)
+            rc = -EINVAL;
+        else if (ctx->screens[i]->owner == FB_OWNER_WRITER ||
+                 ctx->screens[i]->owner == FB_OWNER_GRAPH)
             rc = -EBUSY;
     }
     if (rc == 0) {
@@ -470,8 +474,9 @@ static int attachObservers(struct vfs_driver_ctx_t *ctx) {
     PlatformMutexLock(table.lock);
     for (; done < ctx->count && rc == 0; done++) {
         fb_screen_t *s = ctx->screens[done];
-        if ((s->owner == FB_OWNER_GRAPH || s->owner == FB_OWNER_NATIVE) &&
-            !s->ownerPixels) {
+        if (s->pixels == NULL ||
+            ((s->owner == FB_OWNER_GRAPH || s->owner == FB_OWNER_NATIVE) &&
+             !s->ownerPixels)) {
             rc = -EINVAL;
         } else if (s->observerCnt >= CONFIG_WANTED_FB_MAX_OBSERVERS) {
             rc = -EBUSY;

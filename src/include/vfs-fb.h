@@ -46,9 +46,13 @@ typedef struct fb_screen_desc_t {
     /* FB_REFRESH_* modes the backing offers, 0 for a screen with none. A
      * non-zero mask needs ops->Refresh. */
     uint8_t refreshModes;
+    /* True for a screen only graph draws, through a board sink: it holds no
+     * pixels, and an fb writer or observer grant on it fails its launch. */
+    bool noPixels;
 } fb_screen_desc_t;
 
-/* Add a screen and allocate its pixels; an identical redeclaration returns 0.
+/* Add a screen and allocate its pixels unless `noPixels`; an identical
+ * redeclaration returns 0.
  * -EEXIST other properties, -EINVAL bad name, geometry or refresh modes,
  * -ENOSPC table full, -ENOMEM no room for pixels. */
 int FbScreenRegister(const fb_screen_desc_t *desc);

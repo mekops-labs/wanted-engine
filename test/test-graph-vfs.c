@@ -50,8 +50,8 @@ static void msleep(int ms) {
 static void registerScreens(const char *second) {
     fb_screen_desc_t main = {"main", W, H, FB_FORMAT_RGB565, NULL, NULL};
     fb_screen_desc_t aux = {"aux", 8, 4, FB_FORMAT_RGB888, NULL, NULL};
-    fb_screen_desc_t dev = {"panel",          OTHER_W, OTHER_H,
-                            FB_FORMAT_RGB565, NULL,    NULL};
+    fb_screen_desc_t dev = {"panel", OTHER_W, OTHER_H, FB_FORMAT_RGB565,
+                            NULL,    NULL,    0,       true};
     TEST_ASSERT_EQUAL_INT(0, FbScreenRegister(&main));
     if (second != NULL && strcmp(second, "aux") == 0)
         TEST_ASSERT_EQUAL_INT(0, FbScreenRegister(&aux));
@@ -649,11 +649,14 @@ TEST(graph_sink, BlankReachesTheSink) {
     TEST_ASSERT_EQUAL_INT(101, sinkBlanks);
 }
 
-TEST(graph_sink, ObserversOfADeviceScreenFailTheirLaunch) {
+TEST(graph_sink, APixelessScreenRefusesFbGrantsAndAGrantWithoutASink) {
+    TEST_ASSERT_NULL(VfsFbInit(NULL, "screens=panel"));
+    TEST_ASSERT_NULL(VfsFbInit(NULL, "screens=panel,observe"));
     TEST_ASSERT_TRUE(attachGraph(&gp, PANEL_GRANT));
     TEST_ASSERT_NULL(VfsFbInit(NULL, "screens=panel,observe"));
     detach(&gp);
-    TEST_ASSERT_TRUE(attachFb(&watcher, "screens=panel,observe"));
+    GraphSinksReset();
+    TEST_ASSERT_NULL(VfsGraphInit(NULL, PANEL_GRANT));
 }
 
 TEST(graph_sink, AStopInterruptsABlockedCommit) {
@@ -834,7 +837,8 @@ TEST_GROUP_RUNNER(graph_sink) {
     RUN_TEST_CASE(graph_sink, AttachRules);
     RUN_TEST_CASE(graph_sink, RowsReachTheSinkAndTheBoardAllocatesTheStrips);
     RUN_TEST_CASE(graph_sink, BlankReachesTheSink);
-    RUN_TEST_CASE(graph_sink, ObserversOfADeviceScreenFailTheirLaunch);
+    RUN_TEST_CASE(graph_sink,
+                  APixelessScreenRefusesFbGrantsAndAGrantWithoutASink);
     RUN_TEST_CASE(graph_sink, AStopInterruptsABlockedCommit);
 }
 

@@ -631,8 +631,10 @@ is blanked no frame renders; `commit` applies the staged changes and returns.
 **Backings.** A screen without a board sink renders into its `fb` pixels, so
 `fb` observers see every frame: one `damage` record per rendered frame covers
 its damaged rows. A board attaches a strip sink with `GraphSinkAttach`
-(`vfs-graph.h`); an `fb` observer of such a screen fails its launch. Version 1
-renders `rgb565` screens only.
+(`vfs-graph.h`); an `fb` observer of such a screen fails its launch. A board
+may register that screen with `noPixels`, which holds no copy of the pixels: an
+`fb` writer or observer grant on it fails its launch, and a `graph` grant needs
+the sink. Version 1 renders `rgb565` screens only.
 
 **Native clients.** Engine or board code can own a free screen through
 `GraphClaim` and draw with the same lists, transforms and limits through the

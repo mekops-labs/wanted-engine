@@ -368,6 +368,10 @@ static int newInst(const inst_cfg_t *c, graph_inst_t **out) {
         in->iface.Drain = deviceDrain;
     } else {
         in->pixels = FbScreenPixelsRw(c->screen, &in->stride);
+        if (in->pixels == NULL) {
+            freeInst(in);
+            return -EINVAL;
+        }
         in->iface.Send = headlessSend;
         in->iface.Done = headlessDone;
     }
