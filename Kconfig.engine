@@ -168,6 +168,16 @@ config WANTED_VFS_FB
 	  visible by an explicit flush. Screens are the headless in-memory
 	  buffers declared in the system.screens configuration.
 
+config WANTED_VFS_GRAPH
+	bool "graph — retained display list renderer"
+	depends on WANTED_VFS_FB
+	default n
+	help
+	  /dev/graph/<screen>/{info,ctl,stats,layers,images,grids}: a wapp
+	  submits a display list per layer and the engine rasterizes and moves
+	  it at the frame rate. A screen is owned by one graph grant or one fb
+	  writer, never both. Screens are the fb screens.
+
 config WANTED_VFS_FB_OBSERVE
 	bool "fb observers — read-only view of a flushed screen"
 	depends on WANTED_VFS_FB
@@ -413,6 +423,47 @@ config WANTED_FB_DAMAGE_QUEUE
 	help
 	  An observer that falls behind by more than this many flushes has its
 	  queue replaced by one full-screen rectangle.
+
+config WANTED_GRAPH_MAX_LAYERS
+	int "Layers one graph grant may ask for"
+	depends on WANTED_VFS_GRAPH
+	default 8
+	range 1 32
+
+config WANTED_GRAPH_MAX_IMAGES
+	int "Images one graph grant may ask for"
+	depends on WANTED_VFS_GRAPH
+	default 8
+	range 0 64
+
+config WANTED_GRAPH_MAX_GRIDS
+	int "Text grids one graph grant may ask for"
+	depends on WANTED_VFS_GRAPH
+	default 2
+	range 0 16
+
+config WANTED_GRAPH_STRIP_ROWS
+	int "Rows rendered and sent per strip"
+	depends on WANTED_VFS_GRAPH
+	default 16
+	range 1 64
+	help
+	  Two strips of this many rows live in memory the panel can DMA from.
+
+config WANTED_GRAPH_FRAME_HZ
+	int "Highest graph frame rate"
+	depends on WANTED_VFS_GRAPH
+	default 60
+	range 1 120
+
+config WANTED_GRAPH_EXTRAPOLATE_MS
+	int "Longest a layer moves on its own velocity"
+	depends on WANTED_VFS_GRAPH
+	default 2000
+	range 0 10000
+	help
+	  After a committed transform a layer moves at its velocity for this
+	  long, then holds its last position.
 
 config WANTED_INPUT_MAX_DEVICES
 	int "Devices the input driver can hold"
