@@ -30,7 +30,7 @@ the rest (return `-ENOSYS`) until the feature is needed.
 | Group | Functions | Notes |
 |-------|-----------|-------|
 | **Clock** | `PlatformClockGetRes/GetTime/NanoSleep` | Monotonic + realtime; realtime is calibrated by the control plane. |
-| **Threads/locks** | `PlatformMutexNew/Lock/Unlock/Free`, `PlatformWorkerStackSize` | The worker stack must fit the recursive interpreter (RTOS defaults are too small). |
+| **Threads/locks** | `PlatformMutexNew/Lock/Unlock/Free`, `PlatformThreadStart/Join`, `PlatformWorkerStackSize` | The worker stack must fit the recursive interpreter (RTOS defaults are too small). |
 | **Wapp lifecycle** | `PlatformWappLoad/Unload/Start/Stop/Release`, `PlatformWappLoop`, `PlatformWappGetState` | Owns the per-platform static slot table (`MAX_WAPPS`) and the run loop; drives `WantedWappRun`/`Stop`/`Terminate`. |
 | **Memory** | `PlatformMemoryStats`, `PlatformExtramMalloc/Realloc/Free/EarlyInit` | Extram routes bookkeeping to external RAM (e.g. PSRAM) when present; stub to the normal heap otherwise. |
 | **Drivers/identity** | `PlatformDriverTable`, `PlatformName`, `PlatformSetProcessArgs`, `PlatformRequestShutdown/Reboot` | The driver table exposes board devices (gpio, wifi) to wapps as VFS nodes. |
