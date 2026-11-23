@@ -24,6 +24,7 @@ typedef struct graph_img_t {
  * little-endian cells and `palette` 16 colours. */
 typedef struct graph_gridv_t {
     const uint8_t *cells;
+    const uint16_t *glyphs; /* the glyph index of each cell, or NULL */
     const uint16_t *palette;
     uint16_t cols;
     uint16_t rows;
@@ -83,3 +84,22 @@ bool GraphRasterBounds(const graph_paint_t *p, const graph_res_t *res,
  * rectangle. False when none. `y1` is exclusive. */
 bool GraphRasterPlaceRows(const graph_paint_t *p, const uint8_t *rec, int yOff,
                           int h, int *y0, int *y1);
+
+/* The rows one record of a layer touches, found once for a frame. `off4` is
+ * the record's offset in the list divided by 4. */
+typedef struct graph_bin_t {
+    uint16_t off4;
+    int16_t y0;
+    int16_t y1;
+} graph_bin_t;
+
+/* Bin every record of a validated list that can draw inside the clip
+ * rectangle, in list order. Returns how many of `cap` it filled. */
+size_t GraphRasterBin(const graph_paint_t *p, const graph_res_t *res,
+                      const uint8_t *list, size_t len, graph_bin_t *bins,
+                      size_t cap);
+
+/* Draw the binned records that touch the strip. */
+void GraphRasterBinned(const graph_strip_t *s, const graph_paint_t *p,
+                       const graph_res_t *res, const uint8_t *list,
+                       const graph_bin_t *bins, size_t n);

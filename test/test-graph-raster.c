@@ -73,6 +73,20 @@ static void renderStrips(const graph_paint_t *p, size_t len, int rows,
 }
 
 /* Render `p` once whole and once in odd strips and compare with the golden. */
+/* The same, drawing only the records binned to each strip. */
+static void renderBinned(const graph_paint_t *p, size_t len, uint16_t *out) {
+    static graph_bin_t bins[LIST_MAX / 16 + 1];
+    static uint16_t strip[W * H];
+    size_t n = GraphRasterBin(p, &res, listBuf, len, bins, LIST_MAX / 16 + 1);
+    for (int y = 0; y < H; y += ODD_STRIP) {
+        int y1 = y + ODD_STRIP > H ? H : y + ODD_STRIP;
+        graph_strip_t s = {strip, W, y, y1, accRow};
+        GraphRasterClear(&s, BG);
+        GraphRasterBinned(&s, p, &res, listBuf, bins, n);
+        memcpy(out + (size_t)y * W, strip, (size_t)(y1 - y) * W * 2);
+    }
+}
+
 static void checkGolden(const char *name, const graph_paint_t *p, size_t len) {
     char path[512];
     snprintf(path, sizeof(path), "%s%s.rgb565", GOLDEN_DIR, name);
@@ -80,6 +94,9 @@ static void checkGolden(const char *name, const graph_paint_t *p, size_t len) {
     renderStrips(p, len, ODD_STRIP, shotStrips);
     TEST_ASSERT_EQUAL_MEMORY_MESSAGE(shot, shotStrips, sizeof(shot),
                                      "strip-wise differs from a full pass");
+    renderBinned(p, len, shotStrips);
+    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(shot, shotStrips, sizeof(shot),
+                                     "binned differs from a full pass");
     if (getenv("GRAPH_GOLDEN_UPDATE") != NULL) {
         FILE *f = fopen(path, "wb");
         TEST_ASSERT_NOT_NULL(f);
@@ -116,8 +133,8 @@ static void setupResources(void) {
     GraphBldCell(cellBuf + 4 * 10 + 4, 'U', 14, 2, GRAPH_BLD_CELL_UNDERLINE);
     GraphBldCell(cellBuf + 4 * 10 + 8, 0x2500, 10, 0, 0);
     GraphBldCell(cellBuf + 4 * 10 + 12, 0x4E2D, 12, 0, 0);
-    grids[0] = (graph_gridv_t){cellBuf, palette, 10, 4, 0};
-    grids[1] = (graph_gridv_t){NULL, palette, 0, 0, 0};
+    grids[0] = (graph_gridv_t){cellBuf, NULL, palette, 10, 4, 0};
+    grids[1] = (graph_gridv_t){NULL, NULL, palette, 0, 0, 0};
 }
 
 TEST_GROUP(graph_raster);

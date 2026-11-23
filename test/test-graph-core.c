@@ -623,6 +623,38 @@ TEST(graph_core, GridCellUpdateShowsAtomicallyAndDamagesOneRow) {
     TEST_ASSERT_EQUAL_INT(0, frame());
 }
 
+TEST(graph_core, CommittedCellsRenderTheirGlyphs) {
+    TEST_ASSERT_EQUAL_INT(0, gridSize(0, "4 2 0"));
+    stageGridLayer(0, 0);
+    uint8_t cell[4];
+    GraphBldCell(cell, 'W', 15, 4, 0);
+    GraphGridCellsWrite(g, 0, 0, cell, 4);
+    commit();
+    frame();
+    /* Palette 4 is the background and 15 the foreground of the cell. */
+    int fg = 0;
+    int bg = 0;
+    for (int y = 0; y < 12; y++) {
+        for (int x = 0; x < 6; x++) {
+            fg += screen[y * W + x] == 0xFFFF;
+            bg += screen[y * W + x] == 0x0015;
+        }
+    }
+    TEST_ASSERT_GREATER_THAN(8, fg);
+    TEST_ASSERT_GREATER_THAN(8, bg);
+    TEST_ASSERT_EQUAL_INT(72, fg + bg);
+    /* A cell past the glyph table draws the placeholder, not stale pixels. */
+    GraphBldCell(cell, 0x4E2D, 15, 4, 0);
+    GraphGridCellsWrite(g, 0, 0, cell, 4);
+    commit();
+    frame();
+    fg = 0;
+    for (int y = 0; y < 12; y++)
+        for (int x = 0; x < 6; x++)
+            fg += screen[y * W + x] == 0xFFFF;
+    TEST_ASSERT_GREATER_THAN(8, fg);
+}
+
 TEST(graph_core, GridScrollMovesRowsUp) {
     TEST_ASSERT_EQUAL_INT(0, gridSize(0, "2 3 0"));
     uint8_t cells[24];
@@ -683,6 +715,7 @@ TEST_GROUP_RUNNER(graph_core) {
     RUN_TEST_CASE(graph_core, GridCellAddressingAndAClearOnResize);
     RUN_TEST_CASE(graph_core, GridPaletteParsesSixteenHexLines);
     RUN_TEST_CASE(graph_core, GridCellUpdateShowsAtomicallyAndDamagesOneRow);
+    RUN_TEST_CASE(graph_core, CommittedCellsRenderTheirGlyphs);
     RUN_TEST_CASE(graph_core, GridScrollMovesRowsUp);
     RUN_TEST_CASE(graph_core, InfoLine);
 }

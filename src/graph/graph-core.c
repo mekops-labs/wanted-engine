@@ -42,6 +42,7 @@ graph_t *GraphNew(const graph_cfg_t *cfg) {
     g->imagePool = zalloc(cfg->imageBytes);
     g->cellsStaged = zalloc((size_t)GRAPH_CELL_BYTES * cfg->gridCells);
     g->cellsLive = zalloc((size_t)GRAPH_CELL_BYTES * cfg->gridCells);
+    g->glyphsLive = zalloc(sizeof(uint16_t) * cfg->gridCells);
     g->acc = zalloc(sizeof(uint16_t) * cfg->width);
     g->damage = zalloc(cfg->height);
     bool ok = g->layers != NULL && g->acc != NULL && g->damage != NULL &&
@@ -50,7 +51,8 @@ graph_t *GraphNew(const graph_cfg_t *cfg) {
               (cfg->grids == 0 || (g->grids != NULL && g->gridViews != NULL)) &&
               (cfg->imageBytes == 0 || g->imagePool != NULL) &&
               (cfg->gridCells == 0 ||
-               (g->cellsStaged != NULL && g->cellsLive != NULL));
+               (g->cellsStaged != NULL && g->cellsLive != NULL &&
+                g->glyphsLive != NULL));
     size_t stripBytes = sizeof(uint16_t) * cfg->width * cfg->stripRows;
     for (int i = 0; i < 2 && ok; i++) {
         if (cfg->stripMem[i] != NULL) {
@@ -65,7 +67,8 @@ graph_t *GraphNew(const graph_cfg_t *cfg) {
         graph_layer_t *l = &g->layers[i];
         l->live = WantedMalloc(cfg->listBytes);
         l->staged = WantedMalloc(cfg->listBytes);
-        ok = l->live != NULL && l->staged != NULL;
+        l->bins = WantedMalloc(sizeof(graph_bin_t) * (cfg->listBytes / 16 + 1));
+        ok = l->live != NULL && l->staged != NULL && l->bins != NULL;
         GraphXfDefault(&l->liveXf);
         GraphXfDefault(&l->stagedXf);
         l->liveOpacity = l->stagedOpacity = GRAPH_OPACITY_MAX;
@@ -92,6 +95,7 @@ void GraphFree(graph_t *g) {
     for (unsigned i = 0; g->layers != NULL && i < g->cfg.layers; i++) {
         WantedFree(g->layers[i].live);
         WantedFree(g->layers[i].staged);
+        WantedFree(g->layers[i].bins);
     }
     if (g->ownStrips) {
         WantedFree(g->strip[0]);
@@ -105,6 +109,7 @@ void GraphFree(graph_t *g) {
     WantedFree(g->imagePool);
     WantedFree(g->cellsStaged);
     WantedFree(g->cellsLive);
+    WantedFree(g->glyphsLive);
     WantedFree(g->acc);
     WantedFree(g->damage);
     WantedFree(g);
@@ -555,6 +560,20 @@ static void markAll(graph_grid_t *gr) {
     gr->damageAll = true;
 }
 
+/* Look up the glyph of every live cell in rows [r0, r1] once, at commit. */
+static void refreshGlyphs(graph_t *g, const graph_grid_t *gr, int r0, int r1) {
+    const graph_font_t *f = &graphFonts[gr->font];
+    const uint8_t *cells = g->cellsLive + (size_t)GRAPH_CELL_BYTES * gr->off;
+    uint16_t *out = g->glyphsLive + gr->off;
+
+    for (int r = r0; r <= r1; r++) {
+        for (int c = 0; c < gr->cols; c++) {
+            size_t k = (size_t)r * gr->cols + (size_t)c;
+            out[k] = GraphFontGlyph(f, GraphRd16(cells + GRAPH_CELL_BYTES * k));
+        }
+    }
+}
+
 static void commitGrid(graph_t *g, unsigned i) {
     graph_grid_t *gr = &g->grids[i];
     bool moved = gr->liveCols != gr->cols || gr->liveRows != gr->rows ||
@@ -571,6 +590,7 @@ static void commitGrid(graph_t *g, unsigned i) {
     }
     if (moved) {
         memcpy(dst, src, rowBytes * gr->rows);
+        refreshGlyphs(g, gr, 0, (int)gr->rows - 1);
         gr->liveCols = gr->cols;
         gr->liveRows = gr->rows;
         gr->liveFont = gr->font;
@@ -583,6 +603,7 @@ static void commitGrid(graph_t *g, unsigned i) {
                 continue;
             memcpy(dst + rowBytes * (size_t)r, src + rowBytes * (size_t)r,
                    rowBytes);
+            refreshGlyphs(g, gr, r, r);
             markRows(gr, r, r);
         }
     }

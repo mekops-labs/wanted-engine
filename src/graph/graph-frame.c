@@ -35,6 +35,8 @@ static void buildViews(graph_t *g) {
         g->gridViews[i].rows = gr->liveRows;
         g->gridViews[i].font = gr->liveFont;
         g->gridViews[i].palette = gr->livePalette;
+        g->gridViews[i].glyphs =
+            gr->liveCols != 0 ? g->glyphsLive + gr->liveOff : NULL;
         g->gridViews[i].cells =
             gr->liveCols != 0
                 ? g->cellsLive + (size_t)GRAPH_CELL_BYTES * gr->liveOff
@@ -139,6 +141,7 @@ static void updateLayer(graph_t *g, graph_layer_t *l, const graph_res_t *res,
         return;
     }
     l->paint = p;
+    l->binned = false;
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     l->visible = visible && GraphRasterBounds(&p, res, l->live, l->liveLen, &x0,
                                               &y0, &x1, &y1);
@@ -214,9 +217,15 @@ int GraphFrameRender(graph_t *g, const graph_sink_t *sink) {
         graph_strip_t s = {buf, g->cfg.width, y, y + n, g->acc};
         GraphRasterClear(&s, 0);
         for (unsigned i = 0; i < g->cfg.layers; i++) {
-            const graph_layer_t *l = &g->layers[i];
-            if (l->visible && l->by1 > y && l->by0 < y + n)
-                GraphRasterList(&s, &l->paint, &res, l->live, l->liveLen);
+            graph_layer_t *l = &g->layers[i];
+            if (!l->visible || l->by1 <= y || l->by0 >= y + n)
+                continue;
+            if (!l->binned) {
+                l->nBins = GraphRasterBin(&l->paint, &res, l->live, l->liveLen,
+                                          l->bins, g->cfg.listBytes / 16 + 1);
+                l->binned = true;
+            }
+            GraphRasterBinned(&s, &l->paint, &res, l->live, l->bins, l->nBins);
         }
         int rc = sink->Send(sink->ctx, y, n, buf);
         if (rc < 0)
