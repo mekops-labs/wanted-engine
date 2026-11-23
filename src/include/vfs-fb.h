@@ -60,3 +60,33 @@ const uint8_t *FbScreenPixels(const char *name, uint32_t *stride);
 
 /* Drop every screen. Only valid while no fb driver instance exists. */
 void FbScreensReset(void);
+
+/* A screen has one owner at a time. */
+typedef enum fb_owner_t {
+    FB_OWNER_NONE,
+    FB_OWNER_WRITER, /* an fb writer grant */
+    FB_OWNER_GRAPH,  /* a graph grant */
+    FB_OWNER_NATIVE, /* engine or board code drawing through graph */
+} fb_owner_t;
+
+/* Take a free screen for `kind`; `pixels` says the owner renders into its
+ * pixels, as an fb observer needs. A writer or graph grant replaces a native
+ * owner, then `yield(arg)` runs. -ENOENT, or -EBUSY when held by a grant. */
+int FbScreenClaim(const char *name, fb_owner_t kind, bool pixels,
+                  void (*yield)(void *), void *arg);
+
+/* Give the screen up. Ignored unless `kind` holds it. */
+void FbScreenRelease(const char *name, fb_owner_t kind);
+
+/* The pixels the owner renders into, and their row length. NULL for an
+ * unknown name. */
+uint8_t *FbScreenPixelsRw(const char *name, uint32_t *stride);
+
+/* Width, height and format of a screen. -ENOENT for an unknown name. */
+int FbScreenGeometry(const char *name, uint16_t *w, uint16_t *h,
+                     uint8_t *format);
+
+/* Report a rectangle the owner rendered to the screen's observers, as one
+ * flush does. A no-op without observers. */
+void FbScreenPublish(const char *name, uint16_t x, uint16_t y, uint16_t w,
+                     uint16_t h);
