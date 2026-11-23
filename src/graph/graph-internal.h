@@ -12,6 +12,7 @@
 #define GRAPH_OPACITY_MAX 100
 #define GRAPH_IMAGE_MAX_DIM 4096
 #define GRAPH_CELL_BYTES 4
+#define GRAPH_POOL8(g) ((uint8_t *)(g)->imagePix)
 
 typedef struct graph_rect_t {
     int x, y, w, h;
@@ -20,37 +21,33 @@ typedef struct graph_rect_t {
 typedef struct graph_layer_t {
     uint8_t *live;
     uint8_t *staged;
-    uint32_t liveLen;
-    uint32_t stagedLen;
-    bool listDirty;
-    uint32_t gen; /* counts live list swaps */
-
+    graph_bin_t *bins; /* the rows of each record, for the current paint */
+    size_t nBins;
+    uint64_t tCommit;
+    graph_pose_t from; /* pose when the live transform became current */
     graph_xf_t liveXf;
     graph_xf_t stagedXf;
-    bool xfDirty;
-    graph_pose_t from; /* pose when the live transform became current */
-    bool easing;
-    uint64_t tCommit;
-
-    uint8_t liveOpacity;
-    uint8_t stagedOpacity;
-    bool opacityDirty;
+    graph_paint_t paint; /* how the last frame drew it */
     graph_rect_t liveClip;
     graph_rect_t stagedClip;
-    bool clipDirty;
-
-    /* What the last frame drew. */
-    bool known;
+    graph_rect_t sigClip; /* what the last frame drew */
     float sigM[6];
-    graph_rect_t sigClip;
-    uint8_t sigAlpha;
+    uint32_t liveLen;
+    uint32_t stagedLen;
+    uint32_t gen; /* counts live list swaps */
     uint32_t sigGen;
+    int by0, by1;
+    uint8_t liveOpacity;
+    uint8_t stagedOpacity;
+    uint8_t sigAlpha;
+    bool listDirty;
+    bool xfDirty;
+    bool easing;
+    bool opacityDirty;
+    bool clipDirty;
     bool sigVisible;
+    bool known;
     bool visible;
-    int bx0, by0, bx1, by1;
-    graph_paint_t paint; /* how the last frame drew it */
-    graph_bin_t *bins;   /* the rows of each record, for the current paint */
-    size_t nBins;
     bool binned;
 } graph_layer_t;
 
@@ -88,7 +85,7 @@ struct graph_t {
     graph_gridv_t *gridViews;
     graph_img_t *imageViews;
     graph_grid_t *grids;
-    uint8_t *imagePool;
+    uint16_t *imagePix; /* the image pool, as pixels */
     uint8_t *cellsStaged;
     uint8_t *cellsLive;
     uint16_t *glyphsLive; /* glyph index of each live cell */

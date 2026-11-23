@@ -163,6 +163,11 @@ if(CONFIG_WANTED_VFS_GRAPH)
         ${ENGINE}/src/graph/graph-xform.c
         ${ENGINE}/src/graph/graph-core.c
         ${ENGINE}/src/graph/graph-frame.c)
+    # The rasterizer loops are the render budget: build them at -O2.
+    set_source_files_properties(
+        ${ENGINE}/src/graph/graph-raster.c ${ENGINE}/src/graph/graph-frame.c
+        ${ENGINE}/src/graph/graph-core.c ${ENGINE}/src/graph/graph-font.c
+        PROPERTIES COMPILE_OPTIONS "-O2")
 endif()
 if(CONFIG_WANTED_VFS_INPUT)
     list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-input.c)

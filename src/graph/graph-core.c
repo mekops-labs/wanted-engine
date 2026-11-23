@@ -39,7 +39,7 @@ graph_t *GraphNew(const graph_cfg_t *cfg) {
     g->imageViews = zalloc(sizeof(graph_img_t) * cfg->images);
     g->grids = zalloc(sizeof(graph_grid_t) * cfg->grids);
     g->gridViews = zalloc(sizeof(graph_gridv_t) * cfg->grids);
-    g->imagePool = zalloc(cfg->imageBytes);
+    g->imagePix = zalloc(cfg->imageBytes);
     g->cellsStaged = zalloc((size_t)GRAPH_CELL_BYTES * cfg->gridCells);
     g->cellsLive = zalloc((size_t)GRAPH_CELL_BYTES * cfg->gridCells);
     g->glyphsLive = zalloc(sizeof(uint16_t) * cfg->gridCells);
@@ -49,7 +49,7 @@ graph_t *GraphNew(const graph_cfg_t *cfg) {
               (cfg->images == 0 || g->images != NULL) &&
               (cfg->images == 0 || g->imageViews != NULL) &&
               (cfg->grids == 0 || (g->grids != NULL && g->gridViews != NULL)) &&
-              (cfg->imageBytes == 0 || g->imagePool != NULL) &&
+              (cfg->imageBytes == 0 || g->imagePix != NULL) &&
               (cfg->gridCells == 0 ||
                (g->cellsStaged != NULL && g->cellsLive != NULL &&
                 g->glyphsLive != NULL));
@@ -75,7 +75,7 @@ graph_t *GraphNew(const graph_cfg_t *cfg) {
         l->liveClip = l->stagedClip =
             (graph_rect_t){0, 0, cfg->width, cfg->height};
     }
-    for (unsigned i = 0; i < cfg->grids; i++) {
+    for (unsigned i = 0; ok && i < cfg->grids; i++) {
         defaultPalette(g->grids[i].palette);
         defaultPalette(g->grids[i].livePalette);
         g->grids[i].dirtyR0 = 0;
@@ -106,7 +106,7 @@ void GraphFree(graph_t *g) {
     WantedFree(g->imageViews);
     WantedFree(g->grids);
     WantedFree(g->gridViews);
-    WantedFree(g->imagePool);
+    WantedFree(g->imagePix);
     WantedFree(g->cellsStaged);
     WantedFree(g->cellsLive);
     WantedFree(g->glyphsLive);
@@ -123,7 +123,9 @@ size_t GraphInfoLine(const graph_t *g, unsigned hz, char *out, size_t cap) {
         snprintf(out, cap, "%u %u rgb565 %u %u %u %u\n", (unsigned)g->cfg.width,
                  (unsigned)g->cfg.height, hz, (unsigned)g->cfg.layers,
                  (unsigned)g->cfg.images, (unsigned)g->cfg.grids);
-    return n < 0 ? 0 : (size_t)n < cap ? (size_t)n : cap - 1;
+    if (n < 0)
+        return 0;
+    return (size_t)n < cap ? (size_t)n : cap - 1;
 }
 
 /* ── Text field parsing ──────────────────────────────────────────────────── */
@@ -168,9 +170,12 @@ static bool parseUint(const char *s, size_t len, uint32_t max, uint32_t *out) {
 
 static size_t putLine(char *out, size_t cap, const char *line) {
     size_t n = strlen(line);
+    if (cap == 0)
+        return 0;
     if (n >= cap)
-        n = cap > 0 ? cap - 1 : 0;
+        n = cap - 1;
     memcpy(out, line, n);
+    out[n] = '\0';
     return n;
 }
 
@@ -290,8 +295,8 @@ int GraphGridSizeSet(graph_t *g, unsigned grid, const char *text, size_t len) {
     for (unsigned i = 0; i < g->cfg.grids; i++)
         used += gridCellCount(&g->grids[i]);
     if (delta != 0 && used > tail) {
-        memmove(g->cellsStaged + GRAPH_CELL_BYTES * (size_t)(tail + delta),
-                g->cellsStaged + GRAPH_CELL_BYTES * (size_t)tail,
+        memmove(g->cellsStaged + (GRAPH_CELL_BYTES * (size_t)(tail + delta)),
+                g->cellsStaged + (GRAPH_CELL_BYTES * (size_t)tail),
                 GRAPH_CELL_BYTES * (size_t)(used - tail));
     }
     gr->cols = (uint16_t)v[0];
@@ -302,7 +307,7 @@ int GraphGridSizeSet(graph_t *g, unsigned grid, const char *text, size_t len) {
         g->grids[i].off = off;
         off += gridCellCount(&g->grids[i]);
     }
-    memset(g->cellsStaged + GRAPH_CELL_BYTES * (size_t)gr->off, 0,
+    memset(g->cellsStaged + (GRAPH_CELL_BYTES * (size_t)gr->off), 0,
            GRAPH_CELL_BYTES * (size_t)cells);
     gr->dirtyR0 = 0;
     gr->dirtyR1 = (int)gr->rows - 1;
@@ -330,7 +335,7 @@ size_t GraphGridCellsWrite(graph_t *g, unsigned grid, size_t off,
         return 0;
     if (n > total - off)
         n = total - off;
-    memcpy(g->cellsStaged + (size_t)GRAPH_CELL_BYTES * gr->off + off, in, n);
+    memcpy(g->cellsStaged + ((size_t)GRAPH_CELL_BYTES * gr->off) + off, in, n);
     size_t rowBytes = (size_t)GRAPH_CELL_BYTES * gr->cols;
     int r0 = (int)(off / rowBytes);
     int r1 = (int)((off + n - 1) / rowBytes);
@@ -352,7 +357,7 @@ size_t GraphGridCellsRead(const graph_t *g, unsigned grid, size_t off,
         return 0;
     if (n > total - off)
         n = total - off;
-    memcpy(out, g->cellsStaged + (size_t)GRAPH_CELL_BYTES * gr->off + off, n);
+    memcpy(out, g->cellsStaged + ((size_t)GRAPH_CELL_BYTES * gr->off) + off, n);
     return n;
 }
 
@@ -400,7 +405,7 @@ size_t GraphGridPaletteGet(const graph_t *g, unsigned grid, char *out,
 int GraphGridScroll(graph_t *g, unsigned grid, int lines) {
     graph_grid_t *gr = &g->grids[grid];
     size_t rowBytes = (size_t)GRAPH_CELL_BYTES * gr->cols;
-    uint8_t *base = g->cellsStaged + (size_t)GRAPH_CELL_BYTES * gr->off;
+    uint8_t *base = g->cellsStaged + ((size_t)GRAPH_CELL_BYTES * gr->off);
     int rows = (int)gr->rows;
     int n = lines < 0 ? -lines : lines;
 
@@ -409,11 +414,11 @@ int GraphGridScroll(graph_t *g, unsigned grid, int lines) {
     if (n >= rows) {
         memset(base, 0, rowBytes * (size_t)rows);
     } else if (lines > 0) {
-        memmove(base, base + rowBytes * (size_t)n,
+        memmove(base, base + (rowBytes * (size_t)n),
                 rowBytes * (size_t)(rows - n));
-        memset(base + rowBytes * (size_t)(rows - n), 0, rowBytes * (size_t)n);
+        memset(base + (rowBytes * (size_t)(rows - n)), 0, rowBytes * (size_t)n);
     } else {
-        memmove(base + rowBytes * (size_t)n, base,
+        memmove(base + (rowBytes * (size_t)n), base,
                 rowBytes * (size_t)(rows - n));
         memset(base, 0, rowBytes * (size_t)n);
     }
@@ -462,7 +467,7 @@ int GraphImageSizeSet(graph_t *g, unsigned image, const char *text,
     size_t old = imageBytesOf(im);
     size_t tail = im->off + old;
     if (want != old && used > tail) {
-        memmove(g->imagePool + tail + want - old, g->imagePool + tail,
+        memmove(GRAPH_POOL8(g) + tail + want - old, GRAPH_POOL8(g) + tail,
                 used - tail);
     }
     if (!im->dirty) {
@@ -479,7 +484,7 @@ int GraphImageSizeSet(graph_t *g, unsigned image, const char *text,
         g->images[i].off = (uint32_t)off;
         off += imageBytesOf(&g->images[i]);
     }
-    memset(g->imagePool + im->off, 0, want);
+    memset(GRAPH_POOL8(g) + im->off, 0, want);
     return 0;
 }
 
@@ -503,7 +508,7 @@ size_t GraphImageWrite(graph_t *g, unsigned image, size_t off,
         return 0;
     if (n > total - off)
         n = total - off;
-    memcpy(g->imagePool + im->off + off, in, n);
+    memcpy(GRAPH_POOL8(g) + im->off + off, in, n);
     if (!im->dirty) {
         im->dirtyW = im->w;
         im->dirtyH = im->h;
@@ -520,7 +525,7 @@ size_t GraphImageRead(const graph_t *g, unsigned image, size_t off,
         return 0;
     if (n > total - off)
         n = total - off;
-    memcpy(out, g->imagePool + im->off + off, n);
+    memcpy(out, GRAPH_POOL8(g) + im->off + off, n);
     return n;
 }
 
@@ -563,13 +568,14 @@ static void markAll(graph_grid_t *gr) {
 /* Look up the glyph of every live cell in rows [r0, r1] once, at commit. */
 static void refreshGlyphs(graph_t *g, const graph_grid_t *gr, int r0, int r1) {
     const graph_font_t *f = &graphFonts[gr->font];
-    const uint8_t *cells = g->cellsLive + (size_t)GRAPH_CELL_BYTES * gr->off;
+    const uint8_t *cells = g->cellsLive + ((size_t)GRAPH_CELL_BYTES * gr->off);
     uint16_t *out = g->glyphsLive + gr->off;
 
     for (int r = r0; r <= r1; r++) {
         for (int c = 0; c < gr->cols; c++) {
-            size_t k = (size_t)r * gr->cols + (size_t)c;
-            out[k] = GraphFontGlyph(f, GraphRd16(cells + GRAPH_CELL_BYTES * k));
+            size_t k = ((size_t)r * gr->cols) + (size_t)c;
+            out[k] =
+                GraphFontGlyph(f, GraphRd16(cells + (GRAPH_CELL_BYTES * k)));
         }
     }
 }
@@ -579,8 +585,8 @@ static void commitGrid(graph_t *g, unsigned i) {
     bool moved = gr->liveCols != gr->cols || gr->liveRows != gr->rows ||
                  gr->liveOff != gr->off || gr->liveFont != gr->font;
     size_t rowBytes = (size_t)GRAPH_CELL_BYTES * gr->cols;
-    const uint8_t *src = g->cellsStaged + (size_t)GRAPH_CELL_BYTES * gr->off;
-    uint8_t *dst = g->cellsLive + (size_t)GRAPH_CELL_BYTES * gr->off;
+    const uint8_t *src = g->cellsStaged + ((size_t)GRAPH_CELL_BYTES * gr->off);
+    uint8_t *dst = g->cellsLive + ((size_t)GRAPH_CELL_BYTES * gr->off);
 
     /* The rows damaged are those of the larger of the old and new size. */
     if (!gr->damaged || gr->dmgCols == 0) {
@@ -598,10 +604,10 @@ static void commitGrid(graph_t *g, unsigned i) {
         markAll(gr);
     } else if (gr->dirtyR1 >= gr->dirtyR0) {
         for (int r = gr->dirtyR0; r <= gr->dirtyR1; r++) {
-            if (memcmp(dst + rowBytes * (size_t)r, src + rowBytes * (size_t)r,
-                       rowBytes) == 0)
+            if (memcmp(dst + (rowBytes * (size_t)r),
+                       src + (rowBytes * (size_t)r), rowBytes) == 0)
                 continue;
-            memcpy(dst + rowBytes * (size_t)r, src + rowBytes * (size_t)r,
+            memcpy(dst + (rowBytes * (size_t)r), src + (rowBytes * (size_t)r),
                    rowBytes);
             refreshGlyphs(g, gr, r, r);
             markRows(gr, r, r);

@@ -58,11 +58,15 @@ typedef struct graph_paint_t {
 /* Opacity percent to the 0 to 32 blend scale. */
 uint8_t GraphAlpha32(uint8_t percent);
 
+/* Green in the high half and red and blue in the low half, so one multiply
+ * blends all three channels. */
+#define GRAPH_BLEND_MASK 0x07E0F81FU
+
 /* Blend `src` over `dst` at `a` of 32. */
 static inline uint16_t GraphBlend(uint16_t dst, uint16_t src, uint32_t a) {
-    uint32_t d = ((uint32_t)dst | ((uint32_t)dst << 16)) & 0x07E0F81FU;
-    uint32_t s = ((uint32_t)src | ((uint32_t)src << 16)) & 0x07E0F81FU;
-    uint32_t r = (((s - d) * a >> 5) + d) & 0x07E0F81FU;
+    uint32_t d = ((uint32_t)dst | ((uint32_t)dst << 16)) & GRAPH_BLEND_MASK;
+    uint32_t s = ((uint32_t)src | ((uint32_t)src << 16)) & GRAPH_BLEND_MASK;
+    uint32_t r = (((s - d) * a >> 5) + d) & GRAPH_BLEND_MASK;
     return (uint16_t)(r | (r >> 16));
 }
 
@@ -103,3 +107,9 @@ size_t GraphRasterBin(const graph_paint_t *p, const graph_res_t *res,
 void GraphRasterBinned(const graph_strip_t *s, const graph_paint_t *p,
                        const graph_res_t *res, const uint8_t *list,
                        const graph_bin_t *bins, size_t n);
+
+/* True when drawing the record covers every pixel of rows [y0, y1) across
+ * `width` pixels with no blending: an image that fills them, in a layer of full
+ * opacity whose clip rectangle holds them. */
+bool GraphRasterCovers(const graph_paint_t *p, const graph_res_t *res,
+                       const uint8_t *rec, int width, int y0, int y1);

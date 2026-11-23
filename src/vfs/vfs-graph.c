@@ -148,8 +148,8 @@ static int deviceDrain(void *ctx) {
 static int headlessSend(void *ctx, int y0, int rows, const uint16_t *px) {
     const graph_inst_t *in = ctx;
     for (int r = 0; r < rows; r++)
-        memcpy(in->pixels + (size_t)(y0 + r) * in->stride,
-               px + (size_t)r * in->width, (size_t)in->width * 2);
+        memcpy(in->pixels + ((size_t)(y0 + r) * in->stride),
+               px + ((size_t)r * in->width), (size_t)in->width * 2);
     return 0;
 }
 
@@ -210,7 +210,9 @@ static bool blankedNow(graph_inst_t *in) {
 
 static void *renderMain(void *arg) {
     graph_inst_t *in = arg;
-    const uint64_t period = NS_PER_SEC / in->hz;
+    uint64_t period = NS_PER_SEC / (in->hz > 0 ? in->hz : 1);
+    if (period == 0)
+        period = 1;
     uint64_t next = nowNs();
 
     while (!in->stop) {
@@ -241,7 +243,7 @@ static void *renderMain(void *arg) {
             recordFrame(in, (uint32_t)((t1 - t0) / 1000));
         next += period;
         if (t1 > next) {
-            uint64_t missed = (t1 - next) / period + 1;
+            uint64_t missed = ((t1 - next) / period) + 1;
             in->skipped += (uint32_t)missed;
             next += missed * period;
         }
@@ -616,45 +618,53 @@ static bool parseNum(const char *s, size_t len, uint32_t *out) {
     return true;
 }
 
-static bool hasKey(const char *p, size_t len, const char *key) {
-    size_t k = strlen(key);
-    return len >= k && strncmp(p, key, k) == 0;
+/* The grant field a numeric option names, or NULL; the caller writes it. */
+// cppcheck-suppress constParameterPointer
+static uint32_t *numberField(grant_t *g, const char *key, unsigned *bit) {
+    static const struct {
+        const char *key;
+        unsigned bit;
+    } keys[] = {
+        {OPT_LAYERS, SEEN_LAYERS}, {OPT_LIST, SEEN_LIST},
+        {OPT_IMAGES, SEEN_IMAGES}, {OPT_IMAGE_BYTES, SEEN_IMAGE_BYTES},
+        {OPT_GRIDS, SEEN_GRIDS},   {OPT_GRID_CELLS, SEEN_GRID_CELLS},
+    };
+    uint32_t *fields[] = {&g->layers,     &g->list,  &g->images,
+                          &g->imageBytes, &g->grids, &g->gridCells};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        if (strcmp(keys[i].key, key) == 0) {
+            *bit = keys[i].bit;
+            return fields[i];
+        }
+    }
+    return NULL;
 }
 
 /* Take one `key=value` option; false for an unknown, repeated or bad one. */
 static bool takeOption(grant_t *g, const char *p, size_t len) {
-    static const struct {
-        const char *key;
-        unsigned bit;
-        size_t off;
-    } nums[] = {
-        {OPT_LAYERS, SEEN_LAYERS, offsetof(grant_t, layers)},
-        {OPT_LIST, SEEN_LIST, offsetof(grant_t, list)},
-        {OPT_IMAGES, SEEN_IMAGES, offsetof(grant_t, images)},
-        {OPT_IMAGE_BYTES, SEEN_IMAGE_BYTES, offsetof(grant_t, imageBytes)},
-        {OPT_GRIDS, SEEN_GRIDS, offsetof(grant_t, grids)},
-        {OPT_GRID_CELLS, SEEN_GRID_CELLS, offsetof(grant_t, gridCells)},
-    };
-    if (hasKey(p, len, OPT_SCREENS)) {
-        size_t n = len - (sizeof(OPT_SCREENS) - 1);
-        if ((g->seen & SEEN_SCREENS) != 0 || n == 0 || n > FB_NAME_MAX)
+    const char *eq = memchr(p, '=', len);
+    char key[16];
+    unsigned bit = 0;
+
+    if (eq == NULL || (size_t)(eq - p) + 1 >= sizeof(key))
+        return false;
+    memcpy(key, p, (size_t)(eq - p) + 1);
+    key[(eq - p) + 1] = '\0';
+    const char *value = eq + 1;
+    size_t vlen = len - (size_t)(value - p);
+    if (strcmp(key, OPT_SCREENS) == 0) {
+        if ((g->seen & SEEN_SCREENS) != 0 || vlen == 0 || vlen > FB_NAME_MAX)
             return false;
-        memcpy(g->screen, p + sizeof(OPT_SCREENS) - 1, n);
-        g->screen[n] = '\0';
+        memcpy(g->screen, value, vlen);
+        g->screen[vlen] = '\0';
         g->seen |= SEEN_SCREENS;
         return true;
     }
-    for (size_t i = 0; i < sizeof(nums) / sizeof(nums[0]); i++) {
-        if (!hasKey(p, len, nums[i].key))
-            continue;
-        size_t k = strlen(nums[i].key);
-        if ((g->seen & nums[i].bit) != 0)
-            return false;
-        g->seen |= nums[i].bit;
-        return parseNum(p + k, len - k,
-                        (uint32_t *)(void *)((char *)g + nums[i].off));
-    }
-    return false;
+    uint32_t *field = numberField(g, key, &bit);
+    if (field == NULL || (g->seen & bit) != 0)
+        return false;
+    g->seen |= bit;
+    return parseNum(value, vlen, field);
 }
 
 static int parseGrant(grant_t *g, const char *options) {
@@ -747,11 +757,19 @@ static bool nextToken(const char **p, char *out, size_t cap) {
 /* A canonical decimal below `count`, or -1. */
 static int parseIndex(const char *s, unsigned count) {
     size_t n = strlen(s);
-    uint32_t v;
+    uint32_t v = 0;
     if (n == 0 || n > ID_DIGITS_MAX || (n > 1 && s[0] == '0') ||
         !parseNum(s, n, &v) || v >= count)
         return -1;
     return (int)v;
+}
+
+/* The directory node of a layers, images or grids tree: the node after it
+ * is one entry of that tree. */
+static uint8_t dirNode(char kind) {
+    if (kind == 'l')
+        return N_LAYERS;
+    return kind == 'i' ? N_IMAGES : N_GRIDS;
 }
 
 static int resolveLeaf(const graph_inst_t *in, const char *dir, const char *p,
@@ -768,10 +786,10 @@ static int resolveLeaf(const graph_inst_t *in, const char *dir, const char *p,
     } else {
         count = in->grids;
     }
-    if (count == 0 || !nextToken(&p, num, sizeof(num))) {
-        if (count == 0)
-            return -ENOENT;
-        *node = dir[0] == 'l' ? N_LAYERS : dir[0] == 'i' ? N_IMAGES : N_GRIDS;
+    if (count == 0)
+        return -ENOENT;
+    if (!nextToken(&p, num, sizeof(num))) {
+        *node = dirNode(dir[0]);
         *idx = 0;
         return 0;
     }
@@ -780,21 +798,21 @@ static int resolveLeaf(const graph_inst_t *in, const char *dir, const char *p,
         return -ENOENT;
     *idx = (uint8_t)n;
     if (!nextToken(&p, leaf, sizeof(leaf))) {
-        *node = dir[0] == 'l' ? N_LAYER : dir[0] == 'i' ? N_IMAGE : N_GRID;
+        *node = dirNode(dir[0]) + 1;
         return 0;
     }
     if (nextToken(&p, num, sizeof(num)))
         return -ENOENT;
     static const struct {
-        char dir;
         const char *name;
         uint8_t node;
+        char dir;
     } leaves[] = {
-        {'l', "list", N_LIST},       {'l', "xform", N_XFORM},
-        {'l', "opacity", N_OPACITY}, {'l', "clip", N_CLIP},
-        {'i', "size", N_ISIZE},      {'i', "data", N_IDATA},
-        {'g', "size", N_GSIZE},      {'g', "cells", N_CELLS},
-        {'g', "palette", N_PALETTE}, {'g', "ctl", N_GCTL},
+        {"list", N_LIST, 'l'},       {"xform", N_XFORM, 'l'},
+        {"opacity", N_OPACITY, 'l'}, {"clip", N_CLIP, 'l'},
+        {"size", N_ISIZE, 'i'},      {"data", N_IDATA, 'i'},
+        {"size", N_GSIZE, 'g'},      {"cells", N_CELLS, 'g'},
+        {"palette", N_PALETTE, 'g'}, {"ctl", N_GCTL, 'g'},
     };
     for (size_t i = 0; i < sizeof(leaves) / sizeof(leaves[0]); i++) {
         if (leaves[i].dir == dir[0] && strcmp(leaves[i].name, leaf) == 0) {
@@ -1133,7 +1151,7 @@ static int writeImageSize(graph_inst_t *in, unsigned idx, const char *text,
 
 static int writeGridCtl(graph_inst_t *in, unsigned idx, const char *buf,
                         size_t nbyte) {
-    char line[TEXT_MAX];
+    char line[TEXT_MAX] = {0};
     int lines = 0;
     int rc = copyLine(line, sizeof(line), buf, nbyte);
     if (rc < 0 || strncmp(line, "scroll ", 7) != 0)
@@ -1142,7 +1160,7 @@ static int writeGridCtl(graph_inst_t *in, unsigned idx, const char *buf,
     bool neg = *s == '-';
     if (neg)
         s++;
-    uint32_t v;
+    uint32_t v = 0;
     if (!parseNum(s, strlen(s), &v) || v > 65535)
         return -EINVAL;
     lines = neg ? -(int)v : (int)v;
@@ -1273,6 +1291,8 @@ static int _SetFlags(vfs_driver_ctx_t d, int fd, vfs_oflags_t flags) {
     return 0;
 }
 
+/* The operation table fixes this signature. */
+// NOLINTNEXTLINE(readability-non-const-parameter)
 static int _Poll(vfs_driver_ctx_t d, int fd, uint32_t *avail) {
     const struct graph_fd_t *f = fdAt(d, fd);
     (void)avail;

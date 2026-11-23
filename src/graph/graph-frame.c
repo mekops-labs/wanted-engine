@@ -24,10 +24,7 @@ static void buildViews(graph_t *g) {
         const graph_image_t *im = &g->images[i];
         g->imageViews[i].w = im->w;
         g->imageViews[i].h = im->h;
-        g->imageViews[i].pix =
-            im->w != 0
-                ? (const uint16_t *)(const void *)(g->imagePool + im->off)
-                : NULL;
+        g->imageViews[i].pix = im->w != 0 ? g->imagePix + (im->off / 2) : NULL;
     }
     for (unsigned i = 0; i < g->cfg.grids; i++) {
         const graph_grid_t *gr = &g->grids[i];
@@ -39,7 +36,7 @@ static void buildViews(graph_t *g) {
             gr->liveCols != 0 ? g->glyphsLive + gr->liveOff : NULL;
         g->gridViews[i].cells =
             gr->liveCols != 0
-                ? g->cellsLive + (size_t)GRAPH_CELL_BYTES * gr->liveOff
+                ? g->cellsLive + ((size_t)GRAPH_CELL_BYTES * gr->liveOff)
                 : NULL;
     }
 }
@@ -47,6 +44,14 @@ static void buildViews(graph_t *g) {
 static graph_res_t viewsOf(const graph_t *g) {
     graph_res_t res = {g->imageViews, g->gridViews};
     return res;
+}
+
+static bool sameMatrix(const float *a, const float *b) {
+    for (int i = 0; i < 6; i++) {
+        if (a[i] != b[i])
+            return false;
+    }
+    return true;
 }
 
 static bool sameClip(const graph_rect_t *a, const graph_rect_t *b) {
@@ -131,7 +136,7 @@ static void updateLayer(graph_t *g, graph_layer_t *l, const graph_res_t *res,
     bool visible = p.alpha != 0 && p.cx0 < p.cx1 && p.cy0 < p.cy1 &&
                    l->liveLen >= GRAPH_LIST_HDR && GraphListCount(l->live) > 0;
     float sig[6] = {p.m.a, p.m.b, p.m.c, p.m.d, p.m.e, p.m.f};
-    bool changed = !l->known || memcmp(sig, l->sigM, sizeof(sig)) != 0 ||
+    bool changed = !l->known || !sameMatrix(sig, l->sigM) ||
                    !sameClip(&l->liveClip, &l->sigClip) ||
                    p.alpha != l->sigAlpha || l->gen != l->sigGen ||
                    visible != l->sigVisible;
@@ -141,14 +146,20 @@ static void updateLayer(graph_t *g, graph_layer_t *l, const graph_res_t *res,
         return;
     }
     l->paint = p;
-    l->binned = false;
-    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-    l->visible = visible && GraphRasterBounds(&p, res, l->live, l->liveLen, &x0,
-                                              &y0, &x1, &y1);
-    l->bx0 = x0;
-    l->by0 = y0;
-    l->bx1 = x1;
-    l->by1 = y1;
+    /* The bins give the layer's rows too, so the list is walked once. */
+    l->nBins = visible ? GraphRasterBin(&p, res, l->live, l->liveLen, l->bins,
+                                        (g->cfg.listBytes / 16) + 1)
+                       : 0;
+    l->binned = true;
+    l->visible = l->nBins > 0;
+    l->by0 = 0;
+    l->by1 = 0;
+    for (size_t i = 0; i < l->nBins; i++) {
+        if (i == 0 || l->bins[i].y0 < l->by0)
+            l->by0 = l->bins[i].y0;
+        if (i == 0 || l->bins[i].y1 > l->by1)
+            l->by1 = l->bins[i].y1;
+    }
     if (changed) {
         if (had)
             markRowsRange(g, oy0, oy1);
@@ -197,6 +208,25 @@ int GraphFramePrepare(graph_t *g, uint64_t nowUs) {
     return rows;
 }
 
+/* Whether the first record drawn into rows [y0, y1) overwrites all of them,
+ * so the strip needs no clearing. */
+static bool firstCovers(const graph_t *g, const graph_res_t *res, int y0,
+                        int y1) {
+    for (unsigned i = 0; i < g->cfg.layers; i++) {
+        const graph_layer_t *l = &g->layers[i];
+        if (!l->visible || l->by1 <= y0 || l->by0 >= y1)
+            continue;
+        for (size_t k = 0; k < l->nBins; k++) {
+            if (l->bins[k].y1 <= y0 || l->bins[k].y0 >= y1)
+                continue;
+            return GraphRasterCovers(&l->paint, res,
+                                     l->live + ((size_t)l->bins[k].off4 * 4),
+                                     g->cfg.width, y0, y1);
+        }
+    }
+    return false;
+}
+
 int GraphFrameRender(graph_t *g, const graph_sink_t *sink) {
     const unsigned strips = g->cfg.stripRows;
     graph_res_t res = viewsOf(g);
@@ -215,14 +245,15 @@ int GraphFrameRender(graph_t *g, const graph_sink_t *sink) {
             n++;
         uint16_t *buf = g->strip[index++ & 1U];
         graph_strip_t s = {buf, g->cfg.width, y, y + n, g->acc};
-        GraphRasterClear(&s, 0);
+        if (!firstCovers(g, &res, y, y + n))
+            GraphRasterClear(&s, 0);
         for (unsigned i = 0; i < g->cfg.layers; i++) {
             graph_layer_t *l = &g->layers[i];
             if (!l->visible || l->by1 <= y || l->by0 >= y + n)
                 continue;
             if (!l->binned) {
                 l->nBins = GraphRasterBin(&l->paint, &res, l->live, l->liveLen,
-                                          l->bins, g->cfg.listBytes / 16 + 1);
+                                          l->bins, (g->cfg.listBytes / 16) + 1);
                 l->binned = true;
             }
             GraphRasterBinned(&s, &l->paint, &res, l->live, l->bins, l->nBins);

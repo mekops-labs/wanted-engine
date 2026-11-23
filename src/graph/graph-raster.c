@@ -10,9 +10,10 @@
 #define Q_TO_PX (1.0f / GRAPH_Q_ONE)
 #define COORD_LIMIT 1.0e7f
 #define AA_SAMPLES 4
-#define AA_UNIT (256 / AA_SAMPLES)
+#define AA_UNIT 64.0F /* 256 over AA_SAMPLES */
 #define ALPHA_FULL 32
 #define MAX_POLY 96
+#define HALF_MASK 0x7BEFU /* each channel without its low bit */
 #define ARC_SEGS_MAX 8
 #define JOIN_POINTS 8
 
@@ -47,18 +48,22 @@ static int mini(int a, int b) { return a < b ? a : b; }
 
 static void mapPoint(const graph_mat_t *m, float x, float y, float *ox,
                      float *oy) {
-    *ox = clampf(m->a * x + m->c * y + m->e);
-    *oy = clampf(m->b * x + m->d * y + m->f);
+    *ox = clampf((m->a * x) + (m->c * y) + m->e);
+    *oy = clampf((m->b * x) + (m->d * y) + m->f);
 }
 
 /* ── Pixels ──────────────────────────────────────────────────────────────── */
 
 static uint16_t *rowPtr(const graph_strip_t *s, int y) {
-    return s->px + (size_t)(y - s->y0) * s->width;
+    return s->px + ((size_t)(y - s->y0) * s->width);
 }
 
 void GraphRasterClear(const graph_strip_t *s, uint16_t colour) {
     size_t n = (size_t)(s->y1 - s->y0) * s->width;
+    if ((colour & 0xFF) == (colour >> 8)) {
+        memset(s->px, colour & 0xFF, n * sizeof(uint16_t));
+        return;
+    }
     for (size_t i = 0; i < n; i++)
         s->px[i] = colour;
 }
@@ -82,9 +87,21 @@ static void fillSpan(const graph_strip_t *s, const graph_paint_t *p, int y,
     if (p->alpha >= ALPHA_FULL) {
         for (int x = x0; x < x1; x++)
             row[x] = colour;
-    } else {
+    } else if (p->alpha == ALPHA_FULL / 2) {
+        /* Half and half: the mean of the two, without a multiply. */
+        const uint32_t half = (uint32_t)(colour >> 1) & HALF_MASK;
         for (int x = x0; x < x1; x++)
-            row[x] = GraphBlend(row[x], colour, p->alpha);
+            row[x] = (uint16_t)(((row[x] >> 1) & HALF_MASK) + half);
+    } else {
+        const uint32_t a = p->alpha;
+        const uint32_t src =
+            ((uint32_t)colour | ((uint32_t)colour << 16)) & GRAPH_BLEND_MASK;
+        for (int x = x0; x < x1; x++) {
+            uint32_t d = ((uint32_t)row[x] | ((uint32_t)row[x] << 16)) &
+                         GRAPH_BLEND_MASK;
+            uint32_t r = (((src - d) * a >> 5) + d) & GRAPH_BLEND_MASK;
+            row[x] = (uint16_t)(r | (r >> 16));
+        }
     }
 }
 
@@ -105,16 +122,18 @@ static int buildEdges(const float *xy, int n, edge_t *e) {
     int m = 0;
     for (int i = 0; i < n; i++) {
         int j = i + 1 == n ? 0 : i + 1;
-        float ya = xy[2 * i + 1];
-        float yb = xy[2 * j + 1];
+        float ya = xy[(2 * (size_t)i) + 1];
+        float yb = xy[(2 * (size_t)j) + 1];
         if (ya == yb)
             continue;
         if (ya < yb)
-            e[m++] = (edge_t){ya, yb, xy[2 * i],
-                              (xy[2 * j] - xy[2 * i]) / (yb - ya)};
+            e[m++] =
+                (edge_t){ya, yb, xy[2 * (size_t)i],
+                         (xy[2 * (size_t)j] - xy[2 * (size_t)i]) / (yb - ya)};
         else
-            e[m++] = (edge_t){yb, ya, xy[2 * j],
-                              (xy[2 * i] - xy[2 * j]) / (ya - yb)};
+            e[m++] =
+                (edge_t){yb, ya, xy[2 * (size_t)j],
+                         (xy[2 * (size_t)i] - xy[2 * (size_t)j]) / (ya - yb)};
     }
     return m;
 }
@@ -122,12 +141,12 @@ static int buildEdges(const float *xy, int n, edge_t *e) {
 /* The span a convex polygon covers on the line y = `yc`. False when none. */
 static bool spanAt(const edge_t *e, int m, float yc, float *lo, float *hi) {
     bool any = false;
-    float l = 0.0f;
-    float h = 0.0f;
+    float l = 0.0F;
+    float h = 0.0F;
     for (int i = 0; i < m; i++) {
         if (!(e[i].y0 <= yc && yc < e[i].y1))
             continue;
-        float x = e[i].x0 + (yc - e[i].y0) * e[i].dxdy;
+        float x = e[i].x0 + ((yc - e[i].y0) * e[i].dxdy);
         if (!any) {
             l = h = x;
             any = true;
@@ -149,9 +168,9 @@ static void fillPolyPlain(const graph_strip_t *s, const graph_paint_t *p,
     for (int y = ya; y < yb; y++) {
         float lo;
         float hi;
-        if (!spanAt(e, m, (float)y + 0.5f, &lo, &hi))
+        if (!spanAt(e, m, (float)y + 0.5F, &lo, &hi))
             continue;
-        fillSpan(s, p, y, ceilInt(lo - 0.5f), ceilInt(hi - 0.5f), colour);
+        fillSpan(s, p, y, ceilInt(lo - 0.5F), ceilInt(hi - 0.5F), colour);
     }
 }
 
@@ -164,7 +183,7 @@ static void fillPolyAa(const graph_strip_t *s, const graph_paint_t *p,
         for (int k = 0; k < AA_SAMPLES; k++) {
             float lo;
             float hi;
-            float yc = (float)y + ((float)k + 0.5f) / AA_SAMPLES;
+            float yc = (float)y + (((float)k + 0.5F) / AA_SAMPLES);
             if (!spanAt(e, m, yc, &lo, &hi))
                 continue;
             if (lo < (float)p->cx0)
@@ -208,8 +227,8 @@ static void fillPoly(const graph_strip_t *s, const graph_paint_t *p,
     float minX = xy[0];
     float maxX = xy[0];
     for (int i = 1; i < n; i++) {
-        float x = xy[2 * i];
-        float y = xy[2 * i + 1];
+        float x = xy[2 * (size_t)i];
+        float y = xy[(2 * (size_t)i) + 1];
         minY = y < minY ? y : minY;
         maxY = y > maxY ? y : maxY;
         minX = x < minX ? x : minX;
@@ -234,9 +253,9 @@ static void fillPoly(const graph_strip_t *s, const graph_paint_t *p,
 static void loadPoints(const graph_paint_t *p, const uint8_t *src, int n,
                        float *xy) {
     for (int i = 0; i < n; i++) {
-        float x = (float)GraphRdS32(src + 8 * i) * Q_TO_PX;
-        float y = (float)GraphRdS32(src + 8 * i + 4) * Q_TO_PX;
-        mapPoint(&p->m, x, y, &xy[2 * i], &xy[2 * i + 1]);
+        float x = (float)GraphRdS32(src + (8 * (size_t)i)) * Q_TO_PX;
+        float y = (float)GraphRdS32(src + (8 * (size_t)i) + 4) * Q_TO_PX;
+        mapPoint(&p->m, x, y, &xy[2 * (size_t)i], &xy[(2 * (size_t)i) + 1]);
     }
 }
 
@@ -254,7 +273,7 @@ static void drawTriangles(const graph_strip_t *s, const graph_paint_t *p,
     int n = GraphRd16(r + GRAPH_POLYGON_COUNT);
     uint16_t colour = GraphRd16(r + GRAPH_POLYGON_COLOUR);
     for (int t = 0; t < n; t++) {
-        loadPoints(p, r + GRAPH_POLYGON_POINTS + 24 * t, 3, xy);
+        loadPoints(p, r + GRAPH_POLYGON_POINTS + (24 * (size_t)t), 3, xy);
         fillPoly(s, p, xy, 3, colour);
     }
 }
@@ -263,44 +282,75 @@ static void drawTriangles(const graph_strip_t *s, const graph_paint_t *p,
 static void fillJoint(const graph_strip_t *s, const graph_paint_t *p, float cx,
                       float cy, float hw, uint16_t colour) {
     static const float ring[JOIN_POINTS][2] = {
-        {1.0f, 0.0f},        {0.7071f, 0.7071f}, {0.0f, 1.0f},
-        {-0.7071f, 0.7071f}, {-1.0f, 0.0f},      {-0.7071f, -0.7071f},
-        {0.0f, -1.0f},       {0.7071f, -0.7071f}};
+        {1.0F, 0.0F},        {0.7071F, 0.7071F}, {0.0F, 1.0F},
+        {-0.7071F, 0.7071F}, {-1.0F, 0.0F},      {-0.7071F, -0.7071F},
+        {0.0F, -1.0F},       {0.7071F, -0.7071F}};
     float xy[2 * JOIN_POINTS];
     for (int i = 0; i < JOIN_POINTS; i++) {
-        xy[2 * i] = cx + ring[i][0] * hw;
-        xy[2 * i + 1] = cy + ring[i][1] * hw;
+        xy[2 * (size_t)i] = cx + ring[i][0] * hw;
+        xy[(2 * (size_t)i) + 1] = cy + ring[i][1] * hw;
     }
     fillPoly(s, p, xy, JOIN_POINTS, colour);
 }
 
+#define FIX_SHIFT 16
+#define FIX_ONE (1 << FIX_SHIFT)
+#define FIX_RANGE 16000.0f
+
 /* A one-pixel line without anti-aliasing: one pixel for each row, or for each
- * column when it is flatter than steep, at the centre of that row or column. */
+ * column when it is flatter than steep, at the centre of that row or column.
+ * Positions step in 16.16 fixed point while the line stays within +-16,000
+ * pixels. */
 static void drawThin(const graph_strip_t *s, const graph_paint_t *p,
                      const float *a, const float *b, uint16_t colour) {
     float dx = b[0] - a[0];
     float dy = b[1] - a[1];
-    if (fabsf(dy) >= fabsf(dx)) {
-        float lo = dy < 0 ? b[1] : a[1];
-        float hi = dy < 0 ? a[1] : b[1];
-        float slope = dy != 0.0f ? dx / dy : 0.0f;
-        int ya = maxi(ceilInt(lo - 0.5f), rowLo(s, p));
-        int yb = mini(ceilInt(hi - 0.5f), rowHi(s, p));
-        for (int y = ya; y < yb; y++) {
-            int x = floorInt(a[0] + ((float)y + 0.5f - a[1]) * slope);
-            if (x >= p->cx0 && x < p->cx1)
-                putPixel(s, p, x, y, colour);
+    const bool steep = fabsf(dy) >= fabsf(dx);
+    /* Major axis: 0 is x, 1 is y. */
+    const int m = steep ? 1 : 0;
+    const int n = 1 - m;
+    float lo = a[m] < b[m] ? a[m] : b[m];
+    float hi = a[m] < b[m] ? b[m] : a[m];
+    float slope = (b[m] != a[m]) ? (b[n] - a[n]) / (b[m] - a[m]) : 0.0F;
+    int m0 = maxi(ceilInt(lo - 0.5F), steep ? rowLo(s, p) : p->cx0);
+    int m1 = mini(ceilInt(hi - 0.5F), steep ? rowHi(s, p) : p->cx1);
+    if (m0 >= m1)
+        return;
+    float minor0 = a[n] + (((float)m0 + 0.5F - a[m]) * slope);
+    float minor1 = a[n] + (((float)m1 + 0.5F - a[m]) * slope);
+    bool opaque = p->alpha >= ALPHA_FULL;
+    if (fabsf(minor0) < FIX_RANGE && fabsf(minor1) < FIX_RANGE) {
+        float scaled = minor0 * FIX_ONE;
+        int pos = (int)scaled;
+        int step = (int)(slope * FIX_ONE);
+        if ((float)pos > scaled)
+            pos -= 1;
+        if (steep && opaque) {
+            uint16_t *row = rowPtr(s, m0);
+            for (int i = m0; i < m1; i++, pos += step, row += s->width) {
+                int q = pos >> FIX_SHIFT;
+                if (q >= p->cx0 && q < p->cx1)
+                    row[q] = colour;
+            }
+            return;
+        }
+        for (int i = m0; i < m1; i++, pos += step) {
+            int q = pos >> FIX_SHIFT;
+            int x = steep ? q : i;
+            int y = steep ? i : q;
+            if (x < p->cx0 || x >= p->cx1 || y < rowLo(s, p) ||
+                y >= rowHi(s, p))
+                continue;
+            uint16_t *px = rowPtr(s, y) + x;
+            *px = opaque ? colour : GraphBlend(*px, colour, p->alpha);
         }
         return;
     }
-    float lo = dx < 0 ? b[0] : a[0];
-    float hi = dx < 0 ? a[0] : b[0];
-    float slope = dy / dx;
-    int xa = maxi(ceilInt(lo - 0.5f), p->cx0);
-    int xb = mini(ceilInt(hi - 0.5f), p->cx1);
-    for (int x = xa; x < xb; x++) {
-        int y = floorInt(a[1] + ((float)x + 0.5f - a[0]) * slope);
-        if (y >= rowLo(s, p) && y < rowHi(s, p))
+    for (int i = m0; i < m1; i++) {
+        int q = floorInt(a[n] + (((float)i + 0.5F - a[m]) * slope));
+        int x = steep ? q : i;
+        int y = steep ? i : q;
+        if (x >= p->cx0 && x < p->cx1 && y >= rowLo(s, p) && y < rowHi(s, p))
             putPixel(s, p, x, y, colour);
     }
 }
@@ -309,14 +359,14 @@ static void drawThin(const graph_strip_t *s, const graph_paint_t *p,
 static void drawSegment(const graph_strip_t *s, const graph_paint_t *p,
                         const float *a, const float *b, float hw,
                         uint16_t colour) {
-    if (hw <= 0.5f && !p->aa) {
+    if (hw <= 0.5F && !p->aa) {
         drawThin(s, p, a, b, colour);
         return;
     }
     float dx = b[0] - a[0];
     float dy = b[1] - a[1];
-    float len = sqrtf(dx * dx + dy * dy);
-    if (len < 1.0e-3f)
+    float len = sqrtf((dx * dx) + (dy * dy));
+    if (len < 1.0e-3F)
         return;
     float nx = -dy / len * hw;
     float ny = dx / len * hw;
@@ -332,14 +382,14 @@ static void drawPolyline(const graph_strip_t *s, const graph_paint_t *p,
     bool closed = r[GRAPH_POLYLINE_CLOSED] != 0;
     int n = GraphRd16(r + GRAPH_POLYLINE_COUNT);
     const uint8_t *pts = r + GRAPH_POLYLINE_POINTS;
-    float hw = (float)width * 0.5f;
-    float prev[2];
-    float first[2];
-    float cur[2];
+    float hw = (float)width * 0.5F;
+    float prev[2] = {0.0F, 0.0F};
+    float first[2] = {0.0F, 0.0F};
+    float cur[2] = {0.0F, 0.0F};
 
     for (int i = 0; i < n; i++) {
-        float x = (float)GraphRdS32(pts + 8 * i) * Q_TO_PX;
-        float y = (float)GraphRdS32(pts + 8 * i + 4) * Q_TO_PX;
+        float x = (float)GraphRdS32(pts + (8 * (size_t)i)) * Q_TO_PX;
+        float y = (float)GraphRdS32(pts + (8 * (size_t)i) + 4) * Q_TO_PX;
         mapPoint(&p->m, x, y, &cur[0], &cur[1]);
         if (i == 0) {
             first[0] = cur[0];
@@ -358,7 +408,7 @@ static void drawPolyline(const graph_strip_t *s, const graph_paint_t *p,
 
 /* Quarter-circle steps of 11.25 degrees: cosine, and sine as the reverse. */
 static const float arcCos[ARC_SEGS_MAX + 1] = {
-    1.0f, 0.9808f, 0.9239f, 0.8315f, 0.7071f, 0.5556f, 0.3827f, 0.1951f, 0.0f};
+    1.0F, 0.9808F, 0.9239F, 0.8315F, 0.7071F, 0.5556F, 0.3827F, 0.1951F, 0.0F};
 
 /* The rectangle as a polygon, clockwise on screen; corners get arcs of radius
  * `rad` pixels in `segs` steps (2, 4 or 8). */
@@ -393,8 +443,8 @@ static int rectPoints(float *xy, const graph_mat_t *m, float x, float y,
                 dy = -sn;
                 break;
             }
-            mapPoint(m, cx[c] + dx * rad, cy[c] + dy * rad, &xy[2 * n],
-                     &xy[2 * n + 1]);
+            mapPoint(m, cx[c] + (dx * rad), cy[c] + (dy * rad),
+                     &xy[2 * (size_t)n], &xy[(2 * (size_t)n) + 1]);
             n++;
         }
     }
@@ -411,17 +461,17 @@ static void drawRect(const graph_strip_t *s, const graph_paint_t *p,
     uint16_t colour = GraphRd16(r + GRAPH_RECT_COLOUR);
     float xy[2 * 4 * (ARC_SEGS_MAX + 1)];
 
-    if (w <= 0.0f || h <= 0.0f)
+    if (w <= 0.0F || h <= 0.0F)
         return;
-    if (rad > w * 0.5f)
-        rad = w * 0.5f;
-    if (rad > h * 0.5f)
-        rad = h * 0.5f;
-    if (rad < 0.5f && p->m.b == 0.0f && p->m.c == 0.0f && !p->aa) {
-        float xa = p->m.a * x + p->m.e;
-        float xb = p->m.a * (x + w) + p->m.e;
-        float ya = p->m.d * y + p->m.f;
-        float yb = p->m.d * (y + h) + p->m.f;
+    if (rad > w * 0.5F)
+        rad = w * 0.5F;
+    if (rad > h * 0.5F)
+        rad = h * 0.5F;
+    if (rad < 0.5F && p->m.b == 0.0F && p->m.c == 0.0F && !p->aa) {
+        float xa = (p->m.a * x) + p->m.e;
+        float xb = (p->m.a * (x + w)) + p->m.e;
+        float ya = (p->m.d * y) + p->m.f;
+        float yb = (p->m.d * (y + h)) + p->m.f;
         if (xa > xb) {
             float t = xa;
             xa = xb;
@@ -432,27 +482,27 @@ static void drawRect(const graph_strip_t *s, const graph_paint_t *p,
             ya = yb;
             yb = t;
         }
-        int r0 = maxi(ceilInt(ya - 0.5f), rowLo(s, p));
-        int r1 = mini(ceilInt(yb - 0.5f), rowHi(s, p));
-        int c0 = ceilInt(xa - 0.5f);
-        int c1 = ceilInt(xb - 0.5f);
+        int r0 = maxi(ceilInt(ya - 0.5F), rowLo(s, p));
+        int r1 = mini(ceilInt(yb - 0.5F), rowHi(s, p));
+        int c0 = ceilInt(xa - 0.5F);
+        int c1 = ceilInt(xb - 0.5F);
         for (int row = r0; row < r1; row++)
             fillSpan(s, p, row, c0, c1, colour);
         return;
     }
-    if (rad < 0.5f) {
+    if (rad < 0.5F) {
         const float corner[8] = {x, y, x + w, y, x + w, y + h, x, y + h};
         for (int i = 0; i < 4; i++)
-            mapPoint(&p->m, corner[2 * i], corner[2 * i + 1], &xy[2 * i],
-                     &xy[2 * i + 1]);
+            mapPoint(&p->m, corner[2 * (size_t)i], corner[(2 * (size_t)i) + 1],
+                     &xy[2 * (size_t)i], &xy[(2 * (size_t)i) + 1]);
         fillPoly(s, p, xy, 4, colour);
         return;
     }
     int segs = 2;
-    float sr = rad * sqrtf(p->m.a * p->m.a + p->m.b * p->m.b);
-    if (sr > 3.0f)
+    float sr = rad * sqrtf((p->m.a * p->m.a) + (p->m.b * p->m.b));
+    if (sr > 3.0F)
         segs = 4;
-    if (sr > 10.0f)
+    if (sr > 10.0F)
         segs = 8;
     int n = rectPoints(xy, &p->m, x, y, w, h, rad, segs);
     fillPoly(s, p, xy, n, colour);
@@ -466,8 +516,8 @@ static void anchor(const graph_paint_t *p, const uint8_t *r, int xOff, int yOff,
     float sx;
     float sy;
     mapPoint(&p->m, x, y, &sx, &sy);
-    *ix = floorInt(sx + 0.5f);
-    *iy = floorInt(sy + 0.5f);
+    *ix = floorInt(sx + 0.5F);
+    *iy = floorInt(sy + 0.5F);
 }
 
 /* One glyph with its top-left at (gx, gy); `cols` columns are drawn. When
@@ -488,15 +538,31 @@ static void drawGlyph(const graph_strip_t *s, const graph_paint_t *p,
         const uint16_t pick[2] = {(uint16_t)bg, fg};
         for (int y = ya; y < yb; y++) {
             uint16_t *dst = rowPtr(s, y) + gx;
-            uint8_t byte = rows[y - gy];
-            bool line = underline && y == gy + f->height - 1;
-            for (int c = 0; c < cols; c++)
-                dst[c] = pick[line || ((byte >> (7 - c)) & 1)];
+            uint32_t bits = rows[y - gy];
+            if (underline && y == gy + f->height - 1)
+                bits = 0xFF;
+            for (int c = 0; c < cols; c++, bits <<= 1)
+                dst[c] = pick[(bits >> 7) & 1];
+        }
+        return;
+    }
+    if (opaque && bg < 0 && !underline && f->rowBytes == 1) {
+        /* Glyph over the picture: write the lit pixels only. */
+        for (int y = ya; y < yb; y++) {
+            uint32_t bits = rows[y - gy];
+            if (bits == 0)
+                continue;
+            uint16_t *row = rowPtr(s, y);
+            bits = (bits << (xa - gx)) & 0xFFU;
+            for (int x = xa; x < xb && bits != 0; x++, bits <<= 1) {
+                if ((bits & 0x80U) != 0)
+                    row[x] = fg;
+            }
         }
         return;
     }
     for (int y = ya; y < yb; y++) {
-        const uint8_t *bits = rows + (size_t)(y - gy) * f->rowBytes;
+        const uint8_t *bits = rows + ((size_t)(y - gy) * f->rowBytes);
         uint16_t *row = rowPtr(s, y);
         bool line = underline && y == gy + f->height - 1;
         for (int x = xa; x < xb; x++) {
@@ -566,11 +632,12 @@ static void drawImage(const graph_strip_t *s, const graph_paint_t *p,
     int xa = maxi(ix, p->cx0);
     int xb = mini(ix + img->w, p->cx1);
     for (int y = ya; y < yb; y++) {
-        const uint16_t *src = img->pix + (size_t)(y - iy) * img->w - ix;
+        const uint16_t *src = img->pix + ((size_t)(y - iy) * img->w) - ix;
         uint16_t *dst = rowPtr(s, y);
         if (xa >= xb) {
             continue;
-        } else if (p->alpha >= ALPHA_FULL) {
+        }
+        if (p->alpha >= ALPHA_FULL) {
             memcpy(dst + xa, src + xa, (size_t)(xb - xa) * sizeof(uint16_t));
         } else {
             for (int x = xa; x < xb; x++)
@@ -584,6 +651,42 @@ static void drawImage(const graph_strip_t *s, const graph_paint_t *p,
 #define ATTR_BG_SHIFT 4
 #define ATTR_INVERSE 0x0100U
 #define ATTR_UNDERLINE 0x0200U
+
+#define GRID_FAST_COLS 64
+
+/* One visible cell of a row, decoded once for every pixel row it draws. */
+typedef struct cell_t {
+    const uint8_t *rows;
+    uint16_t pick[2];
+    bool underline;
+    bool full; /* inside the clip, so the row loop may draw it */
+} cell_t;
+
+static void cellRows(const graph_strip_t *s, int ya, int yb, int gy, int x0,
+                     int fw, int fh, const cell_t *cells, int n) {
+    for (int y = ya; y < yb; y++) {
+        uint16_t *dst = rowPtr(s, y) + x0;
+        int r = y - gy;
+        for (int k = 0; k < n; k++, dst += fw) {
+            if (!cells[k].full)
+                continue;
+            uint32_t bits =
+                cells[k].underline && r == fh - 1 ? 0xFFU : cells[k].rows[r];
+            const uint16_t *pick = cells[k].pick;
+            if (fw == 6) {
+                dst[0] = pick[(bits >> 7) & 1];
+                dst[1] = pick[(bits >> 6) & 1];
+                dst[2] = pick[(bits >> 5) & 1];
+                dst[3] = pick[(bits >> 4) & 1];
+                dst[4] = pick[(bits >> 3) & 1];
+                dst[5] = pick[(bits >> 2) & 1];
+            } else {
+                for (int c = 0; c < fw; c++, bits <<= 1)
+                    dst[c] = pick[(bits >> 7) & 1];
+            }
+        }
+    }
+}
 
 static void drawGrid(const graph_strip_t *s, const graph_paint_t *p,
                      const graph_res_t *res, const uint8_t *r) {
@@ -605,10 +708,15 @@ static void drawGrid(const graph_strip_t *s, const graph_paint_t *p,
     int col1 = colSpan <= 0
                    ? 0
                    : mini((colSpan + f->width - 1) / f->width, (int)g->cols);
+    const bool fast = p->alpha >= ALPHA_FULL && f->rowBytes == 1 &&
+                      col1 - col0 <= GRID_FAST_COLS;
+    cell_t cells[GRID_FAST_COLS];
+
     for (int row = row0; row < row1; row++) {
+        int gy = iy + (row * f->height);
         for (int col = col0; col < col1; col++) {
             const uint8_t *cell =
-                g->cells + (size_t)CELL_BYTES * (row * g->cols + col);
+                g->cells + ((size_t)CELL_BYTES * (row * g->cols + col));
             uint16_t attr = GraphRd16(cell + 2);
             uint16_t fg = g->palette[attr & ATTR_FG_MASK];
             uint16_t bg = g->palette[(attr >> ATTR_BG_SHIFT) & ATTR_FG_MASK];
@@ -618,11 +726,29 @@ static void drawGrid(const graph_strip_t *s, const graph_paint_t *p,
                 bg = t;
             }
             uint16_t idx = g->glyphs != NULL
-                               ? g->glyphs[row * g->cols + col]
+                               ? g->glyphs[(row * g->cols) + col]
                                : GraphFontGlyph(f, GraphRd16(cell));
-            drawGlyph(s, p, f, idx, ix + col * f->width, iy + row * f->height,
-                      f->width, fg, bg, (attr & ATTR_UNDERLINE) != 0);
+            int gx = ix + (col * f->width);
+            bool inside = gx >= p->cx0 && gx + f->width <= p->cx1;
+            if (fast && inside) {
+                cell_t *c = &cells[col - col0];
+                c->rows = GraphFontRows(f, idx);
+                c->pick[0] = bg;
+                c->pick[1] = fg;
+                c->underline = (attr & ATTR_UNDERLINE) != 0;
+                c->full = true;
+                continue;
+            }
+            if (fast)
+                cells[col - col0].full = false;
+            drawGlyph(s, p, f, idx, gx, gy, f->width, fg, bg,
+                      (attr & ATTR_UNDERLINE) != 0);
         }
+        if (fast)
+            cellRows(s, maxi(gy, rowLo(s, p)),
+                     mini(gy + f->height, rowHi(s, p)), gy,
+                     ix + (col0 * f->width), f->width, f->height, cells,
+                     col1 - col0);
     }
 }
 
@@ -690,15 +816,29 @@ static void boxAdd(box_t *b, float x, float y) {
 
 static void boxPoints(box_t *b, const graph_paint_t *p, const uint8_t *pts,
                       int n, float grow) {
+    const graph_mat_t *m = &p->m;
+    float x0 = 0.0F;
+    float y0 = 0.0F;
+    float x1 = 0.0F;
+    float y1 = 0.0F;
+
     for (int i = 0; i < n; i++) {
-        float x = (float)GraphRdS32(pts + 8 * i) * Q_TO_PX;
-        float y = (float)GraphRdS32(pts + 8 * i + 4) * Q_TO_PX;
-        float sx;
-        float sy;
-        mapPoint(&p->m, x, y, &sx, &sy);
-        boxAdd(b, sx - grow, sy - grow);
-        boxAdd(b, sx + grow, sy + grow);
+        float x = (float)GraphRdS32(pts + (8 * (size_t)i)) * Q_TO_PX;
+        float y = (float)GraphRdS32(pts + (8 * (size_t)i) + 4) * Q_TO_PX;
+        float sx = (m->a * x) + (m->c * y) + m->e;
+        float sy = (m->b * x) + (m->d * y) + m->f;
+        if (i == 0) {
+            x0 = x1 = sx;
+            y0 = y1 = sy;
+            continue;
+        }
+        x0 = sx < x0 ? sx : x0;
+        x1 = sx > x1 ? sx : x1;
+        y0 = sy < y0 ? sy : y0;
+        y1 = sy > y1 ? sy : y1;
     }
+    boxAdd(b, clampf(x0) - grow, clampf(y0) - grow);
+    boxAdd(b, clampf(x1) + grow, clampf(y1) + grow);
 }
 
 static void boxAnchored(box_t *b, const graph_paint_t *p, const uint8_t *r,
@@ -713,12 +853,12 @@ static void boxAnchored(box_t *b, const graph_paint_t *p, const uint8_t *r,
 static void boxRecord(box_t *b, const graph_paint_t *p, const graph_res_t *res,
                       const uint8_t *r) {
     /* An anti-aliased edge reaches one pixel past the geometry. */
-    const float edge = p->aa ? 1.0f : 0.0f;
+    const float edge = p->aa ? 1.0F : 0.0F;
     switch (r[0]) {
     case GRAPH_OP_POLYLINE:
         boxPoints(b, p, r + GRAPH_POLYLINE_POINTS,
                   GraphRd16(r + GRAPH_POLYLINE_COUNT),
-                  (float)r[GRAPH_POLYLINE_WIDTH] * 0.5f + edge);
+                  ((float)r[GRAPH_POLYLINE_WIDTH] * 0.5F) + edge);
         break;
     case GRAPH_OP_POLYGON:
         boxPoints(b, p, r + GRAPH_POLYGON_POINTS,
@@ -846,6 +986,21 @@ void GraphRasterBinned(const graph_strip_t *s, const graph_paint_t *p,
     for (size_t i = 0; i < n; i++) {
         if (bins[i].y1 <= s->y0 || bins[i].y0 >= s->y1)
             continue;
-        drawRecord(s, &local, res, list + (size_t)bins[i].off4 * 4);
+        drawRecord(s, &local, res, list + ((size_t)bins[i].off4 * 4));
     }
+}
+
+bool GraphRasterCovers(const graph_paint_t *p, const graph_res_t *res,
+                       const uint8_t *rec, int width, int y0, int y1) {
+    int ix;
+    int iy;
+
+    if (rec[0] != GRAPH_OP_IMAGE || p->alpha < ALPHA_FULL || p->cx0 > 0 ||
+        p->cx1 < width || p->cy0 > y0 || p->cy1 < y1)
+        return false;
+    const graph_img_t *img = &res->images[rec[GRAPH_PLACE_ID]];
+    if (img->pix == NULL)
+        return false;
+    anchor(p, rec, GRAPH_PLACE_X, GRAPH_PLACE_Y, &ix, &iy);
+    return ix <= 0 && ix + img->w >= width && iy <= y0 && iy + img->h >= y1;
 }

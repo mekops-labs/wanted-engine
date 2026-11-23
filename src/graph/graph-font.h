@@ -35,7 +35,7 @@ static inline uint8_t GraphFontAdvance(const graph_font_t *f, uint16_t idx) {
 /* The glyph's rows. */
 static inline const uint8_t *GraphFontRows(const graph_font_t *f,
                                            uint16_t idx) {
-    return f->bits + (size_t)idx * f->height * f->rowBytes;
+    return f->bits + ((size_t)idx * f->height * f->rowBytes);
 }
 
 /* Decode one UTF-8 sequence at `s` of `n` bytes into `*cp`; returns the bytes

@@ -57,7 +57,7 @@ bool GraphParseDecimal(const char *s, size_t len, int intDigits, int fracDigits,
         return false;
     for (int k = nFrac; k < 4; k++)
         frac *= 10;
-    int64_t v = whole * GRAPH_XF_SCALE + frac;
+    int64_t v = (whole * GRAPH_XF_SCALE) + frac;
     *out = neg ? -v : v;
     return true;
 }

@@ -526,6 +526,54 @@ TEST(graph_core, AnImageWriteDamagesItsRowsWithoutACommit) {
     TEST_ASSERT_EQUAL_INT(8, rows);
 }
 
+TEST(graph_core, AFullScreenImageNeedsNoClearingAndASmallerOneDoes) {
+    static uint16_t dirty[2][W * STRIP];
+    GraphFree(g);
+    graph_cfg_t cfg = {W,
+                       H,
+                       2,
+                       2,
+                       0,
+                       LISTB,
+                       IMG_BYTES * 8,
+                       0,
+                       STRIP,
+                       2000,
+                       {dirty[0], dirty[1]}};
+    g = GraphNew(&cfg);
+    TEST_ASSERT_NOT_NULL(g);
+    clockUs = 1000000;
+    TEST_ASSERT_EQUAL_INT(0, imgSize(0, "64 48"));
+    uint8_t row[W * 2];
+    for (int i = 0; i < W; i++) {
+        row[2 * i] = 0x34;
+        row[2 * i + 1] = 0x12;
+    }
+    for (int y = 0; y < H; y++)
+        GraphImageWrite(g, 0, (size_t)y * W * 2, row, sizeof(row));
+    uint8_t buf[64];
+    graph_bld_t b;
+    GraphBldBegin(&b, buf, sizeof(buf), 0, 2, 0);
+    GraphBldImage(&b, 0, 0, 0);
+    long n = GraphBldEnd(&b);
+    TEST_ASSERT_EQUAL_INT(0, GraphLayerList(g, 0, buf, (size_t)n));
+    commit();
+    memset(dirty, 0xAA, sizeof(dirty));
+    frame();
+    for (size_t i = 0; i < W * H; i++)
+        TEST_ASSERT_EQUAL_HEX16(0x1234, screen[i]);
+    /* An image that stops short leaves the rest to the cleared strip. */
+    TEST_ASSERT_EQUAL_INT(0, imgSize(0, "64 40"));
+    for (int y = 0; y < 40; y++)
+        GraphImageWrite(g, 0, (size_t)y * W * 2, row, sizeof(row));
+    memset(dirty, 0xAA, sizeof(dirty));
+    GraphBlank(g, true, clockUs);
+    GraphBlank(g, false, clockUs);
+    frame();
+    TEST_ASSERT_EQUAL_HEX16(0x1234, screen[10 * W + 10]);
+    TEST_ASSERT_EQUAL_HEX16(0, screen[44 * W + 10]);
+}
+
 /* ── Grids ───────────────────────────────────────────────────────────────── */
 
 static int gridSize(unsigned id, const char *t) {
@@ -709,6 +757,8 @@ TEST_GROUP_RUNNER(graph_core) {
     RUN_TEST_CASE(graph_core, ImageSizeAccountingAndErrors);
     RUN_TEST_CASE(graph_core, ANewImageSizeClearsAndNeighboursKeepTheirData);
     RUN_TEST_CASE(graph_core, ImageDataAccessFollowsTheEndOfTheImage);
+    RUN_TEST_CASE(graph_core,
+                  AFullScreenImageNeedsNoClearingAndASmallerOneDoes);
     RUN_TEST_CASE(graph_core, ImageSizeWaitsWhileAFrameRenders);
     RUN_TEST_CASE(graph_core, AnImageWriteDamagesItsRowsWithoutACommit);
     RUN_TEST_CASE(graph_core, GridSizePoolAndErrors);
