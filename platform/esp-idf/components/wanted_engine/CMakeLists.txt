@@ -151,7 +151,9 @@ if(CONFIG_WANTED_VFS_FB)
     list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-fb.c)
 endif()
 if(CONFIG_WANTED_VFS_GRAPH)
-    list(APPEND vfs_srcs ${ENGINE}/src/graph/graph-list.c)
+    list(APPEND vfs_srcs ${ENGINE}/src/graph/graph-list.c
+         ${ENGINE}/src/graph/graph-font.c ${ENGINE}/src/graph/graph-font-data.c
+         ${ENGINE}/src/graph/graph-raster.c)
 endif()
 if(CONFIG_WANTED_VFS_INPUT)
     list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-input.c)
