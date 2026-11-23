@@ -12,8 +12,14 @@ set(sources
     "default_supervisor_cfg.json.h")
 
 # The graph renderer's portable core.
-set(graph-srcs "graph/graph-list.c" "graph/graph-font.c"
-               "graph/graph-font-data.c" "graph/graph-raster.c")
+set(graph-srcs
+    "graph/graph-list.c"
+    "graph/graph-font.c"
+    "graph/graph-font-data.c"
+    "graph/graph-raster.c"
+    "graph/graph-xform.c"
+    "graph/graph-core.c"
+    "graph/graph-frame.c")
 
 # Mandatory core — not configurable; see the Kconfig comment for why.
 set(vfs-srcs

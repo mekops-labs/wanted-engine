@@ -602,19 +602,21 @@ static void boxAnchored(box_t *b, const graph_paint_t *p, const uint8_t *r,
 
 static void boxRecord(box_t *b, const graph_paint_t *p, const graph_res_t *res,
                       const uint8_t *r) {
+    /* An anti-aliased edge reaches one pixel past the geometry. */
+    const float edge = p->aa ? 1.0f : 0.0f;
     switch (r[0]) {
     case GRAPH_OP_POLYLINE:
         boxPoints(b, p, r + GRAPH_POLYLINE_POINTS,
                   GraphRd16(r + GRAPH_POLYLINE_COUNT),
-                  (float)r[GRAPH_POLYLINE_WIDTH] * 0.5f + 1.0f);
+                  (float)r[GRAPH_POLYLINE_WIDTH] * 0.5f + edge);
         break;
     case GRAPH_OP_POLYGON:
         boxPoints(b, p, r + GRAPH_POLYGON_POINTS,
-                  GraphRd16(r + GRAPH_POLYGON_COUNT), 1.0f);
+                  GraphRd16(r + GRAPH_POLYGON_COUNT), edge);
         break;
     case GRAPH_OP_TRIANGLES:
         boxPoints(b, p, r + GRAPH_POLYGON_POINTS,
-                  3 * GraphRd16(r + GRAPH_POLYGON_COUNT), 1.0f);
+                  3 * GraphRd16(r + GRAPH_POLYGON_COUNT), edge);
         break;
     case GRAPH_OP_RECT: {
         float x = (float)GraphRdS32(r + GRAPH_RECT_X) * Q_TO_PX;
@@ -627,8 +629,8 @@ static void boxRecord(box_t *b, const graph_paint_t *p, const graph_res_t *res,
             float sx;
             float sy;
             mapPoint(&p->m, cx[i], cy[i], &sx, &sy);
-            boxAdd(b, sx - 1.0f, sy - 1.0f);
-            boxAdd(b, sx + 1.0f, sy + 1.0f);
+            boxAdd(b, sx - edge, sy - edge);
+            boxAdd(b, sx + edge, sy + edge);
         }
         break;
     }
@@ -684,4 +686,15 @@ bool GraphRasterBounds(const graph_paint_t *p, const graph_res_t *res,
     *x1 = mini(ceilInt(b.x1), p->cx1);
     *y1 = mini(ceilInt(b.y1), p->cy1);
     return *x0 < *x1 && *y0 < *y1;
+}
+
+bool GraphRasterPlaceRows(const graph_paint_t *p, const uint8_t *rec, int yOff,
+                          int h, int *y0, int *y1) {
+    int ix;
+    int iy;
+
+    anchor(p, rec, GRAPH_PLACE_X, GRAPH_PLACE_Y, &ix, &iy);
+    *y0 = maxi(iy + yOff, p->cy0);
+    *y1 = mini(iy + yOff + h, p->cy1);
+    return *y0 < *y1 && p->cx0 < p->cx1;
 }

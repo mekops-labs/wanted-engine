@@ -77,3 +77,9 @@ void GraphRasterList(const graph_strip_t *s, const graph_paint_t *p,
 bool GraphRasterBounds(const graph_paint_t *p, const graph_res_t *res,
                        const uint8_t *list, size_t len, int *x0, int *y0,
                        int *x1, int *y1);
+
+/* The screen rows of an anchored record (image or grid) when the layer
+ * draws `h` rows of it starting `yOff` rows below its anchor, inside the clip
+ * rectangle. False when none. `y1` is exclusive. */
+bool GraphRasterPlaceRows(const graph_paint_t *p, const uint8_t *rec, int yOff,
+                          int h, int *y0, int *y1);
