@@ -170,6 +170,23 @@
     "{\"image\":\"fbcheck\"," FB_CONSOLE_BODY ",\"envs\":[\"ROLE=writer\"],"    \
     "\"drivers\":[{\"name\":\"fb\",\"options\":\"screens=main\"}]}"
 
+/* graphcheck runs as a drawer holding the graph grant and as an observer of
+ * the same screen waiting on its damage. Needs the fb and graph drivers. */
+#define GR_WATCH "grwatch"
+#define GR_DRAW "grdraw"
+#define GR_WATCH_LOG LOG_MOUNT "/" GR_WATCH
+#define GR_DRAW_LOG LOG_MOUNT "/" GR_DRAW
+#define GR_CONSOLE_BODY                                                        \
+    "\"console\":{\"in\":{\"name\":\"null\"},"                               \
+    "\"out\":{\"name\":\"log\"},\"err\":{\"name\":\"log\"}}"
+#define GR_WATCH_CFG_BODY                                                      \
+    "{\"image\":\"graphcheck\"," GR_CONSOLE_BODY ",\"envs\":[\"ROLE=watch\"],"  \
+    "\"drivers\":[{\"name\":\"fb\",\"options\":\"screens=main,observe\"}]}"
+#define GR_DRAW_CFG_BODY                                                       \
+    "{\"image\":\"graphcheck\"," GR_CONSOLE_BODY ",\"envs\":[\"ROLE=draw\"],"   \
+    "\"drivers\":[{\"name\":\"graph\","                                    \
+    "\"options\":\"screens=main,layers=2,list=256\"}]}"
+
 /* inputcheck runs as an owner, an injector and a blocked reader. The devices
  * come from `system.inputs`, so a build without the input driver skips the
  * check. */
@@ -1767,6 +1784,54 @@ static void fb_check(void) {
     delete_wapp(FB_DRAW);
 }
 
+/* A drawer submits two layers and commits; an observer of the same screen
+ * wakes on the frame's damage and reads the rendered pixels. */
+static void graph_check(void) {
+    static char watch[512]; /* off the 4 KiB wapp stack */
+    static char draw[512];
+
+    if (!has_driver("fb") || !has_driver("graph")) {
+        tap_diag("graph: skipped — engine built without the graph driver");
+        return;
+    }
+
+    create_wapp(GR_WATCH);
+    create_wapp(GR_DRAW);
+    int cfg = write_path("/dev/wanted/wapps/" GR_WATCH "/config",
+                         GR_WATCH_CFG_BODY) >= 0 &&
+              write_path("/dev/wanted/wapps/" GR_DRAW "/config",
+                         GR_DRAW_CFG_BODY) >= 0;
+    int up = cfg && start_wapp(GR_WATCH) &&
+             wait_state("/dev/wanted/wapps/" GR_WATCH "/state", 1);
+    int drew = up && start_wapp(GR_DRAW);
+    wait_dead(GR_DRAW);
+    wait_dead(GR_WATCH);
+
+    int w = read_path(GR_WATCH_LOG, watch, sizeof(watch)) > 0;
+    int d = read_path(GR_DRAW_LOG, draw, sizeof(draw)) > 0;
+    tap_ok(drew && w && d && strstr(draw, "graph-draw:done") != NULL &&
+               strstr(watch, "graph-done") != NULL,
+           "graph: the drawer and the observer both ran to completion");
+    tap_ok(d && strstr(draw, "graph-staged") != NULL &&
+               strstr(draw, "graph-committed") != NULL,
+           "graph: two layers stage and commit through the nodes");
+    tap_ok(d && strstr(draw, "graph-bad:einval") != NULL &&
+               strstr(draw, "graph-big:enospc") != NULL,
+           "graph: a malformed list is EINVAL and an oversized one ENOSPC");
+    tap_ok(d && strstr(draw, "graph-xform:readback") != NULL,
+           "graph: a staged transform reads back in the written format");
+    tap_ok(w && strstr(watch, "graph-damage:records") != NULL,
+           "graph: the observer receives damage records from the frames");
+    tap_ok(w && strstr(watch, "graph-pixels:ok") != NULL,
+           "graph: the observer reads the committed picture, transform "
+           "included");
+    tap_ok(d && strstr(draw, "graph-stats:frames") != NULL,
+           "graph: stats count rendered frames");
+
+    delete_wapp(GR_WATCH);
+    delete_wapp(GR_DRAW);
+}
+
 /* An owner launched first, blocked in poll() on events and a socket, wakes on
  * the batch an injector queues, and reads it back byte for byte. A third wapp
  * parked in a read on an idle device ends promptly on a stop. */
@@ -1853,6 +1918,7 @@ int main(void) {
         {"random_check", random_check},
         {"ota_check", ota_check},
         {"fb_check", fb_check},
+        {"graph_check", graph_check},
         {"input_check", input_check},
         {"pipe_duplex_check", pipe_duplex_check},
         {"pipe_grant_check", pipe_grant_check},

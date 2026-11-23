@@ -42,6 +42,7 @@ stages:
   script:
     - just setconfig WANTED_VFS_FB=y
     - just setconfig WANTED_VFS_FB_OBSERVE=y
+    - just setconfig WANTED_VFS_GRAPH=y
     - just setconfig WANTED_VFS_INPUT=y
     - just setconfig WANTED_VFS_INPUT_INJECT=y
     - just setconfig WANTED_VFS_LED=y
@@ -127,6 +128,21 @@ extra-drivers:
   script:
     - just test-extra-drivers
 
+sanitize-graph:
+  stage: test
+  cache:
+    *ccache_cache
+  variables:
+    BUILD_DIR: build-sanitize
+    CC: gcc
+  script:
+    - just setconfig WANTED_BUILD_SANITIZE=y
+    - just setconfig WANTED_VFS_FB=y
+    - just setconfig WANTED_VFS_FB_OBSERVE=y
+    - just setconfig WANTED_VFS_GRAPH=y
+    - just build
+    - cd build-sanitize && ctest --output-on-failure -R '^graph'
+
 coverage:
   stage: test
   variables:
@@ -136,6 +152,7 @@ coverage:
     - just setconfig WANTED_BUILD_COVERAGE=y
     - just setconfig WANTED_VFS_FB=y
     - just setconfig WANTED_VFS_FB_OBSERVE=y
+    - just setconfig WANTED_VFS_GRAPH=y
     - just setconfig WANTED_VFS_INPUT=y
     - just setconfig WANTED_VFS_INPUT_INJECT=y
     - just setconfig WANTED_VFS_LED=y

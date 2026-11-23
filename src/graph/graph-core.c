@@ -628,7 +628,7 @@ void GraphApplyCommit(graph_t *g, uint64_t nowUs) {
 
 uint32_t GraphCommit(graph_t *g, uint64_t nowUs) {
     g->commitReq++;
-    if (g->blanked)
+    if (g->blanked && !g->busy)
         GraphApplyCommit(g, nowUs);
     return g->commitReq;
 }

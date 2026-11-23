@@ -154,6 +154,7 @@ if(CONFIG_WANTED_VFS_GRAPH)
     list(
         APPEND
         vfs_srcs
+        ${ENGINE}/src/vfs/vfs-graph.c
         ${ENGINE}/src/graph/graph-list.c
         ${ENGINE}/src/graph/graph-font.c
         ${ENGINE}/src/graph/graph-font-data.c

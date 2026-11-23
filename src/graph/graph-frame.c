@@ -234,7 +234,11 @@ int GraphFrameRender(graph_t *g, const graph_sink_t *sink) {
     return sent;
 }
 
-void GraphFrameEnd(graph_t *g) { g->busy = false; }
+void GraphFrameEnd(graph_t *g) {
+    g->busy = false;
+    if (g->blanked && g->commitReq != g->commitApplied)
+        GraphApplyCommit(g, g->now);
+}
 
 int GraphFrame(graph_t *g, uint64_t nowUs, const graph_sink_t *sink) {
     int rows = GraphFramePrepare(g, nowUs);

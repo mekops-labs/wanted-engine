@@ -89,7 +89,8 @@ size_t GraphImageRead(const graph_t *g, unsigned image, size_t off,
 /* ── Commit, blank, frames ───────────────────────────────────────────────── */
 
 /* Ask for every staged change to show from the next frame. While blanked the
- * change applies at once. Returns the commit's number. */
+ * change applies at once, or when the frame in flight ends. Returns the
+ * commit's number. */
 uint32_t GraphCommit(graph_t *g, uint64_t nowUs);
 /* The number of the last commit that has been applied. */
 uint32_t GraphCommitApplied(const graph_t *g);

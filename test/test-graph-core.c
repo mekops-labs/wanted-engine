@@ -426,6 +426,16 @@ TEST(graph_core, CommitWhileBlankedAppliesAtOnce) {
     TEST_ASSERT_EQUAL_HEX16(RED, screen[6 * W + 6]);
 }
 
+TEST(graph_core, ACommitWhileBlankedAndBusyAppliesWhenTheFrameEnds) {
+    stageRect(0, 4, 4, 8, 8, RED);
+    GraphFramePrepare(g, clockUs);
+    GraphBlank(g, true, clockUs);
+    commit();
+    TEST_ASSERT_EQUAL_UINT32(0, GraphCommitApplied(g));
+    GraphFrameEnd(g);
+    TEST_ASSERT_EQUAL_UINT32(1, GraphCommitApplied(g));
+}
+
 /* ── Images ──────────────────────────────────────────────────────────────── */
 
 static int imgSize(unsigned id, const char *t) {
@@ -662,6 +672,8 @@ TEST_GROUP_RUNNER(graph_core) {
     RUN_TEST_CASE(graph_core, OpacityAndClipChangesDamageTheirRows);
     RUN_TEST_CASE(graph_core, BlankOffDamagesTheWholeScreen);
     RUN_TEST_CASE(graph_core, CommitWhileBlankedAppliesAtOnce);
+    RUN_TEST_CASE(graph_core,
+                  ACommitWhileBlankedAndBusyAppliesWhenTheFrameEnds);
     RUN_TEST_CASE(graph_core, ImageSizeAccountingAndErrors);
     RUN_TEST_CASE(graph_core, ANewImageSizeClearsAndNeighboursKeepTheirData);
     RUN_TEST_CASE(graph_core, ImageDataAccessFollowsTheEndOfTheImage);
