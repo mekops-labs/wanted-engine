@@ -49,6 +49,16 @@ if(CONFIG_WANTED_BUILD_COVERAGE)
     set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} --coverage")
 endif()
 
+if(CONFIG_WANTED_BUILD_SANITIZE)
+    message("-- Sanitizer build enabled")
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer
+                        -O1 -g)
+    set(CMAKE_EXE_LINKER_FLAGS
+        "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=address,undefined")
+    set(CMAKE_SHARED_LINKER_FLAGS
+        "${CMAKE_SHARED_LINKER_FLAGS} -fsanitize=address,undefined")
+endif()
+
 # Engine-only warning guard. The NuttX kbuild already compiles with these.
 set(WANTED_STRICT_WARNINGS -Werror=strict-prototypes -Werror=undef)
 

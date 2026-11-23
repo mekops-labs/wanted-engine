@@ -129,6 +129,14 @@ config WANTED_BUILD_COVERAGE
 	  can produce a report. Must be set before any target is defined, so it
 	  applies to the engine library itself rather than only the test binary.
 
+config WANTED_BUILD_SANITIZE
+	bool "Instrument with the address and undefined-behaviour sanitizers"
+	default n
+	help
+	  Compile and link every host target with -fsanitize=address,undefined
+	  at -O1, so a unit-test run reports memory errors and undefined
+	  behaviour. Linux host builds only.
+
 config WANTED_BUILD_STATIC_CLI
 	bool "Link wanted-cli statically"
 	default n
