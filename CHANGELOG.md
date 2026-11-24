@@ -1,17 +1,18 @@
 Changelog
 =========
 
-Unreleased
-----------
+0.34.0 (2026-11-24)
+-------------------
 
 ### Added
 
-- `CONFIG_WANTED_VFS_GRAPH` adds `/dev/graph/<screen>/`: a retained display
-  list per layer that the engine rasterizes and moves at the frame rate, with
-  images, text grids, four bitmap fonts, and `commit`, `blank` and `stats`.
+- `CONFIG_WANTED_VFS_GRAPH` serves `/dev/graph/<screen>/`: retained display
+  lists per layer, rasterized and moved by the engine at the frame rate.
+- `/dev/graph` takes images, text grids and four bitmap fonts, and has the
+  `commit`, `blank` and `stats` nodes.
 - `sdk/graph/graph.h` builds display lists that the driver accepts.
-- A board attaches a panel with `GraphSinkAttach`; engine code draws with
-  `GraphClaim`. A screen without a sink renders into its `fb` pixels.
+- `GraphSinkAttach` attaches a board panel; `GraphClaim` lets engine code draw.
+- A graph screen without a sink renders into its `fb` pixels.
 - `fb_screen_desc_t.noPixels` registers a screen that holds no pixels.
 - `PlatformThreadStart` and `PlatformThreadJoin` run helper threads.
 - `CONFIG_WANTED_BUILD_SANITIZE` builds host targets with ASan and UBSan.
@@ -24,9 +25,8 @@ Unreleased
 
 ### Fixed
 
-- The per-wapp page cap counts the initial memory a wapp declares even when
-  it never grows it. Such a wapp loaded past any cap; now one that declares
-  more than `WASM_MAX_MEMORY_PAGES` is refused at load.
+- The page cap counts a wapp's declared initial memory: one declaring more
+  than `WASM_MAX_MEMORY_PAGES` is refused at load.
 
 0.33.0 (2026-11-18)
 -------------------
