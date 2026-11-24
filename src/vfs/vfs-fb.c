@@ -219,7 +219,8 @@ int FbScreenRegister(const fb_screen_desc_t *desc) {
                     have->height == desc->height &&
                     have->format == desc->format && have->ops == desc->ops &&
                     have->backing == desc->backing &&
-                    have->refreshModes == desc->refreshModes;
+                    have->refreshModes == desc->refreshModes &&
+                    (have->pixels == NULL) == desc->noPixels;
         return same ? 0 : -EEXIST;
     }
     if (table.count >= CONFIG_WANTED_FB_MAX_SCREENS)
