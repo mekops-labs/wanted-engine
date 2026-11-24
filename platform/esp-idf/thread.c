@@ -1,9 +1,11 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 /* Helper threads on ESP-IDF pthreads, with a core and a priority the driver
- * asks for. The stack stays in internal RAM. */
+ * asks for. The stack stays in internal RAM. The caller's pthread config is
+ * put back, so its later threads do not inherit this one's. */
 
 #include <pthread.h>
+#include <stdbool.h>
 
 #include <esp_pthread.h>
 #include <freertos/FreeRTOS.h>
@@ -18,7 +20,10 @@ struct plat_thread_t {
 plat_thread_t *PlatformThreadStart(void *(*fn)(void *), void *arg,
                                    const plat_thread_cfg_t *cfg) {
     esp_pthread_cfg_t c = esp_pthread_get_default_config();
+    esp_pthread_cfg_t prev;
+    bool hadPrev = esp_pthread_get_cfg(&prev) == ESP_OK;
     plat_thread_t *t = WantedMalloc(sizeof(*t));
+    int rc;
 
     if (t == NULL)
         return NULL;
@@ -31,7 +36,11 @@ plat_thread_t *PlatformThreadStart(void *(*fn)(void *), void *arg,
             c.prio += (size_t)cfg->priority;
     }
     esp_pthread_set_cfg(&c);
-    if (pthread_create(&t->id, NULL, fn, arg) != 0) {
+    rc = pthread_create(&t->id, NULL, fn, arg);
+    if (!hadPrev)
+        prev = esp_pthread_get_default_config();
+    esp_pthread_set_cfg(&prev);
+    if (rc != 0) {
         WantedFree(t);
         return NULL;
     }
