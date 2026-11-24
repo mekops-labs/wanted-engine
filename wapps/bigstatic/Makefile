@@ -1,8 +1,6 @@
-# biginit test wapp builder.
-#
-# Declares FOUR initial linear-memory pages (256 KiB) so the module's starting
-# memory exceeds a small engine cap. Used by test/memcap.sh to verify the
-# load-time rejection in WASM_MAX_MEMORY_PAGES enforcement.
+# bigstatic test wapp builder: four initial pages of static data, no
+# memory.grow, so the runtime may shrink its memory at load. test/memcap.sh
+# checks that the page cap still counts the four declared pages.
 
 mkfile_path := $(abspath $(lastword $(MAKEFILE_LIST)))
 current_dir := $(notdir $(patsubst %/,%,$(dir $(mkfile_path))))
