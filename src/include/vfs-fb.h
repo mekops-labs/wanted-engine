@@ -79,8 +79,8 @@ typedef enum fb_owner_t {
 int FbScreenClaim(const char *name, fb_owner_t kind, bool pixels,
                   void (*yield)(void *), void *arg);
 
-/* Give the screen up. Ignored unless `kind` holds it. */
-void FbScreenRelease(const char *name, fb_owner_t kind);
+/* Give the screen up. False, and nothing changes, unless `kind` holds it. */
+bool FbScreenRelease(const char *name, fb_owner_t kind);
 
 /* The pixels the owner renders into, and their row length. NULL for an
  * unknown name. */

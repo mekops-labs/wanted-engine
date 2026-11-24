@@ -379,23 +379,27 @@ int FbScreenClaim(const char *name, fb_owner_t kind, bool pixels,
 }
 
 /* Drop the owner of `s` when it is `kind`. Caller holds the lock. */
-static void dropOwner(fb_screen_t *s, fb_owner_t kind) {
+static bool dropOwner(fb_screen_t *s, fb_owner_t kind) {
     if (s->owner != kind)
-        return;
+        return false;
     s->owner = FB_OWNER_NONE;
     s->ownerPixels = false;
     s->yield = NULL;
     s->yieldArg = NULL;
+    return true;
 }
 
-void FbScreenRelease(const char *name, fb_owner_t kind) {
+bool FbScreenRelease(const char *name, fb_owner_t kind) {
+    bool dropped = false;
+
     if (name == NULL || table.lock == NULL)
-        return;
+        return false;
     PlatformMutexLock(table.lock);
     fb_screen_t *s = findScreen(name, strlen(name));
     if (s != NULL)
-        dropOwner(s, kind);
+        dropped = dropOwner(s, kind);
     PlatformMutexUnlock(table.lock);
+    return dropped;
 }
 
 uint8_t *FbScreenPixelsRw(const char *name, uint32_t *stride) {

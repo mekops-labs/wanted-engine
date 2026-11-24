@@ -82,7 +82,8 @@ typedef struct graph_inst_t {
     graph_sink_t iface;
     fb_owner_t kind;
     volatile bool stop;
-    bool detached;
+    bool detached;  /* under `lock`: a grant took the screen */
+    bool yieldDone; /* under `lock`: clientYield no longer touches this */
     unsigned hz;
     uint8_t *pixels; /* headless: the screen's pixels */
     uint32_t stride;
@@ -277,11 +278,15 @@ static void freeInst(graph_inst_t *in) {
     WantedFree(in);
 }
 
+/* The caller that takes the handle under `lock` joins it. */
 static void stopThread(graph_inst_t *in) {
+    PlatformMutexLock(in->lock);
+    plat_thread_t *t = in->thread;
+    in->thread = NULL;
+    PlatformMutexUnlock(in->lock);
     in->stop = true;
     PlatformReadyStop(in->ready);
-    PlatformThreadJoin(in->thread);
-    in->thread = NULL;
+    PlatformThreadJoin(t);
 }
 
 typedef struct inst_cfg_t {
@@ -405,15 +410,36 @@ struct graph_client_t {
     graph_inst_t *in;
 };
 
-/* A grant took the screen: stop drawing and tell the client. */
+/* A grant took the screen: stop drawing and tell the client. `in` may be
+ * freed once yieldDone is set, so the callback is copied out first. */
 static void clientYield(void *arg) {
     graph_inst_t *in = arg;
-    stopThread(in);
     PlatformMutexLock(in->lock);
     in->detached = true;
     PlatformMutexUnlock(in->lock);
-    if (in->Released != NULL)
-        in->Released(in->relArg);
+    stopThread(in);
+    PlatformMutexLock(in->lock);
+    void (*released)(void *) = in->Released;
+    void *relArg = in->relArg;
+    in->yieldDone = true;
+    PlatformMutexUnlock(in->lock);
+    if (released != NULL)
+        released(relArg);
+}
+
+/* Give the screen back. When a grant took it first, its clientYield is
+ * running or about to; wait for it before `in` is freed. */
+static void clientRelease(graph_inst_t *in) {
+    if (FbScreenRelease(in->screen, FB_OWNER_NATIVE))
+        return;
+    for (;;) {
+        PlatformMutexLock(in->lock);
+        bool done = in->yieldDone;
+        PlatformMutexUnlock(in->lock);
+        if (done)
+            return;
+        PlatformClockNanoSleep(PLAT_CLOCKID_MONOTONIC, POLL_SLEEP_NS, 0);
+    }
 }
 
 graph_client_t *GraphClaim(const graph_claim_t *claim, int *err) {
@@ -435,14 +461,24 @@ graph_client_t *GraphClaim(const graph_claim_t *claim, int *err) {
     }
     cl->in = in;
     in->kind = FB_OWNER_NATIVE;
-    in->Released = claim->Released;
-    in->relArg = claim->arg;
     *e = FbScreenClaim(in->screen, FB_OWNER_NATIVE, in->sink == NULL,
                        clientYield, in);
     if (*e == 0) {
-        *e = startInst(in);
+        /* A grant may take the screen before this; then nothing starts and
+         * the client is not called back for a claim that failed. */
+        PlatformMutexLock(in->lock);
+        if (in->detached) {
+            *e = -EBUSY;
+        } else {
+            *e = startInst(in);
+            if (*e == 0) {
+                in->Released = claim->Released;
+                in->relArg = claim->arg;
+            }
+        }
+        PlatformMutexUnlock(in->lock);
         if (*e < 0)
-            FbScreenRelease(in->screen, FB_OWNER_NATIVE);
+            clientRelease(in);
     }
     if (*e < 0) {
         freeInst(in);
@@ -456,10 +492,8 @@ void GraphRelease(graph_client_t *c) {
     if (c == NULL)
         return;
     graph_inst_t *in = c->in;
-    if (!in->detached) {
-        stopThread(in);
-        FbScreenRelease(in->screen, FB_OWNER_NATIVE);
-    }
+    stopThread(in);
+    clientRelease(in);
     freeInst(in);
     WantedFree(c);
 }

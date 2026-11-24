@@ -3,6 +3,7 @@
 #include "unity_fixture.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -814,6 +815,51 @@ TEST(graph_native, AnFbWriterTakesTheScreenOverToo) {
     GraphRelease(cl);
 }
 
+static graph_client_t *selfRelease;
+
+static void releaseInCallback(void *arg) {
+    (void)arg;
+    GraphRelease(selfRelease);
+    selfRelease = NULL;
+    released++;
+}
+
+TEST(graph_native, TheReleaseCallbackMayReleaseTheClient) {
+    int err = 0;
+    graph_claim_t c = claimOf("main");
+    c.Released = releaseInCallback;
+    selfRelease = GraphClaim(&c, &err);
+    TEST_ASSERT_NOT_NULL(selfRelease);
+    TEST_ASSERT_TRUE(attachGraph(&gp, GRANT));
+    TEST_ASSERT_EQUAL_INT(1, released);
+    TEST_ASSERT_NULL(selfRelease);
+}
+
+static volatile bool racing;
+
+static void *claimLoop(void *arg) {
+    (void)arg;
+    while (racing) {
+        int err = 0;
+        graph_claim_t c = claimOf("main");
+        GraphRelease(GraphClaim(&c, &err));
+    }
+    return NULL;
+}
+
+TEST(graph_native, ClaimsAndReleasesRaceGrantTakeoversSafely) {
+    pthread_t t;
+    racing = true;
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&t, NULL, claimLoop, NULL));
+    for (int i = 0; i < 200; i++) {
+        if (attachGraph(&gp, GRANT))
+            detach(&gp);
+    }
+    racing = false;
+    pthread_join(t, NULL);
+    TEST_ASSERT_TRUE(attachGraph(&gp, GRANT));
+}
+
 TEST(graph_native, ReleaseFreesTheScreen) {
     int err = 0;
     graph_claim_t c = claimOf("main");
@@ -868,5 +914,7 @@ TEST_GROUP_RUNNER(graph_native) {
     RUN_TEST_CASE(graph_native, ADrawsThroughTheSameNodesAsAGrant);
     RUN_TEST_CASE(graph_native, AGrantTakesTheScreenOverAndTheClientIsNotified);
     RUN_TEST_CASE(graph_native, AnFbWriterTakesTheScreenOverToo);
+    RUN_TEST_CASE(graph_native, TheReleaseCallbackMayReleaseTheClient);
+    RUN_TEST_CASE(graph_native, ClaimsAndReleasesRaceGrantTakeoversSafely);
     RUN_TEST_CASE(graph_native, ReleaseFreesTheScreen);
 }
