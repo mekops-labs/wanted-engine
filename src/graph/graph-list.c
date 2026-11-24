@@ -18,12 +18,13 @@ static bool zeroBytes(const uint8_t *p, size_t n) {
 }
 
 static bool checkPolyline(const uint8_t *r, uint32_t len) {
+    if (len < GRAPH_POLYLINE_POINTS)
+        return false;
     uint8_t width = r[GRAPH_POLYLINE_WIDTH];
     uint8_t closed = r[GRAPH_POLYLINE_CLOSED];
     uint16_t n = GraphRd16(r + GRAPH_POLYLINE_COUNT);
 
-    if (len < GRAPH_POLYLINE_POINTS || width < 1 ||
-        width > GRAPH_POLYLINE_MAX_WIDTH || closed > 1 ||
+    if (width < 1 || width > GRAPH_POLYLINE_MAX_WIDTH || closed > 1 ||
         n < GRAPH_POLYLINE_MIN_POINTS || n > GRAPH_POLYLINE_MAX_POINTS)
         return false;
     if (!zeroBytes(r + GRAPH_POLYLINE_COUNT + 2, 2))
@@ -32,18 +33,21 @@ static bool checkPolyline(const uint8_t *r, uint32_t len) {
 }
 
 static bool checkPolygon(const uint8_t *r, uint32_t len) {
+    if (len < GRAPH_POLYGON_POINTS)
+        return false;
     uint16_t n = GraphRd16(r + GRAPH_POLYGON_COUNT);
 
-    if (len < GRAPH_POLYGON_POINTS || n < GRAPH_POLYGON_MIN_POINTS ||
-        n > GRAPH_POLYGON_MAX_POINTS)
+    if (n < GRAPH_POLYGON_MIN_POINTS || n > GRAPH_POLYGON_MAX_POINTS)
         return false;
     return len == GRAPH_POLYGON_POINTS + POINT_BYTES * n;
 }
 
 static bool checkTriangles(const uint8_t *r, uint32_t len) {
+    if (len < GRAPH_POLYGON_POINTS)
+        return false;
     uint16_t n = GraphRd16(r + GRAPH_POLYGON_COUNT);
 
-    if (len < GRAPH_POLYGON_POINTS || n < 1 || n > GRAPH_TRIANGLES_MAX)
+    if (n < 1 || n > GRAPH_TRIANGLES_MAX)
         return false;
     return len == GRAPH_POLYGON_POINTS + 3 * POINT_BYTES * n;
 }

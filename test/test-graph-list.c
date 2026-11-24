@@ -3,6 +3,7 @@
 #include "unity_fixture.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <graph/graph-list.h>
@@ -269,6 +270,20 @@ TEST(graph_list, PolygonAndTriangleCounts) {
     EXPECT_BAD(n);
 }
 
+TEST(graph_list, AShortPointRecordAtTheEndIsNotReadPast) {
+    static const uint8_t ops[] = {GRAPH_OP_POLYLINE, GRAPH_OP_POLYGON,
+                                  GRAPH_OP_TRIANGLES};
+    for (size_t i = 0; i < sizeof(ops); i++) {
+        /* An exact-size heap copy, so a sanitizer sees a read past it. */
+        size_t n = rawRecord(ops[i], 4); /* the record header alone */
+        uint8_t *exact = malloc(n);
+        TEST_ASSERT_NOT_NULL(exact);
+        memcpy(exact, buf, n);
+        TEST_ASSERT_EQUAL_INT(-EINVAL, GraphListValidate(exact, n, &lim));
+        free(exact);
+    }
+}
+
 TEST(graph_list, RectangleBodyIsChecked) {
     size_t n = rawRecord(GRAPH_OP_RECT, 24);
     TEST_ASSERT_EQUAL_INT(0, GraphListValidate(buf, n, &lim));
@@ -422,6 +437,7 @@ TEST_GROUP_RUNNER(graph_list) {
     RUN_TEST_CASE(graph_list, OversizedListIsEnospcEvenWhenMalformed);
     RUN_TEST_CASE(graph_list, PolylineLimits);
     RUN_TEST_CASE(graph_list, PolygonAndTriangleCounts);
+    RUN_TEST_CASE(graph_list, AShortPointRecordAtTheEndIsNotReadPast);
     RUN_TEST_CASE(graph_list, RectangleBodyIsChecked);
     RUN_TEST_CASE(graph_list, TextFieldsAreChecked);
     RUN_TEST_CASE(graph_list, ImageAndGridIdsAreBoundByTheGrant);
