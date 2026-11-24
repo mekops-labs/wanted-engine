@@ -3,6 +3,7 @@
 #include "unity_fixture.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -184,6 +185,25 @@ TEST_SETUP(graph_grant) { registerScreens("aux"); }
 TEST_TEAR_DOWN(graph_grant) { teardown(); }
 
 #define EXPECT_REJECTED(opts) TEST_ASSERT_NULL(VfsGraphInit(NULL, opts))
+
+TEST(graph_grant, TheLargestGrantListsItsLayersAndGrids) {
+    char grant[128];
+    char out[512];
+    snprintf(grant, sizeof(grant), "screens=main,layers=%d,list=64",
+             CONFIG_WANTED_GRAPH_MAX_LAYERS);
+    if (CONFIG_WANTED_GRAPH_MAX_GRIDS > 0)
+        snprintf(grant + strlen(grant), sizeof(grant) - strlen(grant),
+                 ",grids=%d,grid_cells=40", CONFIG_WANTED_GRAPH_MAX_GRIDS);
+    TEST_ASSERT_TRUE(attachGraph(&gp, grant));
+    TEST_ASSERT_EQUAL_INT(
+        0, listDir(&gp, "/dev/graph/main/layers", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING_LEN("0,", out, 2);
+    if (CONFIG_WANTED_GRAPH_MAX_GRIDS > 0) {
+        TEST_ASSERT_EQUAL_INT(
+            0, listDir(&gp, "/dev/graph/main/grids", out, sizeof(out)));
+        TEST_ASSERT_EQUAL_STRING_LEN("0", out, 1);
+    }
+}
 
 TEST(graph_grant, MalformedGrantsFailTheLaunch) {
     EXPECT_REJECTED(NULL);
@@ -804,6 +824,7 @@ TEST(graph_native, ReleaseFreesTheScreen) {
 
 TEST_GROUP_RUNNER(graph_grant) {
     RUN_TEST_CASE(graph_grant, MalformedGrantsFailTheLaunch);
+    RUN_TEST_CASE(graph_grant, TheLargestGrantListsItsLayersAndGrids);
     RUN_TEST_CASE(graph_grant, OutOfRangeLimitsFailTheLaunch);
     RUN_TEST_CASE(graph_grant, ScreenNameRules);
     RUN_TEST_CASE(graph_grant, OnlyRgb565ScreensAreGranted);

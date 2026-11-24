@@ -42,6 +42,15 @@ static const char id[] = {'G', 'r', 'a', 'p'};
 #define RENDER_STACK 8192
 #define ID_DIGITS_MAX 3
 
+/* The longest numbered directory: layers/, images/ or grids/. */
+#define MAX2_(a, b) ((a) > (b) ? (a) : (b))
+#define DIR_IDS_MAX                                                            \
+    MAX2_(                                                                     \
+        CONFIG_WANTED_GRAPH_MAX_LAYERS,                                        \
+        MAX2_(CONFIG_WANTED_GRAPH_MAX_IMAGES, CONFIG_WANTED_GRAPH_MAX_GRIDS))
+/* The screen directory lists at most six fixed entries. */
+#define DIR_ENTRIES_MAX MAX2_(DIR_IDS_MAX, 6)
+
 #define OPT_SCREENS "screens="
 #define OPT_LAYERS "layers="
 #define OPT_LIST "list="
@@ -1326,9 +1335,8 @@ static int readDirOf(const graph_inst_t *in, const struct graph_fd_t *f,
         {"cells", VFS_FILETYPE_CHARACTER_DEVICE},
         {"palette", VFS_FILETYPE_CHARACTER_DEVICE},
         {"ctl", VFS_FILETYPE_CHARACTER_DEVICE}};
-    vfs_dir_entry_t entries[CONFIG_WANTED_GRAPH_MAX_IMAGES + 8];
-    char names[CONFIG_WANTED_GRAPH_MAX_LAYERS + CONFIG_WANTED_GRAPH_MAX_IMAGES +
-               8][ID_DIGITS_MAX + 1];
+    vfs_dir_entry_t entries[DIR_ENTRIES_MAX];
+    char names[DIR_IDS_MAX][ID_DIGITS_MAX + 1];
     size_t n = 0;
 
     switch (f->node) {
