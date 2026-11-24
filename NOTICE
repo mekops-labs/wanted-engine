@@ -15,6 +15,9 @@ Runtime dependencies (linked into the engine binary):
   - cwalk -- vendor/cwalk -- MIT -- Copyright Leonard Iklé
   - tiny-json -- vendor/tiny-json -- MIT -- Copyright Rafa Garcia
   - c9 (9P2000 client) -- vendor/c9 -- Public domain -- mek-x
+  - Terminus Font (glyph data in src/graph/graph-font-data.c) --
+    src/graph/fonts/OFL.txt -- SIL OFL 1.1 -- Copyright 2020 Dimitar
+    Toshkov Zhekov
 
 Build- and test-only dependencies (not linked into the distributed engine
 binary):

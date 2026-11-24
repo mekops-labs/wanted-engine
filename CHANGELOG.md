@@ -6,6 +6,21 @@ Unreleased
 
 ### Changed
 
+### Added
+
+- `CONFIG_WANTED_VFS_GRAPH` adds `/dev/graph/<screen>/`: a retained display
+  list per layer that the engine rasterizes and moves at the frame rate, with
+  images, text grids, four bitmap fonts, and `commit`, `blank` and `stats`.
+- `sdk/graph/graph.h` builds display lists that the driver accepts.
+- A board attaches a panel with `GraphSinkAttach`; engine code draws with
+  `GraphClaim`. A screen without a sink renders into its `fb` pixels.
+- `fb_screen_desc_t.noPixels` registers a screen that holds no pixels.
+- `PlatformThreadStart` and `PlatformThreadJoin` run helper threads.
+- `CONFIG_WANTED_BUILD_SANITIZE` builds host targets with ASan and UBSan.
+
+### Changed
+
+- A screen has one owner: an `fb` writer, a `graph` grant, or a native client.
 - A flush in the `full` refresh mode names the rectangle to refresh; a backing
   may still refresh the whole screen.
 

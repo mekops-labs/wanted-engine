@@ -82,6 +82,23 @@ void PlatformMutexLock(platform_mutex_t *m);
 void PlatformMutexUnlock(platform_mutex_t *m);
 void PlatformMutexFree(platform_mutex_t *m);
 
+/* A helper thread a driver runs beside the wapps. `core` and `priority` are
+ * hints a platform with them honours (-1 core: any; priority: steps above the
+ * wapp threads); `stack` is bytes, 0 for the platform default. */
+typedef struct plat_thread_cfg_t {
+    const char *name;
+    int core;
+    int priority;
+    size_t stack;
+} plat_thread_cfg_t;
+
+typedef struct plat_thread_t plat_thread_t;
+/* Start `fn(arg)` on a new thread. NULL when it cannot start. */
+plat_thread_t *PlatformThreadStart(void *(*fn)(void *), void *arg,
+                                   const plat_thread_cfg_t *cfg);
+/* Wait for the thread to return, then release it. Tolerates NULL. */
+void PlatformThreadJoin(plat_thread_t *t);
+
 /* This platform's driver table (config name -> VfsInitFunction_t), NULL-
  * terminated; NULL or an empty table is valid. Searched after the core table,
  * so a platform cannot shadow a core name. Ownership stays there. */

@@ -46,11 +46,14 @@ typedef struct fb_screen_desc_t {
     /* FB_REFRESH_* modes the backing offers, 0 for a screen with none. A
      * non-zero mask needs ops->Refresh. */
     uint8_t refreshModes;
+    /* True for a screen only graph draws, through a board sink: it holds no
+     * pixels, and an fb writer or observer grant on it fails its launch. */
+    bool noPixels;
 } fb_screen_desc_t;
 
-/* Add a screen and allocate its pixels; an identical redeclaration returns 0.
- * -EEXIST other properties, -EINVAL bad name, geometry or refresh modes,
- * -ENOSPC table full, -ENOMEM no room for pixels. */
+/* Add a screen, allocating pixels unless `noPixels`; an identical
+ * redeclaration returns 0. -EEXIST other properties, -EINVAL bad name,
+ * geometry or refresh modes, -ENOSPC table full, -ENOMEM no pixel room. */
 int FbScreenRegister(const fb_screen_desc_t *desc);
 
 /* The screen's pixels and, when `stride` is not NULL, its row length in bytes.
@@ -60,3 +63,37 @@ const uint8_t *FbScreenPixels(const char *name, uint32_t *stride);
 
 /* Drop every screen. Only valid while no fb driver instance exists. */
 void FbScreensReset(void);
+
+/* A screen has one owner at a time. */
+typedef enum fb_owner_t {
+    FB_OWNER_NONE,
+    FB_OWNER_WRITER, /* an fb writer grant */
+    FB_OWNER_GRAPH,  /* a graph grant */
+    FB_OWNER_NATIVE, /* engine or board code drawing through graph */
+} fb_owner_t;
+
+/* Take a free screen for `kind`; `pixels` says the owner renders into its
+ * pixels, as an fb observer needs. A writer or graph grant replaces a native
+ * owner, then `yield(arg)` runs. -ENOENT, or -EBUSY when held by a grant. */
+int FbScreenClaim(const char *name, fb_owner_t kind, bool pixels,
+                  void (*yield)(void *), void *arg);
+
+/* Mark a screen as drawn by a graph sink, which no fb observer can watch.
+ * -ENOENT, or -EBUSY when turning it on while an observer watches. */
+int FbScreenSetSink(const char *name, bool on);
+
+/* Give the screen up. False, and nothing changes, unless `kind` holds it. */
+bool FbScreenRelease(const char *name, fb_owner_t kind);
+
+/* The pixels the owner renders into, and their row length. NULL for an
+ * unknown name. */
+uint8_t *FbScreenPixelsRw(const char *name, uint32_t *stride);
+
+/* Width, height and format of a screen. -ENOENT for an unknown name. */
+int FbScreenGeometry(const char *name, uint16_t *w, uint16_t *h,
+                     uint8_t *format);
+
+/* Report a rectangle the owner rendered to the screen's observers, as one
+ * flush does. A no-op without observers. */
+void FbScreenPublish(const char *name, uint16_t x, uint16_t y, uint16_t w,
+                     uint16_t h);

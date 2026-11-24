@@ -77,7 +77,11 @@ typedef struct fb_screen_t {
     void *backing;
     uint8_t refreshModes; /* offered FB_REFRESH_* bits */
     uint8_t refresh;      /* the mode a flush uses, one bit */
-    bool writer;
+    uint8_t owner;        /* fb_owner_t */
+    bool ownerPixels;
+    bool sink; /* graph renders to a board sink, never to the pixels */
+    void (*yield)(void *);
+    void *yieldArg;
 #ifdef CONFIG_WANTED_VFS_FB_OBSERVE
     uint8_t *flushed; /* held while an observer exists */
     fb_observer_t *observers[CONFIG_WANTED_FB_MAX_OBSERVERS];
@@ -215,7 +219,8 @@ int FbScreenRegister(const fb_screen_desc_t *desc) {
                     have->height == desc->height &&
                     have->format == desc->format && have->ops == desc->ops &&
                     have->backing == desc->backing &&
-                    have->refreshModes == desc->refreshModes;
+                    have->refreshModes == desc->refreshModes &&
+                    (have->pixels == NULL) == desc->noPixels;
         return same ? 0 : -EEXIST;
     }
     if (table.count >= CONFIG_WANTED_FB_MAX_SCREENS)
@@ -233,10 +238,12 @@ int FbScreenRegister(const fb_screen_desc_t *desc) {
     s->backing = desc->backing;
     s->refreshModes = desc->refreshModes;
     s->refresh = initialRefresh(desc->refreshModes);
-    s->pixels = WantedMalloc(s->size);
-    if (s->pixels == NULL)
-        return -ENOMEM;
-    memset(s->pixels, 0, s->size);
+    if (!desc->noPixels) {
+        s->pixels = WantedMalloc(s->size);
+        if (s->pixels == NULL)
+            return -ENOMEM;
+        memset(s->pixels, 0, s->size);
+    }
 
     if (table.lock == NULL)
         table.lock = PlatformMutexNew();
@@ -335,25 +342,136 @@ static int parseGrant(struct vfs_driver_ctx_t *ctx, const char *options) {
     return 0;
 }
 
+/* Hand a screen to `kind`. Returns the owner's yield hook to run once the
+ * lock is released. Caller holds the lock and has checked the screen is free
+ * or native-owned. */
+static void giveScreen(fb_screen_t *s, fb_owner_t kind, bool pixels,
+                       void (*yield)(void *), void *arg, void (**old)(void *),
+                       void **oldArg) {
+    *old = s->owner == FB_OWNER_NATIVE ? s->yield : NULL;
+    *oldArg = s->yieldArg;
+    s->owner = (uint8_t)kind;
+    s->ownerPixels = pixels;
+    s->yield = yield;
+    s->yieldArg = arg;
+}
+
+int FbScreenClaim(const char *name, fb_owner_t kind, bool pixels,
+                  void (*yield)(void *), void *arg) {
+    void (*old)(void *) = NULL;
+    void *oldArg = NULL;
+    fb_screen_t *s;
+    int rc = 0;
+
+    if (name == NULL || table.lock == NULL)
+        return -ENOENT;
+    PlatformMutexLock(table.lock);
+    s = findScreen(name, strlen(name));
+    if (s == NULL)
+        rc = -ENOENT;
+    else if (s->owner == FB_OWNER_WRITER || s->owner == FB_OWNER_GRAPH ||
+             (kind == FB_OWNER_NATIVE && s->owner != FB_OWNER_NONE))
+        rc = -EBUSY;
+    else
+        giveScreen(s, kind, pixels, yield, arg, &old, &oldArg);
+    PlatformMutexUnlock(table.lock);
+    if (old != NULL)
+        old(oldArg);
+    return rc;
+}
+
+int FbScreenSetSink(const char *name, bool on) {
+    int rc = 0;
+
+    if (name == NULL || table.lock == NULL)
+        return -ENOENT;
+    PlatformMutexLock(table.lock);
+    fb_screen_t *s = findScreen(name, strlen(name));
+    if (s == NULL)
+        rc = -ENOENT;
+#ifdef CONFIG_WANTED_VFS_FB_OBSERVE
+    else if (on && s->observerCnt > 0)
+        rc = -EBUSY;
+#endif
+    else
+        s->sink = on;
+    PlatformMutexUnlock(table.lock);
+    return rc;
+}
+
+/* Drop the owner of `s` when it is `kind`. Caller holds the lock. */
+static bool dropOwner(fb_screen_t *s, fb_owner_t kind) {
+    if (s->owner != kind)
+        return false;
+    s->owner = FB_OWNER_NONE;
+    s->ownerPixels = false;
+    s->yield = NULL;
+    s->yieldArg = NULL;
+    return true;
+}
+
+bool FbScreenRelease(const char *name, fb_owner_t kind) {
+    bool dropped = false;
+
+    if (name == NULL || table.lock == NULL)
+        return false;
+    PlatformMutexLock(table.lock);
+    fb_screen_t *s = findScreen(name, strlen(name));
+    if (s != NULL)
+        dropped = dropOwner(s, kind);
+    PlatformMutexUnlock(table.lock);
+    return dropped;
+}
+
+uint8_t *FbScreenPixelsRw(const char *name, uint32_t *stride) {
+    const fb_screen_t *s = name != NULL ? findScreen(name, strlen(name)) : NULL;
+    if (s == NULL)
+        return NULL;
+    if (stride != NULL)
+        *stride = s->stride;
+    return s->pixels;
+}
+
+int FbScreenGeometry(const char *name, uint16_t *w, uint16_t *h,
+                     uint8_t *format) {
+    const fb_screen_t *s = name != NULL ? findScreen(name, strlen(name)) : NULL;
+    if (s == NULL)
+        return -ENOENT;
+    *w = s->width;
+    *h = s->height;
+    *format = s->format;
+    return 0;
+}
+
 /* Take every granted screen for this writer, or none of them. */
 static int claimScreens(struct vfs_driver_ctx_t *ctx) {
+    void (*old[CONFIG_WANTED_FB_MAX_SCREENS])(void *) = {NULL};
+    void *oldArg[CONFIG_WANTED_FB_MAX_SCREENS] = {NULL};
     int rc = 0;
 
     PlatformMutexLock(table.lock);
     for (uint8_t i = 0; i < ctx->count; i++) {
-        if (ctx->screens[i]->writer)
+        if (ctx->screens[i]->pixels == NULL)
+            rc = -EINVAL;
+        else if (ctx->screens[i]->owner == FB_OWNER_WRITER ||
+                 ctx->screens[i]->owner == FB_OWNER_GRAPH)
             rc = -EBUSY;
     }
     if (rc == 0) {
         for (uint8_t i = 0; i < ctx->count; i++) {
             fb_screen_t *s = ctx->screens[i];
-            s->writer = true;
+            giveScreen(s, FB_OWNER_WRITER, true, NULL, NULL, &old[i],
+                       &oldArg[i]);
             s->refresh = ctx->refreshOpt != 0 ? ctx->refreshOpt
                                               : initialRefresh(s->refreshModes);
         }
         ctx->claimed = true;
     }
     PlatformMutexUnlock(table.lock);
+    for (uint8_t i = 0; i < ctx->count; i++) {
+        if (old[i] != NULL)
+            old[i](oldArg[i]);
+    }
     return rc;
 }
 
@@ -381,7 +499,11 @@ static int attachObservers(struct vfs_driver_ctx_t *ctx) {
     PlatformMutexLock(table.lock);
     for (; done < ctx->count && rc == 0; done++) {
         fb_screen_t *s = ctx->screens[done];
-        if (s->observerCnt >= CONFIG_WANTED_FB_MAX_OBSERVERS) {
+        if (s->pixels == NULL || s->sink ||
+            ((s->owner == FB_OWNER_GRAPH || s->owner == FB_OWNER_NATIVE) &&
+             !s->ownerPixels)) {
+            rc = -EINVAL;
+        } else if (s->observerCnt >= CONFIG_WANTED_FB_MAX_OBSERVERS) {
             rc = -EBUSY;
         } else if (s->flushed == NULL) {
             s->flushed = WantedMalloc(s->size);
@@ -414,7 +536,7 @@ static void releaseScreens(struct vfs_driver_ctx_t *ctx) {
             detachObserver(ctx->screens[i], &ctx->queues[i]);
         else
 #endif
-            ctx->screens[i]->writer = false;
+            dropOwner(ctx->screens[i], FB_OWNER_WRITER);
     }
     PlatformMutexUnlock(table.lock);
 }
@@ -715,6 +837,22 @@ static void publishFlush(fb_screen_t *s, uint16_t x, uint16_t y, uint16_t w,
     PlatformMutexUnlock(table.lock);
 }
 #endif
+
+void FbScreenPublish(const char *name, uint16_t x, uint16_t y, uint16_t w,
+                     uint16_t h) {
+#ifdef CONFIG_WANTED_VFS_FB_OBSERVE
+    fb_screen_t *s = name != NULL ? findScreen(name, strlen(name)) : NULL;
+    if (s != NULL && w > 0 && h > 0 && (uint32_t)x + w <= s->width &&
+        (uint32_t)y + h <= s->height)
+        publishFlush(s, x, y, w, h);
+#else
+    (void)name;
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+#endif
+}
 
 /* A sub-byte pixel format flushes whole bytes: grow the columns to them. */
 static void alignToBytes(const fb_screen_t *s, uint16_t *x, uint16_t *w) {

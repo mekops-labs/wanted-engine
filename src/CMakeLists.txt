@@ -11,6 +11,16 @@ set(sources
     "version.c"
     "default_supervisor_cfg.json.h")
 
+# The graph renderer's portable core.
+set(graph-srcs
+    "graph/graph-list.c"
+    "graph/graph-font.c"
+    "graph/graph-font-data.c"
+    "graph/graph-raster.c"
+    "graph/graph-xform.c"
+    "graph/graph-core.c"
+    "graph/graph-frame.c")
+
 # Mandatory core — not configurable; see the Kconfig comment for why.
 set(vfs-srcs
     "vfs/vfs.c"
@@ -55,6 +65,9 @@ if(CONFIG_WANTED_VFS_UART)
 endif()
 if(CONFIG_WANTED_VFS_FB)
     list(APPEND vfs-srcs "vfs/vfs-fb.c")
+endif()
+if(CONFIG_WANTED_VFS_GRAPH)
+    list(APPEND vfs-srcs "vfs/vfs-graph.c" ${graph-srcs})
 endif()
 if(CONFIG_WANTED_VFS_INPUT)
     list(APPEND vfs-srcs "vfs/vfs-input.c")

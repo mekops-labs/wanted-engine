@@ -188,6 +188,7 @@ Beyond the fixed namespace above, a wapp sees whatever its launch config grants 
 | `gpio` | `drivers[]` | `/dev/gpio/<name>/` | Digital I/O, one subtree per granted pin; see below. Backed by ESP-IDF and NuttX. On Linux the grant fails the launch with `-ENOSYS` until the libgpiod backing lands. |
 | `uart` | `drivers[]` | `/dev/uart/<port>/` | A serial port: a `data` byte stream plus writable `baud` and `format`; see below. Backed by ESP-IDF and Linux. On NuttX the grant fails the launch with `-ENOSYS`. |
 | `fb` | `drivers[]` | `/dev/fb/<screen>/` | A screen as a framebuffer: pixels written to `data`, made visible by `ctl` `flush`; see below. Screens are the headless in-memory buffers declared in `system.screens`. Built with `CONFIG_WANTED_VFS_FB`. |
+| `graph` | `drivers[]` | `/dev/graph/<screen>/` | Display lists the engine rasterizes and moves: a list, transform, opacity and clip per layer, images and text grids, committed together; see below. Built with `CONFIG_WANTED_VFS_GRAPH`, which needs `fb`. |
 | `input` | `drivers[]` | `/dev/input/<device>/` | Keyboard, encoder and text events as 8-byte records, one subtree per granted device; see below. Devices are the virtual ones declared in `system.inputs`, fed only through `inject`. Built with `CONFIG_WANTED_VFS_INPUT`. |
 | `led` | `drivers[]` | `/dev/led/<name>/` | LEDs and backlights: brightness, fades and the `heartbeat` and `activity` triggers, one subtree per granted LED; see below. Pin LEDs are backed by ESP-IDF (LEDC PWM, GPIO) and by a state-only backing on Linux. Built with `CONFIG_WANTED_VFS_LED`. |
 | `power` | `drivers[]` | `/dev/power/<name>/` | The power-mode ladder: a wapp declares which of five modes it uses and when to enter them, the engine runs the timers and the two-phase transitions, and the board supplies the hooks and the safety limits; see below. Built with `CONFIG_WANTED_VFS_POWER`. |
@@ -506,6 +507,143 @@ With `CONFIG_WANTED_VFS_FB_OBSERVE` an `observe` grant gets a read-only view:
   `CONFIG_WANTED_FB_MAX_OBSERVERS` observe one screen; the next fails its launch.
 - A build without observers fails an `observe` grant at launch. It is never
   read as a writer grant.
+
+### `graph` — retained display lists
+
+A `graph` grant gives one wapp a screen it draws on like a GPU. The wapp
+submits a display list per layer; the engine rasterizes the layers at the frame
+rate and moves them between updates. `fb` stays the pixel path; `graph` is the
+one driver in which the engine draws. Needs `CONFIG_WANTED_VFS_GRAPH` and the
+screen's `fb` registration.
+
+```json
+{ "name": "graph", "options": "screens=main,layers=4,list=4096,images=2,image_bytes=65536,grids=1,grid_cells=1040" }
+```
+
+```
+/dev/graph/<screen>/
+  info      (r)   "<width> <height> <format> <frame-hz> <layers> <images> <grids>\n"
+  ctl       (w)   "commit" | "blank on" | "blank off"
+  stats     (r)   "frames <n> skipped <n> render_p95_us <n> frame_max_us <n>\n"
+  layers/<n>/
+    list    (w)   the layer's display list
+    xform   (rw)  "<ax> <ay> <px> <py> <rot> <zoom> <vx> <vy> <vrot> <ease-ms>\n"
+    opacity (rw)  "0" to "100"
+    clip    (rw)  "<x> <y> <width> <height>\n" in screen pixels
+  images/<id>/
+    size    (rw)  "<width> <height>\n"
+    data    (rw)  RGB565 pixels by byte offset
+  grids/<id>/
+    size    (rw)  "<cols> <rows> <font>\n"
+    cells   (rw)  4-byte cells by byte offset
+    palette (rw)  16 lines of four hex digits, one RGB565 colour each
+    ctl     (w)   "scroll <lines>"
+```
+
+**Grant.** `screens=`, `layers=` and `list=` are required. Each option may
+appear once; an unknown option, a repeated one, an empty entry, or a value out
+of range fails the launch.
+
+| Option | Meaning | Range |
+|---|---|---|
+| `screens=<name>` | exactly one registered `rgb565` screen | |
+| `layers=<n>` | layers, drawn in order, 0 first | 1 to `CONFIG_WANTED_GRAPH_MAX_LAYERS` |
+| `list=<bytes>` | size of one layer's list | 64 to 65,536 |
+| `images=<n>` | images; needs `image_bytes=` | 0 to `CONFIG_WANTED_GRAPH_MAX_IMAGES` |
+| `image_bytes=<bytes>` | pixel pool shared by the images | up to 16 MiB |
+| `grids=<n>` | text grids; needs `grid_cells=` | 0 to `CONFIG_WANTED_GRAPH_MAX_GRIDS` |
+| `grid_cells=<n>` | cell pool shared by the grids | up to 1,048,576 |
+
+The engine allocates everything at launch, including a second copy of each
+list, transform, opacity, clip and the grid cells; a launch that cannot
+allocate fails. A name or number that was not granted is `-ENOENT`. A screen
+has one owner: a `graph` grant, an `fb` writer grant, or a native client. A
+second grant fails its launch, and a grant takes a screen from a native client.
+
+**Staging.** Writes to `list`, `xform`, `opacity`, `clip`, a grid's `size`,
+`cells` and `palette`, and `scroll` change a staged copy. `ctl` `commit` makes
+every staged change visible together at the start of the next frame and returns
+once that frame has started; a stop ends the wait with `-EINTR`. Image `size`
+and `data` take effect at once. A wapp that never commits leaves the last
+commit on screen, or an empty screen.
+
+**Display list.** One write replaces a layer's whole staged list. The engine
+checks it during the write: `-EINVAL` for a malformed list, `-ENOSPC` for one
+longer than `list=`, and in both cases the staged list is unchanged. A list is
+an 8-byte header (`G`, `L`, version 1, flags with bit 0 for anti-aliasing, a
+u16 record count, two zero bytes) and records, all little-endian. A record
+starts with opcode, a zero byte, and its length in bytes, a multiple of 4.
+Coordinates are signed 32-bit values in 1/16 pixel; colours are RGB565.
+
+| Opcode | Primitive |
+|---|---|
+| 1 | polyline: width 1 to 8, closed or not, 2 to 1,024 points |
+| 2 | filled convex polygon, 3 to 64 points |
+| 3 | filled triangles, 1 to 1,024 |
+| 4 | filled rectangle with a corner radius |
+| 5 | text run: font, alignment, UTF-8 bytes |
+| 6 | image at a point |
+| 7 | text grid at a point |
+
+Every pad and reserved field is zero. A record naming an image or grid outside
+the grant is `-EINVAL`; one naming an image or grid without a size draws
+nothing. `sdk/graph/graph.h` builds lists that always validate.
+
+**Transform.** `xform` places a layer point `p` at `a + zoom * R(rot) * (p - q)`,
+with `a` a screen point, `q` the layer point drawn at `a`, and `rot` in degrees
+clockwise. `vx` and `vy` (layer pixels per second) move `q` and `vrot` turns
+`rot`, from the frame that made the transform visible, for at most
+`CONFIG_WANTED_GRAPH_EXTRAPOLATE_MS`. A committed `ease-ms` above 0 moves the
+layer from its displayed pose to the extrapolated one on an ease-in-out curve,
+rotating the short way. The write takes exactly ten fields separated by single
+spaces; `rot` is taken modulo 360, `zoom` is 0.01 to 64, and a bad value is
+`-EINVAL` with the staged value unchanged. A read returns the staged value with
+four fractional digits.
+
+**Drawing.** Geometry is transformed point by point. Text, images and grids are
+placed by their anchor point and never rotated or scaled. `opacity` blends each
+primitive as it is drawn, so overlapping primitives of one layer compound.
+`clip` limits everything a layer draws; a rectangle that leaves the screen is
+`-EINVAL`, and a width or height of 0 hides the layer.
+
+**Fonts.** IDs 0 to 3: 0 is 6 x 12 monospace, 1 is 8 x 16 monospace, 2 is a
+proportional face of about 16 pixels, 3 is 16 x 32 digits and `.,:-+/ %`. IDs 0
+to 2 cover ASCII, Latin-1, Latin Extended-A and box drawing (U+2500 to U+257F).
+Anything else, and invalid UTF-8, draws the font's placeholder glyph.
+
+**Images.** `size` takes `width * height * 2` bytes from the pool; `0 0`
+releases them. A size the pool cannot hold is `-ENOSPC`, any other bad value is
+`-EINVAL`, and a new size clears the image. `data` follows `fb` `data` for
+offsets and access past the end. A write damages the rows where visible layers
+draw the image, with no commit.
+
+**Text grids.** `size` sets columns, rows and a monospace font from the cell
+pool and clears the grid. A cell is a u16 code point and a u16 attribute: bits
+0 to 3 foreground index, 4 to 7 background index, bit 8 inverse, bit 9
+underline. `scroll <lines>` moves the content up, or down for a negative count.
+
+**Rendering.** The engine renders in strips of `CONFIG_WANTED_GRAPH_STRIP_ROWS`
+rows into two buffers, one drawn while the other is sent, and redraws only the
+rows a commit, a moving layer, an image write or a `blank off` touched. A frame
+with no damage sends nothing. A frame that cannot start on time is counted in
+`stats` as skipped. `stats` reports the p95 render time over the last 256
+rendered frames and the slowest frame since the grant started. While the screen
+is blanked no frame renders; `commit` applies the staged changes and returns.
+
+**Backings.** A screen without a board sink renders into its `fb` pixels, so
+`fb` observers see every frame: one `damage` record per rendered frame covers
+its damaged rows. A board attaches a strip sink with `GraphSinkAttach`
+(`vfs-graph.h`); an `fb` observer of such a screen fails its launch, and a
+sink cannot attach to a screen an observer already watches. A board
+may register that screen with `noPixels`, which holds no copy of the pixels: an
+`fb` writer or observer grant on it fails its launch, and a `graph` grant needs
+the sink. Version 1 renders `rgb565` screens only.
+
+**Native clients.** Engine or board code can own a free screen through
+`GraphClaim` and draw with the same lists, transforms and limits through the
+`GraphClient*` calls. A `graph` or `fb` writer grant on that screen takes it
+over: the client's release callback runs, its later calls return `-ENODEV`, and
+the grant starts from an empty screen.
 
 ### `input` — keyboard, encoder and text events
 

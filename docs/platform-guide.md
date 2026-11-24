@@ -75,6 +75,7 @@ Linux and the NuttX simulator are both POSIX environments, so most of the seam h
 |--------|----------|
 | `posix/socket.c` | `PlatformNet*` — the BSD socket calls (open, connect, recv, send, accept, shutdown, close) |
 | `posix/mutex.c` | `PlatformMutex*` |
+| `posix/thread.c` | `PlatformThreadStart` / `Join`, the helper threads of drivers such as `graph` |
 | `posix/clock.c` | `PlatformClockGetRes` / `GetTime` / `SetTime` |
 | `posix/fs.c` | `PlatformOpenStateDir`, `PlatformFsRename`, `PlatformFsMkdir` |
 | `posix/registry-fs.c` | the filesystem registry store: one file for each blob, named by its digest, and one for each entry record |
@@ -472,6 +473,7 @@ The hardware and update drivers are core code behind their own symbols, so a tar
 | `CONFIG_WANTED_VFS_UART` | off | no wapp is granted a serial port |
 | `CONFIG_WANTED_VFS_FB` | off | no wapp is granted a screen |
 | `CONFIG_WANTED_VFS_FB_OBSERVE` | off | nothing needs to watch a screen it does not write; each observer costs one more copy of the screen |
+| `CONFIG_WANTED_VFS_GRAPH` | off | no wapp draws through display lists; costs two copies of every granted list and the render strips |
 | `CONFIG_WANTED_VFS_INPUT` | off | no wapp is granted a keyboard or encoder |
 | `CONFIG_WANTED_VFS_INPUT_INJECT` | off | nothing needs to write events into a device; an `inject` grant lets its holder type on the device, so leave it off outside test and simulator builds |
 | `CONFIG_WANTED_VFS_OTA` | on | the host has no A/B mechanism to update into — the OpenWrt defconfig deselects it, since that host updates through its package manager |

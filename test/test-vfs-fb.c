@@ -1112,6 +1112,12 @@ TEST(fb_bits, RedeclaringASubByteScreenIdenticallyIsAccepted) {
     TEST_ASSERT_EQUAL_INT(-EEXIST, FbScreenRegister(&other));
 }
 
+TEST(fb_bits, RedeclaringWithoutPixelsIsAConflict) {
+    declare("bw", 10, 3, FB_FORMAT_MONO1, NULL);
+    fb_screen_desc_t bare = {"bw", 10, 3, FB_FORMAT_MONO1, NULL, NULL, 0, true};
+    TEST_ASSERT_EQUAL_INT(-EEXIST, FbScreenRegister(&bare));
+}
+
 #ifdef CONFIG_WANTED_VFS_FB_OBSERVE
 TEST(fb_bits, ObserverDamageIsTheWidenedRectangle) {
     declare("page", 16, 16, FB_FORMAT_MONO1, &pageOps);
@@ -1200,6 +1206,7 @@ TEST_GROUP_RUNNER(fb_bits) {
     RUN_TEST_CASE(fb_bits, ABackingCannotMoveTheRectangle);
     RUN_TEST_CASE(fb_bits, UnknownFormatIsRefused);
     RUN_TEST_CASE(fb_bits, RedeclaringASubByteScreenIdenticallyIsAccepted);
+    RUN_TEST_CASE(fb_bits, RedeclaringWithoutPixelsIsAConflict);
 #ifdef CONFIG_WANTED_VFS_FB_OBSERVE
     RUN_TEST_CASE(fb_bits, ObserverDamageIsTheWidenedRectangle);
     RUN_TEST_CASE(fb_bits, ObserverCopyHoldsTheWidenedBytes);

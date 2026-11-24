@@ -783,6 +783,9 @@ static const vfs_driver_table_t core_driver_table[] = {
 #ifdef CONFIG_WANTED_VFS_FB
     {"fb", VfsFbInit},
 #endif
+#ifdef CONFIG_WANTED_VFS_GRAPH
+    {"graph", VfsGraphInit},
+#endif
 #ifdef CONFIG_WANTED_VFS_INPUT
     {"input", VfsInputInit},
 #endif

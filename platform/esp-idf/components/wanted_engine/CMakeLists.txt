@@ -84,6 +84,7 @@ set(platform_srcs
     # declares renameat/mkdirat but never links them.
     ${ENGINE}/platform/posix/clock.c
     ${ENGINE}/platform/posix/mutex.c
+    ${ENGINE}/platform/esp-idf/thread.c
     ${ENGINE}/platform/posix/ready-event.c
     ${ENGINE}/platform/posix/ready.c
     # lwIP exposes the same BSD socket API this file already targets (it is also
@@ -149,6 +150,24 @@ if(CONFIG_WANTED_VFS_UART)
 endif()
 if(CONFIG_WANTED_VFS_FB)
     list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-fb.c)
+endif()
+if(CONFIG_WANTED_VFS_GRAPH)
+    list(
+        APPEND
+        vfs_srcs
+        ${ENGINE}/src/vfs/vfs-graph.c
+        ${ENGINE}/src/graph/graph-list.c
+        ${ENGINE}/src/graph/graph-font.c
+        ${ENGINE}/src/graph/graph-font-data.c
+        ${ENGINE}/src/graph/graph-raster.c
+        ${ENGINE}/src/graph/graph-xform.c
+        ${ENGINE}/src/graph/graph-core.c
+        ${ENGINE}/src/graph/graph-frame.c)
+    # The rasterizer loops are the render budget: build them at -O2.
+    set_source_files_properties(
+        ${ENGINE}/src/graph/graph-raster.c ${ENGINE}/src/graph/graph-frame.c
+        ${ENGINE}/src/graph/graph-core.c ${ENGINE}/src/graph/graph-font.c
+        PROPERTIES COMPILE_OPTIONS "-O2")
 endif()
 if(CONFIG_WANTED_VFS_INPUT)
     list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-input.c)
