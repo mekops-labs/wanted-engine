@@ -546,9 +546,9 @@ static vfs_tarfs_ctx_t *wappTarfsInit(const wapp_t *w) {
 }
 
 #if CONFIG_WANTED_WASM_MAX_MEMORY_PAGES > 0
-/* Largest declared initial linear-memory page count among a module's memories,
- * or 0 if none. WAMR's max_memory_pages bounds only memory.grow and is clamped
- * up to the initial pages, so this check refuses an image that sidesteps it. */
+/* Largest initial linear-memory page count among a loaded module's memories,
+ * or 0 if none: the fallback for a memory the bytes declare no section for,
+ * such as an imported one. WAMR reports a shrunk memory here as one page. */
 static uint32_t wappInitMemoryPages(wasm_module_t module) {
     uint32_t pages = 0, init;
     int32_t i, n;
@@ -680,6 +680,15 @@ int WantedWappRun(wapp_data_t *ctx) {
         goto _freeWamr;
     }
     PlatformMappedCopy(ctx->wamr->wasm_bytes, wasm, wasmLen);
+#if CONFIG_WANTED_WASM_MAX_MEMORY_PAGES > 0
+    /* Read before the load: WAMR shrinks a memory the module never grows to
+     * one page of the size it uses, which would pass any page cap. */
+    uint32_t declared_pages = 0, declared_max;
+    bool declared_has_max;
+    const bool declared =
+        WantedWasmMemoryProfile(ctx->wamr->wasm_bytes, wasmLen, &declared_pages,
+                                &declared_has_max, &declared_max) == 0;
+#endif
 
     DEBUG_TRACE("loading wasm: %p (%zu)", ctx->wamr->wasm_bytes, wasmLen);
     ctx->wamr->module = wasm_runtime_load(
@@ -695,7 +704,8 @@ int WantedWappRun(wapp_data_t *ctx) {
     /* Refuse an image whose declared initial linear memory already exceeds the
      * per-wapp cap (the runtime cap only bounds later growth). */
     {
-        uint32_t init_pages = wappInitMemoryPages(ctx->wamr->module);
+        uint32_t init_pages =
+            declared ? declared_pages : wappInitMemoryPages(ctx->wamr->module);
         if (init_pages > CONFIG_WANTED_WASM_MAX_MEMORY_PAGES) {
             LOG_ERROR("wapp '%s': initial memory %u pages exceeds the %u-page "
                       "cap",

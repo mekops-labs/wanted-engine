@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Negative test for WASM_MAX_MEMORY_PAGES, covering both halves of the
-# enforcement. It builds the wsh engine at cap=1 and cap=4 and drives bigmem
-# and biginit over the console; see the platform guide.
+# enforcement. It builds the wsh engine at cap=1 and cap=4 and drives bigmem,
+# biginit and bigstatic over the console; see the platform guide.
 #
 # Usage: test/memcap.sh   (runs in the build container; see `make memcap`)
 set -u
@@ -14,7 +14,7 @@ cd "$ROOT" || exit
 WSH_TAR=./wasm/supervisor/wsh/supervisor.tar
 CONFIG=./configs/example_config_wsh.json
 REG=${REGISTRY_ROOT:-./registry}
-WAPPS="bigmem biginit looper"
+WAPPS="bigmem biginit bigstatic looper"
 
 [ -f "$WSH_TAR" ] || { echo "FAIL: missing $WSH_TAR (run 'make supervisor')"; exit 1; }
 
@@ -121,6 +121,12 @@ check_absent "" "$(run_wapp "$cli1" biginit)" 'biginit-loaded' \
 echo "-- cap=4: biginit must LOAD --"
 check "" "$(run_wapp "$cli4" biginit)" 'biginit-loaded' \
     "biginit loaded under a 4-page cap" "biginit did not load under a 4-page cap"
+echo "-- cap=1: bigstatic (4 pages, never grown) must be REFUSED at load --"
+check_absent "" "$(run_wapp "$cli1" bigstatic)" 'bigstatic-loaded' \
+    "bigstatic refused under a 1-page cap" "bigstatic loaded despite exceeding a 1-page cap"
+echo "-- cap=4: bigstatic must LOAD --"
+check "" "$(run_wapp "$cli4" bigstatic)" 'bigstatic-loaded' \
+    "bigstatic loaded under a 4-page cap" "bigstatic did not load under a 4-page cap"
 
 echo "=== /proc/memory free-page accounting ==="
 # looper declares max == initial, so its own headroom is zero. With slots still

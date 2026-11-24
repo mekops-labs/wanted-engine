@@ -4,8 +4,6 @@ Changelog
 Unreleased
 ----------
 
-### Changed
-
 ### Added
 
 - `CONFIG_WANTED_VFS_GRAPH` adds `/dev/graph/<screen>/`: a retained display
@@ -23,6 +21,12 @@ Unreleased
 - A screen has one owner: an `fb` writer, a `graph` grant, or a native client.
 - A flush in the `full` refresh mode names the rectangle to refresh; a backing
   may still refresh the whole screen.
+
+### Fixed
+
+- The per-wapp page cap counts the initial memory a wapp declares even when
+  it never grows it. Such a wapp loaded past any cap; now one that declares
+  more than `WASM_MAX_MEMORY_PAGES` is refused at load.
 
 0.33.0 (2026-11-18)
 -------------------
