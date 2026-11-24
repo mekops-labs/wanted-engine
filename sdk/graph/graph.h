@@ -1,11 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 /* Client library for /dev/graph: builds display lists, formats transform
- * values, and writes node files. Header only, C99, no engine headers.
- *
- * A builder appends records to a caller-owned buffer and refuses what the
- * engine would reject, so a list that ends without error validates. After the
- * first error every call is a no-op and GraphBldEnd returns it. */
+ * values and writes node files. Header only, C99. A builder refuses what the
+ * engine would reject; after an error every call is a no-op. */
 
 #ifndef WANTED_GRAPH_H
 #define WANTED_GRAPH_H
