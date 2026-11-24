@@ -95,7 +95,8 @@ uint32_t GraphCommit(graph_t *g, uint64_t nowUs);
 /* The number of the last commit that has been applied. */
 uint32_t GraphCommitApplied(const graph_t *g);
 
-/* `blank on` stops frames; `blank off` damages the whole screen. */
+/* `blank on` stops frames and applies a pending commit; `blank off` damages
+ * the whole screen. */
 void GraphBlank(graph_t *g, bool on, uint64_t nowUs);
 bool GraphBlanked(const graph_t *g);
 

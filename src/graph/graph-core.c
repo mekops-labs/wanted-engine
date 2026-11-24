@@ -663,10 +663,12 @@ uint32_t GraphCommit(graph_t *g, uint64_t nowUs) {
 uint32_t GraphCommitApplied(const graph_t *g) { return g->commitApplied; }
 
 void GraphBlank(graph_t *g, bool on, uint64_t nowUs) {
-    (void)nowUs;
     if (!on && g->blanked)
         g->fullDamage = true;
     g->blanked = on;
+    /* No frame runs while blanked, so a pending commit lands now. */
+    if (on && !g->busy && g->commitReq != g->commitApplied)
+        GraphApplyCommit(g, nowUs);
 }
 
 bool GraphBlanked(const graph_t *g) { return g->blanked; }
