@@ -680,6 +680,15 @@ TEST(graph_sink, APixelessScreenRefusesFbGrantsAndAGrantWithoutASink) {
     TEST_ASSERT_NULL(VfsGraphInit(NULL, PANEL_GRANT));
 }
 
+TEST(graph_sink, AnObserverAndASinkNeverShareAScreen) {
+    TEST_ASSERT_TRUE(attachFb(&watcher, "screens=main,observe"));
+    TEST_ASSERT_EQUAL_INT(-EBUSY,
+                          GraphSinkAttach("main", &fakeOps, NULL, NULL));
+    detach(&watcher);
+    TEST_ASSERT_EQUAL_INT(0, GraphSinkAttach("main", &fakeOps, NULL, NULL));
+    TEST_ASSERT_FALSE(attachFb(&watcher, "screens=main,observe"));
+}
+
 TEST(graph_sink, AStopInterruptsABlockedCommit) {
     TEST_ASSERT_TRUE(attachGraph(&gp, PANEL_GRANT));
     int wake = PlatformWakeCreate();
@@ -906,6 +915,7 @@ TEST_GROUP_RUNNER(graph_sink) {
     RUN_TEST_CASE(graph_sink, BlankReachesTheSink);
     RUN_TEST_CASE(graph_sink,
                   APixelessScreenRefusesFbGrantsAndAGrantWithoutASink);
+    RUN_TEST_CASE(graph_sink, AnObserverAndASinkNeverShareAScreen);
     RUN_TEST_CASE(graph_sink, AStopInterruptsABlockedCommit);
 }
 

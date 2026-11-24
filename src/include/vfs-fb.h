@@ -79,6 +79,10 @@ typedef enum fb_owner_t {
 int FbScreenClaim(const char *name, fb_owner_t kind, bool pixels,
                   void (*yield)(void *), void *arg);
 
+/* Mark a screen as drawn by a graph sink, which no fb observer can watch.
+ * -ENOENT, or -EBUSY when turning it on while an observer watches. */
+int FbScreenSetSink(const char *name, bool on);
+
 /* Give the screen up. False, and nothing changes, unless `kind` holds it. */
 bool FbScreenRelease(const char *name, fb_owner_t kind);
 

@@ -79,6 +79,7 @@ typedef struct fb_screen_t {
     uint8_t refresh;      /* the mode a flush uses, one bit */
     uint8_t owner;        /* fb_owner_t */
     bool ownerPixels;
+    bool sink; /* graph renders to a board sink, never to the pixels */
     void (*yield)(void *);
     void *yieldArg;
 #ifdef CONFIG_WANTED_VFS_FB_OBSERVE
@@ -378,6 +379,25 @@ int FbScreenClaim(const char *name, fb_owner_t kind, bool pixels,
     return rc;
 }
 
+int FbScreenSetSink(const char *name, bool on) {
+    int rc = 0;
+
+    if (name == NULL || table.lock == NULL)
+        return -ENOENT;
+    PlatformMutexLock(table.lock);
+    fb_screen_t *s = findScreen(name, strlen(name));
+    if (s == NULL)
+        rc = -ENOENT;
+#ifdef CONFIG_WANTED_VFS_FB_OBSERVE
+    else if (on && s->observerCnt > 0)
+        rc = -EBUSY;
+#endif
+    else
+        s->sink = on;
+    PlatformMutexUnlock(table.lock);
+    return rc;
+}
+
 /* Drop the owner of `s` when it is `kind`. Caller holds the lock. */
 static bool dropOwner(fb_screen_t *s, fb_owner_t kind) {
     if (s->owner != kind)
@@ -478,7 +498,7 @@ static int attachObservers(struct vfs_driver_ctx_t *ctx) {
     PlatformMutexLock(table.lock);
     for (; done < ctx->count && rc == 0; done++) {
         fb_screen_t *s = ctx->screens[done];
-        if (s->pixels == NULL ||
+        if (s->pixels == NULL || s->sink ||
             ((s->owner == FB_OWNER_GRAPH || s->owner == FB_OWNER_NATIVE) &&
              !s->ownerPixels)) {
             rc = -EINVAL;

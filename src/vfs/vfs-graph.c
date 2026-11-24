@@ -121,6 +121,9 @@ int GraphSinkAttach(const char *screen, const graph_sink_ops_t *ops,
     }
     if (table.count >= CONFIG_WANTED_FB_MAX_SCREENS)
         return -ENOSPC;
+    int rc = FbScreenSetSink(screen, true);
+    if (rc < 0)
+        return rc;
     sink_entry_t *e = &table.sinks[table.count++];
     memset(e, 0, sizeof(*e));
     strncpy(e->screen, screen, FB_NAME_MAX);
@@ -133,7 +136,11 @@ int GraphSinkAttach(const char *screen, const graph_sink_ops_t *ops,
     return 0;
 }
 
-void GraphSinksReset(void) { memset(&table, 0, sizeof(table)); }
+void GraphSinksReset(void) {
+    for (uint8_t i = 0; i < table.count; i++)
+        FbScreenSetSink(table.sinks[i].screen, false);
+    memset(&table, 0, sizeof(table));
+}
 
 static const sink_entry_t *findSink(const char *screen) {
     for (uint8_t i = 0; i < table.count; i++) {

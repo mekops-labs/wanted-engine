@@ -30,9 +30,9 @@ typedef struct graph_sink_cfg_t {
     int priority;     /* steps above the wapp threads */
 } graph_sink_cfg_t;
 
-/* Attach a strip sink to a registered screen. A screen without one renders
- * into its fb pixels. -ENOENT unknown screen, -EEXIST already attached,
- * -ENOSPC table full, -EINVAL bad arguments. */
+/* Attach a strip sink to a registered screen; one without renders into its
+ * fb pixels. -ENOENT unknown screen, -EEXIST already attached, -EBUSY an fb
+ * observer watches it, -ENOSPC table full, -EINVAL bad arguments. */
 int GraphSinkAttach(const char *screen, const graph_sink_ops_t *ops,
                     void *backing, const graph_sink_cfg_t *cfg);
 
