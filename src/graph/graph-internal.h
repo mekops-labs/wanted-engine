@@ -99,6 +99,7 @@ struct graph_t {
     bool blanked;
     bool fullDamage;
     bool busy;
+    bool sendFailed; /* render thread only: the sink refused a strip */
     uint64_t now;
     int damageFirst; /* bounding rows of this frame's damage */
     int damageLast;

@@ -444,6 +444,25 @@ TEST(graph_core, BlankAppliesACommitNoFrameTookYet) {
     TEST_ASSERT_EQUAL_UINT32(1, GraphCommitApplied(g));
 }
 
+static int failingSend(void *ctx, int y0, int rows, const uint16_t *px) {
+    (void)ctx;
+    (void)y0;
+    (void)rows;
+    (void)px;
+    return -EIO;
+}
+
+TEST(graph_core, AFailedSendRedrawsTheWholeScreenNextFrame) {
+    const graph_sink_t bad = {failingSend, NULL, NULL, NULL};
+    stageRect(0, 4, 4, 8, 8, RED);
+    commit();
+    TEST_ASSERT_EQUAL_INT(-EIO, GraphFrame(g, clockUs, &bad));
+    clockUs += FRAME_US;
+    TEST_ASSERT_EQUAL_INT(H, frame());
+    TEST_ASSERT_EQUAL_HEX16(RED, screen[6 * W + 6]);
+    TEST_ASSERT_EQUAL_INT(0, frame());
+}
+
 /* ── Images ──────────────────────────────────────────────────────────────── */
 
 static int imgSize(unsigned id, const char *t) {
@@ -763,6 +782,7 @@ TEST_GROUP_RUNNER(graph_core) {
     RUN_TEST_CASE(graph_core,
                   ACommitWhileBlankedAndBusyAppliesWhenTheFrameEnds);
     RUN_TEST_CASE(graph_core, BlankAppliesACommitNoFrameTookYet);
+    RUN_TEST_CASE(graph_core, AFailedSendRedrawsTheWholeScreenNextFrame);
     RUN_TEST_CASE(graph_core, ImageSizeAccountingAndErrors);
     RUN_TEST_CASE(graph_core, ANewImageSizeClearsAndNeighboursKeepTheirData);
     RUN_TEST_CASE(graph_core, ImageDataAccessFollowsTheEndOfTheImage);

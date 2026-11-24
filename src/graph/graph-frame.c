@@ -259,15 +259,19 @@ int GraphFrameRender(graph_t *g, const graph_sink_t *sink) {
             GraphRasterBinned(&s, &l->paint, &res, l->live, l->bins, l->nBins);
         }
         int rc = sink->Send(sink->ctx, y, n, buf);
-        if (rc < 0)
+        if (rc < 0) {
+            g->sendFailed = true;
             return rc;
+        }
         sent += n;
         y += n;
     }
     if (sink->Drain != NULL) {
         int rc = sink->Drain(sink->ctx);
-        if (rc < 0)
+        if (rc < 0) {
+            g->sendFailed = true;
             return rc;
+        }
     }
     if (sent > 0 && sink->Done != NULL)
         sink->Done(sink->ctx, g->damageFirst, g->damageLast + 1);
@@ -276,6 +280,11 @@ int GraphFrameRender(graph_t *g, const graph_sink_t *sink) {
 
 void GraphFrameEnd(graph_t *g) {
     g->busy = false;
+    /* A failed send redraws the whole screen; Prepare cleared its damage. */
+    if (g->sendFailed) {
+        g->fullDamage = true;
+        g->sendFailed = false;
+    }
     if (g->blanked && g->commitReq != g->commitApplied)
         GraphApplyCommit(g, g->now);
 }

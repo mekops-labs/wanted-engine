@@ -103,7 +103,8 @@ bool GraphBlanked(const graph_t *g);
 /* Apply a pending commit and compute this frame's damage. Sets the frame
  * busy: image sizes wait until GraphFrameEnd. Returns the damaged row count. */
 int GraphFramePrepare(graph_t *g, uint64_t nowUs);
-/* Render the damaged rows through `sink`. Returns the rows sent or -errno. */
+/* Render the damaged rows through `sink`. Returns the rows sent or -errno;
+ * after -errno, GraphFrameEnd damages the whole screen. */
 int GraphFrameRender(graph_t *g, const graph_sink_t *sink);
 void GraphFrameEnd(graph_t *g);
 /* Prepare, render and end in one call. Returns the rows sent or -errno. */
