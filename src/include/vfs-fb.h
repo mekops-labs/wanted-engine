@@ -85,6 +85,10 @@ int FbScreenSetSink(const char *name, bool on);
 /* Give the screen up. False, and nothing changes, unless `kind` holds it. */
 bool FbScreenRelease(const char *name, fb_owner_t kind);
 
+/* The screen's owner at this instant; FB_OWNER_NONE for a free or unknown
+ * screen. A claim can still lose a race with a grant that starts after. */
+fb_owner_t FbScreenOwner(const char *name);
+
 /* The pixels the owner renders into, and their row length. NULL for an
  * unknown name. */
 uint8_t *FbScreenPixelsRw(const char *name, uint32_t *stride);

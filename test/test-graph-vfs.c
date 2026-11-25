@@ -877,6 +877,22 @@ TEST(graph_native, ReleaseFreesTheScreen) {
     TEST_ASSERT_EQUAL_INT(0, released);
 }
 
+TEST(graph_native, TheOwnerQueryFollowsTheScreen) {
+    int err = 0;
+    graph_claim_t c = claimOf("main");
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_NONE, FbScreenOwner("main"));
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_NONE, FbScreenOwner("nope"));
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_NONE, FbScreenOwner(NULL));
+    graph_client_t *cl = GraphClaim(&c, &err);
+    TEST_ASSERT_NOT_NULL(cl);
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_NATIVE, FbScreenOwner("main"));
+    TEST_ASSERT_TRUE(attachGraph(&gp, GRANT));
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_GRAPH, FbScreenOwner("main"));
+    detach(&gp);
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_NONE, FbScreenOwner("main"));
+    GraphRelease(cl);
+}
+
 TEST_GROUP_RUNNER(graph_grant) {
     RUN_TEST_CASE(graph_grant, MalformedGrantsFailTheLaunch);
     RUN_TEST_CASE(graph_grant, TheLargestGrantListsItsLayersAndGrids);
@@ -927,4 +943,5 @@ TEST_GROUP_RUNNER(graph_native) {
     RUN_TEST_CASE(graph_native, TheReleaseCallbackMayReleaseTheClient);
     RUN_TEST_CASE(graph_native, ClaimsAndReleasesRaceGrantTakeoversSafely);
     RUN_TEST_CASE(graph_native, ReleaseFreesTheScreen);
+    RUN_TEST_CASE(graph_native, TheOwnerQueryFollowsTheScreen);
 }

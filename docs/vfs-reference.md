@@ -644,6 +644,8 @@ the sink. Version 1 renders `rgb565` screens only.
 `GraphClient*` calls. A `graph` or `fb` writer grant on that screen takes it
 over: the client's release callback runs, its later calls return `-ENODEV`, and
 the grant starts from an empty screen.
+`FbScreenOwner` reports a screen's owner, `FB_OWNER_NONE` when it is free; a
+claim that follows can still lose to a grant that starts in between.
 
 ### `input` — keyboard, encoder and text events
 
