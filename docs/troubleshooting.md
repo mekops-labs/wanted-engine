@@ -108,6 +108,22 @@ on an RTOS, a hard fault instead of a clean trap.
 All three are Kconfig symbols (`just menuconfig`); changing one resizes static
 structures, so re-audit after any change.
 
+## A wapp ends with "ran N ms without waiting"
+
+**Symptom.** The log shows `wapp '<name>' ran N ms without waiting; ending it`, and
+the wapp's state is `failure`.
+
+**Cause.** The execution watchdog ends a wapp that computes for longer than its
+budget (`burstMs` in its launch config, or `CONFIG_WANTED_WAPP_BURST_MS`)
+without a blocking wait. A loop of calls that return at once counts as
+computing.
+
+**Fix.** Split the work into steps and wait between them, with a sleep or a read
+that blocks. A wait shorter than a millisecond does not reset the run. If a step
+cannot be split, raise `burstMs` in the wapp's launch config up to
+`CONFIG_WANTED_WAPP_BURST_MAX_MS`; raise the engine defaults only for a board
+whose task watchdog allows it.
+
 ## Volume/preopen read returns nothing on the NuttX sim
 
 **Symptom.** A file written through a `volume`/`platform` preopen reads back

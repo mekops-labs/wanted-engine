@@ -215,6 +215,26 @@ tar --format=ustar --owner=0 --group=0 --mtime='1970-01-01 00:00:00 UTC' \
     -C pkg -cf registry/hello@0.0.1-1.wapp app.wasm
 ```
 
+## Running time
+
+A wapp must wait between steps. The engine ends a wapp that runs longer than
+`CONFIG_WANTED_WAPP_BURST_MS` (3 s by default) without a blocking wait, so it
+cannot take the CPU from the other wapps or from the board's services. The
+wapp's state becomes `failure`, and the supervisor's restart policy applies.
+
+A wait counts when it blocks for at least a millisecond: a sleep; a read, poll
+or accept that finds nothing ready; a socket connect, receive or send; 9P I/O;
+a framebuffer flush; a LoRa transmit or CAD; or a Wi-Fi scan. A call that
+returns at once does not count, and neither does a loop of them. Where the
+platform has a thread CPU clock, time the wapp spends preempted is not counted.
+Split a long computation into steps shorter than the budget and sleep between
+them.
+
+A wapp that cannot split a step asks its supervisor for a larger budget: the
+launch config's `burstMs` raises it up to the engine's ceiling, and a launch
+config above the ceiling is refused. The supervisor decides; a wapp cannot
+raise its own budget.
+
 ## Common pitfalls
 
 - **An ungranted path does not exist.** A path outside every mount and grant returns `ENOENT`. The engine does not return `EACCES` for it. If an `open` of a `/dev/`, `/net/`, or mounted path fails with `ENOENT`, examine the launch config for the grant first. See [Error Reference](error-reference.md).

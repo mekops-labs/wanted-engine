@@ -100,6 +100,7 @@ The launch config addresses resources through three purpose-specific sections, e
 
 | Field | Type | Notes |
 |-------|------|-------|
+| `burstMs` | integer | `0`, the engine default (`CONFIG_WANTED_WAPP_BURST_MS`). The longest this wapp may run between waits before the execution watchdog ends it, from 100 ms up to `CONFIG_WANTED_WAPP_BURST_MAX_MS` (4 s by default, never below the default budget). Ignored for the supervisor, which is not watched. Anything else, or a build without the watchdog, refuses the config. Keep the ceiling below the platform's task watchdog. |
 | `privileged` | boolean | `false`. Lets the wapp read the privileged `/proc` entries (`wapps`, `memory`); they are hidden from its reads and directory listings otherwise. It is per wapp: granting one wapp does not grant any other. A value that is not a boolean refuses the config. |
 | `console` | object | Slots `in` / `out` / `err`, each a driver spec backing the wapp's stdio. |
 | `drivers` | array | Up to `MAX_DRIVERS_CNT` (default 6, profile-tunable) device singletons. Each mounts at `/dev/<name>` — the name determines the mount, so no `path`. |
