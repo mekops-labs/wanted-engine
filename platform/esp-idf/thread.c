@@ -17,6 +17,9 @@ struct plat_thread_t {
     pthread_t id;
 };
 
+/* esp_pthread_get_default_config already holds the wapp base priority. */
+void PlatformThreadCaptureBase(void) {}
+
 plat_thread_t *PlatformThreadStart(void *(*fn)(void *), void *arg,
                                    const plat_thread_cfg_t *cfg) {
     esp_pthread_cfg_t c = esp_pthread_get_default_config();
@@ -52,4 +55,16 @@ void PlatformThreadJoin(plat_thread_t *t) {
         return;
     pthread_join(t->id, NULL);
     WantedFree(t);
+}
+
+/* FreeRTOS adds to a task's run time only when it is switched out, so a task
+ * that never yields would read frozen: a thread here has no CPU clock. */
+void PlatformThreadCpuClock(plat_cpu_clock_t *out) {
+    if (out != NULL)
+        out->valid = false;
+}
+
+int64_t PlatformThreadCpuNs(const plat_cpu_clock_t *c) {
+    (void)c;
+    return -1;
 }

@@ -12,6 +12,7 @@ set(sources
     ${CMAKE_SOURCE_DIR}/platform/posix/fs.c
     ${CMAKE_SOURCE_DIR}/platform/posix/mutex.c
     ${CMAKE_SOURCE_DIR}/platform/posix/thread.c
+    ${CMAKE_SOURCE_DIR}/platform/posix/thread-data.c
     ${CMAKE_SOURCE_DIR}/platform/posix/ready-event.c
     ${CMAKE_SOURCE_DIR}/platform/posix/wake.c
     ${CMAKE_SOURCE_DIR}/platform/posix/ready.c
