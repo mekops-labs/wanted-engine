@@ -25,6 +25,13 @@ static int tap_ok(int cond, const char *desc) {
     return cond;
 }
 
+/* Record an assertion skipped, with why; it counts as passed. */
+static void tap_skip(const char *desc, const char *why) {
+    tap_count++;
+    printf("ok %d - %s # SKIP %s\n", tap_count, desc, why);
+    fflush(stdout);
+}
+
 /* Emit a TAP diagnostic comment (ignored by TAP parsers, visible on the
  * console). Marks progress so a phase that sleeps for several seconds is not
  * mistaken for a hang. */

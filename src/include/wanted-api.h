@@ -70,6 +70,7 @@ typedef struct wapp_config_t {
     char image[WAPP_MAX_IMAGE_REF_LEN];
     /* Reads the privileged /proc entries (`wapps`, `memory`). */
     bool privileged;
+    uint32_t burstMs; /* run budget between waits; 0: the engine default */
     wapp_driver_t console[3];
     /* Device singletons, mounted at "/dev/<name>". */
     size_t driversCnt;
@@ -184,6 +185,10 @@ void WantedWappTerminate(wapp_data_t *ctx);
  *  compiled-in default, and re-read first when a reload is armed. NULL when
  *  the config cannot be parsed. */
 wapp_t *WantedGetCurrentSupervisor(void);
+
+/** Whether `wapp` is the supervisor's descriptor. Unlike the getter above, it
+ *  never builds or reloads it, so any thread may call it. */
+bool WantedIsSupervisor(const wapp_t *wapp);
 
 /** Arm a supervisor reload for the next respawn; child wapps keep running.
  *  Stage the new image by atomic rename, since the current one stays mapped.

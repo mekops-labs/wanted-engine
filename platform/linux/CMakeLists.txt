@@ -28,6 +28,7 @@ set(sources
     ${CMAKE_SOURCE_DIR}/platform/posix/motor-state.c
     ${CMAKE_SOURCE_DIR}/platform/posix/mutex.c
     ${CMAKE_SOURCE_DIR}/platform/posix/thread.c
+    ${CMAKE_SOURCE_DIR}/platform/posix/thread-data.c
     ${CMAKE_SOURCE_DIR}/platform/posix/ready-event.c
     wake.c
     ${CMAKE_SOURCE_DIR}/platform/posix/ready.c

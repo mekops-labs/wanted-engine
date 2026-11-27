@@ -16,6 +16,7 @@
 #include <wanted-api.h>
 #include <wanted-autoconf.h>
 #include <wanted_malloc.h>
+#include <wapp-burst.h>
 
 /* Framebuffer device driver: /dev/fb/<screen>/{info,data,ctl}, one subtree per
  * granted screen. Screens live in an engine-wide table so a writer and its
@@ -421,6 +422,19 @@ bool FbScreenRelease(const char *name, fb_owner_t kind) {
         dropped = dropOwner(s, kind);
     PlatformMutexUnlock(table.lock);
     return dropped;
+}
+
+fb_owner_t FbScreenOwner(const char *name) {
+    fb_owner_t owner = FB_OWNER_NONE;
+
+    if (name == NULL || table.lock == NULL)
+        return FB_OWNER_NONE;
+    PlatformMutexLock(table.lock);
+    const fb_screen_t *s = findScreen(name, strlen(name));
+    if (s != NULL)
+        owner = (fb_owner_t)s->owner;
+    PlatformMutexUnlock(table.lock);
+    return owner;
 }
 
 uint8_t *FbScreenPixelsRw(const char *name, uint32_t *stride) {
@@ -898,11 +912,15 @@ static int flushRect(vfs_driver_ctx_t d, fb_screen_t *s, uint16_t x, uint16_t y,
 #ifdef CONFIG_WANTED_VFS_FB_OBSERVE
     publishFlush(s, x, y, w, h);
 #endif
-    if (s->refreshModes != 0)
-        return s->ops->Refresh(s->backing, mode, x, y, w, h, d->wakeFd);
-    if (s->ops == NULL || s->ops->Flush == NULL)
+    if (s->refreshModes == 0 && (s->ops == NULL || s->ops->Flush == NULL))
         return 0;
-    return s->ops->Flush(s->backing, x, y, w, h, d->wakeFd);
+    /* A panel transfer or refresh blocks; the watchdog counts it as a wait. */
+    WappBurstWaitBegin();
+    int ret = s->refreshModes != 0
+                  ? s->ops->Refresh(s->backing, mode, x, y, w, h, d->wakeFd)
+                  : s->ops->Flush(s->backing, x, y, w, h, d->wakeFd);
+    WappBurstWaitEnd();
+    return ret;
 }
 
 /* One ctl line: "flush", "flush full", "flush <x> <y> <w> <h>", "blank on" or

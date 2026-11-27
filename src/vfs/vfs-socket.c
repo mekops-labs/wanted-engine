@@ -12,6 +12,7 @@
 #include <wanted_malloc.h>
 
 #include <platform.h>
+#include <wapp-burst.h>
 
 /* Socket address buffer length, in bytes, per connection context. */
 #define MAX_ADDR_LEN 32
@@ -466,11 +467,29 @@ static int _Close(vfs_driver_ctx_t c, int fd) {
     return 0;
 }
 
+/* A receive or send that blocks counts as a wait for the execution watchdog. */
+static int netRecv(struct sock_conn_t *s, void *buf, size_t n, int flags) {
+    WappBurstWaitBegin();
+    int ret = PlatformNetRecv(s->netCtx, buf, n, flags);
+    WappBurstWaitEnd();
+    return ret;
+}
+
+static int netSend(struct sock_conn_t *s, const void *buf, size_t n,
+                   int flags) {
+    WappBurstWaitBegin();
+    int ret = PlatformNetSend(s->netCtx, buf, n, flags);
+    WappBurstWaitEnd();
+    return ret;
+}
+
 /* Establish an outbound connection lazily on the first I/O. */
 static int ensureConnected(vfs_driver_ctx_t c, struct sock_conn_t *s) {
     if (s->connected)
         return 0;
+    WappBurstWaitBegin();
     int ret = PlatformNetConnect(s->netCtx, c->addr, c->port);
+    WappBurstWaitEnd();
     if (ret < 0)
         return ret;
     s->connected = true;
@@ -501,7 +520,7 @@ static int _Read(vfs_driver_ctx_t c, int fd, void *buf, size_t nbyte) {
                                   (c->flags & VFS_O_NONBLOCK) ? 0 : -1);
     if (ret < 0)
         return ret;
-    return PlatformNetRecv(s->netCtx, buf, nbyte, 0);
+    return netRecv(s, buf, nbyte, 0);
 }
 
 static void _SetWake(vfs_driver_ctx_t c, int fd) {
@@ -514,7 +533,7 @@ static int _Write(vfs_driver_ctx_t c, int fd, const void *buf, size_t nbyte) {
     int ret = ioConn(c, fd, &s);
     if (ret < 0)
         return ret;
-    return PlatformNetSend(s->netCtx, buf, nbyte, 0);
+    return netSend(s, buf, nbyte, 0);
 }
 
 static int _Stat(vfs_driver_ctx_t c, int fd, vfs_stat_t *stat) {
@@ -578,7 +597,9 @@ static int _SockAccept(vfs_driver_ctx_t c, int fd, vfs_oflags_t flags,
         return ret;
 
     struct netCtx *accepted = NULL;
+    WappBurstWaitBegin();
     ret = PlatformNetAccept(l->netCtx, &accepted);
+    WappBurstWaitEnd();
     if (ret < 0)
         return ret;
 
@@ -605,7 +626,7 @@ static int _SockRecv(vfs_driver_ctx_t c, int fd, void *buf, size_t nbyte,
         if (ret < 0)
             return ret;
     }
-    return PlatformNetRecv(s->netCtx, buf, nbyte, iflags);
+    return netRecv(s, buf, nbyte, iflags);
 }
 
 static int _SockSend(vfs_driver_ctx_t c, int fd, const void *buf, size_t nbyte,
@@ -614,7 +635,7 @@ static int _SockSend(vfs_driver_ctx_t c, int fd, const void *buf, size_t nbyte,
     int ret = ioConn(c, fd, &s);
     if (ret < 0)
         return ret;
-    return PlatformNetSend(s->netCtx, buf, nbyte, flags);
+    return netSend(s, buf, nbyte, flags);
 }
 
 /* A listener is readable when a connection waits to be accepted. An outbound

@@ -200,7 +200,7 @@ int PlatformWappStart(wapp_t *wapp) {
 
     startWorker((pthread_t *)&state.threads[slot].t,
                 (wapp_data_t *)&state.threads[slot].data,
-                wapp == WantedGetCurrentSupervisor());
+                WantedIsSupervisor(wapp));
     pthread_detach(state.threads[slot].t);
     state.n++;
 
@@ -281,7 +281,7 @@ int PlatformWappRelease(const char *name) {
      * reused across respawns. state.n was decremented when the worker reached
      * its terminal status, so it must not be decremented again. */
     wapp_t *w = state.threads[slot].data.wapp;
-    if (w != NULL && w != WantedGetCurrentSupervisor()) {
+    if (w != NULL && !WantedIsSupervisor(w)) {
         PlatformWappUnload(w);
         WantedFree(w);
     }

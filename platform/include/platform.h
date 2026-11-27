@@ -93,11 +93,28 @@ typedef struct plat_thread_cfg_t {
 } plat_thread_cfg_t;
 
 typedef struct plat_thread_t plat_thread_t;
+/* Record the init thread's priority as the wapp base, so helper threads started
+ * later from an elevated thread still step from the wapp priority. */
+void PlatformThreadCaptureBase(void);
 /* Start `fn(arg)` on a new thread. NULL when it cannot start. */
 plat_thread_t *PlatformThreadStart(void *(*fn)(void *), void *arg,
                                    const plat_thread_cfg_t *cfg);
 /* Wait for the thread to return, then release it. Tolerates NULL. */
 void PlatformThreadJoin(plat_thread_t *t);
+
+/* One pointer the calling thread owns; NULL until it sets one. */
+void PlatformThreadSetData(void *data);
+void *PlatformThreadGetData(void);
+
+/* A thread's CPU clock: taken on the thread, read from any thread. */
+typedef struct plat_cpu_clock_t {
+    uintptr_t id;
+    bool valid;
+} plat_cpu_clock_t;
+/* The calling thread's CPU clock; `valid` is false where there is none. */
+void PlatformThreadCpuClock(plat_cpu_clock_t *out);
+/* Nanoseconds the thread has run, or -1 where the clock is not valid. */
+int64_t PlatformThreadCpuNs(const plat_cpu_clock_t *c);
 
 /* This platform's driver table (config name -> VfsInitFunction_t), NULL-
  * terminated; NULL or an empty table is valid. Searched after the core table,

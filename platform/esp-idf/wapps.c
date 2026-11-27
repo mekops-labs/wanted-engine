@@ -22,6 +22,20 @@
 #include <wanted-api.h>
 #include <wanted.h>
 #include <wanted_malloc.h>
+#include <wapp-burst.h>
+
+/* The engine must end a runaway wapp, at its latest, before the task watchdog
+ * resets the board; a violated budget makes this array size negative. */
+#define BURST_END_MARGIN_MS 100
+#if defined(CONFIG_WANTED_EXEC_WATCHDOG) &&                                    \
+    defined(CONFIG_ESP_TASK_WDT_TIMEOUT_S)
+typedef char
+    burstBelowTaskWatchdog[(WAPP_BURST_CEILING_MS + WAPP_BURST_END_LATENCY_MS +
+                                BURST_END_MARGIN_MS <
+                            CONFIG_ESP_TASK_WDT_TIMEOUT_S * 1000)
+                               ? 1
+                               : -1];
+#endif
 
 #include <debug_trace.h>
 #include <wanted_log.h>
@@ -153,7 +167,7 @@ int PlatformWappStart(wapp_t *wapp) {
 
     int rc = startWorker((pthread_t *)&state.threads[slot].t,
                          (wapp_data_t *)&state.threads[slot].data,
-                         wapp == WantedGetCurrentSupervisor());
+                         WantedIsSupervisor(wapp));
     if (rc != 0) {
         state.threads[slot].status = FAILURE;
         state.threads[slot].data.wapp = NULL;
@@ -232,7 +246,7 @@ int PlatformWappRelease(const char *name) {
      * singleton reused across respawns — never free that one. state.n was
      * already decremented when the worker reached its terminal status. */
     wapp_t *w = state.threads[slot].data.wapp;
-    if (w != NULL && w != WantedGetCurrentSupervisor()) {
+    if (w != NULL && !WantedIsSupervisor(w)) {
         PlatformWappUnload(w);
         WantedFree(w);
     }

@@ -682,6 +682,32 @@ config WANTED_WASM_WORKER_STACK_SIZE
 	  Native stack for a wapp's thread, floored by the platform minimum.
 	  Distinct from the WASM operand stack above.
 
+config WANTED_EXEC_WATCHDOG
+	bool "End a wapp that runs too long without waiting"
+	default y
+	help
+	  A watchdog thread ends a wapp whose run between two blocking waits
+	  exceeds WANTED_WAPP_BURST_MS. The supervisor is not watched.
+
+config WANTED_WAPP_BURST_MS
+	int "Longest run of a wapp between waits (ms)"
+	depends on WANTED_EXEC_WATCHDOG
+	default 3000
+	range 100 60000
+	help
+	  Keep it below the platform's task watchdog timeout, so the engine
+	  ends the wapp before the board resets.
+
+config WANTED_WAPP_BURST_MAX_MS
+	int "Longest run budget a launch config may ask for (ms)"
+	depends on WANTED_EXEC_WATCHDOG
+	default 4000
+	range 100 60000
+	help
+	  The launch-config key burstMs sets one wapp's budget between waits.
+	  A value above this, or above WANTED_WAPP_BURST_MS if that is higher,
+	  refuses the launch. Keep it below the platform's task watchdog.
+
 config WANTED_MAX_PATH_LEN
 	int "Maximum VFS path length (bytes)"
 	default 256

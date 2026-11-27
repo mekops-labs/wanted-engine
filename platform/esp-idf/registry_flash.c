@@ -23,6 +23,7 @@
 #include <registry-page.h>
 #include <registry.h>
 #include <wanted_log.h>
+#include <wapp-burst.h>
 
 #define UNIT_SIZE SPI_FLASH_MMU_PAGE_SIZE
 #define ENTRY_DIR REGISTRY_ROOT "/entries"
@@ -161,6 +162,13 @@ static int flashWrite(void *ctx, uint32_t offset, const uint8_t *buf,
                : -EIO;
 }
 
+/* The calling wapp waits on the flash helper; the watchdog counts it so. */
+static void waitJobDone(void) {
+    WappBurstWaitBegin();
+    sem_wait(&g_flashJobDone);
+    WappBurstWaitEnd();
+}
+
 /* One extent maps as a range, at any offset; several map as the pages they
  * cover, joined in order into one range. */
 static int flashMap(void *ctx, const registry_extent_t *ext, size_t nExt,
@@ -184,7 +192,7 @@ static int flashMap(void *ctx, const registry_extent_t *ext, size_t nExt,
         memcpy(g_flashJob.ext, ext, nExt * sizeof(ext[0]));
     }
     sem_post(&g_flashJobReady);
-    sem_wait(&g_flashJobDone);
+    waitJobDone();
     err = g_flashJob.err;
     *ptr = g_flashJob.ptr;
     *handle = (void *)(uintptr_t)g_flashJob.handle;
@@ -201,7 +209,7 @@ static void flashUnmap(void *ctx, void *handle) {
         g_flashJob.kind = JOB_UNMAP;
         g_flashJob.handle = (spi_flash_mmap_handle_t)(uintptr_t)handle;
         sem_post(&g_flashJobReady);
-        sem_wait(&g_flashJobDone);
+        waitJobDone();
     }
     pthread_mutex_unlock(&g_flashHelperLock);
 }

@@ -40,6 +40,7 @@
 #include <vfs.h>
 #include <wanted-api.h>
 #include <wanted_malloc.h>
+#include <wapp-burst.h>
 #include <wifi-ctl.h>
 
 static const char id[] = {'W', 'i', 'f', 'i'};
@@ -519,7 +520,9 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
     if (strcmp(cmd, "scan") == 0) {
 #if WIFI_HW
         WantedFree(g_scanBuf);
+        WappBurstWaitBegin();
         g_scanBuf = scanCollect(g_wifiIfname);
+        WappBurstWaitEnd();
         if (g_scanBuf == NULL) {
             g_scanLen = 0;
             return -EIO;

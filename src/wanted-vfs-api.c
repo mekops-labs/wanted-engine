@@ -21,6 +21,7 @@
 #include <wanted-vfs-api.h>
 #include <wanted_log.h>
 #include <wanted_malloc.h>
+#include <wapp-burst.h>
 
 #include <tiny-json.h>
 
@@ -1004,6 +1005,26 @@ static int parseWappParams(json_t const *params, wapp_config_t *cfg) {
             return -EINVAL;
         }
         cfg->privileged = json_getBoolean(priv);
+    }
+
+    /* burstMs: this wapp's run budget between waits, 0 for the engine default.
+     * Anything else out of range, or a build without the watchdog, refuses the
+     * config. */
+    json_t const *burst = json_getProperty(params, "burstMs");
+    if (burst) {
+#ifdef CONFIG_WANTED_EXEC_WATCHDOG
+        int64_t ms =
+            JSON_INTEGER == json_getType(burst) ? json_getInteger(burst) : -1;
+        if (ms != 0 && (ms < WAPP_BURST_MIN_MS || ms > WAPP_BURST_CEILING_MS)) {
+            LOG_ERROR("launch config: \"burstMs\" must be 0 or %d to %d",
+                      WAPP_BURST_MIN_MS, WAPP_BURST_CEILING_MS);
+            return -EINVAL;
+        }
+        cfg->burstMs = (uint32_t)ms;
+#else
+        LOG_ERROR("launch config: \"burstMs\" needs the execution watchdog");
+        return -EINVAL;
+#endif
     }
 
     /* image: the registry image this instance runs, as "<name>[:<tag>]".

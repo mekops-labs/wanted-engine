@@ -24,6 +24,7 @@
 
 #include <debug_trace.h>
 #include <wanted_malloc.h>
+#include <wapp-burst.h>
 
 #include <c9.h>
 
@@ -138,7 +139,12 @@ static int wrsend(C9aux *a) {
     int w;
 
     for (n = 0; n < a->wOff; n += w) {
-        if ((w = write(a->f, a->wBuf + n, a->wOff - n)) <= 0) {
+        WappBurstWaitBegin();
+        w = write(a->f, a->wBuf + n, a->wOff - n);
+        int saved = errno;
+        WappBurstWaitEnd();
+        if (w <= 0) {
+            errno = saved;
             if (errno == EINTR)
                 continue;
             if (errno != EPIPE) { /* remote end closed */
@@ -186,7 +192,12 @@ static uint8_t *ctxread(C9ctx *ctx, uint32_t size, int *err) {
     a = ctx->aux;
     *err = 0;
     for (n = 0; n < size; n += r) {
-        if ((r = read(a->f, a->rBuf + n, size - n)) <= 0) {
+        WappBurstWaitBegin();
+        r = read(a->f, a->rBuf + n, size - n);
+        int saved = errno;
+        WappBurstWaitEnd();
+        if (r <= 0) {
+            errno = saved;
             if (errno == EINTR)
                 continue;
             if (errno != EPIPE) { /* remote end closed */
@@ -236,14 +247,20 @@ static int dialInet(const char *hostPort, int socktype, int protocol) {
     memcpy(host, hostPort, hostLen);
     host[hostLen] = '\0';
 
-    if (getaddrinfo(host, colon + 1, &hint, &r) != 0) {
+    WappBurstWaitBegin();
+    int gai = getaddrinfo(host, colon + 1, &hint, &r);
+    WappBurstWaitEnd();
+    if (gai != 0) {
         return -1;
     }
     f = -1;
     for (a = r; a != NULL; a = a->ai_next) {
         if ((f = socket(a->ai_family, a->ai_socktype, a->ai_protocol)) < 0)
             continue;
-        if (connect(f, a->ai_addr, a->ai_addrlen) == 0)
+        WappBurstWaitBegin();
+        int rc = connect(f, a->ai_addr, a->ai_addrlen);
+        WappBurstWaitEnd();
+        if (rc == 0)
             break;
         close(f);
         f = -1;
@@ -273,7 +290,10 @@ static int dialLocal(const char *path) {
 
     if ((f = socket(AF_UNIX, SOCK_STREAM, 0)) < 0)
         return -1;
-    if (connect(f, (const struct sockaddr *)&addr, sizeof(addr)) != 0) {
+    WappBurstWaitBegin();
+    int rc = connect(f, (const struct sockaddr *)&addr, sizeof(addr));
+    WappBurstWaitEnd();
+    if (rc != 0) {
         close(f);
         return -1;
     }
@@ -391,7 +411,9 @@ static C9aux *start(vfs_driver_ctx_t ctx) {
             wrsend(a);
             return a;
         }
+        WappBurstWaitBegin();
         sleep(1);
+        WappBurstWaitEnd();
     }
 
     if (a == NULL)
@@ -413,8 +435,12 @@ static int proc(C9aux *a) {
     t.tv_sec = 10;
     for (;;) {
         errno = 0;
-        if (select(a->f + 1, &r, NULL, &e, &t) < 0 || FD_ISSET(a->f, &e)) {
-            if (errno == EINTR)
+        WappBurstWaitBegin();
+        int sel = select(a->f + 1, &r, NULL, &e, &t);
+        int saved = errno;
+        WappBurstWaitEnd();
+        if (sel < 0 || FD_ISSET(a->f, &e)) {
+            if (saved == EINTR)
                 continue;
             return -1;
         }

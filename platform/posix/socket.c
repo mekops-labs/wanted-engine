@@ -24,6 +24,7 @@
 #include <debug_trace.h>
 #include <vfs-drivers.h>
 #include <wanted_malloc.h>
+#include <wapp-burst.h>
 #if SECURE_SOCKETS
 #include <network.h>
 #endif
@@ -466,7 +467,7 @@ int PlatformNetListen(struct netCtx *c, const char *bindAddr, uint16_t port,
     return 0;
 }
 
-int PlatformNetWaitReadable(struct netCtx *c, int wakeFd, int64_t timeout_ns) {
+static int netWaitReadable(struct netCtx *c, int wakeFd, int64_t timeout_ns) {
     fd_set r;
     int high;
 
@@ -515,6 +516,13 @@ int PlatformNetWaitReadable(struct netCtx *c, int wakeFd, int64_t timeout_ns) {
             return 0;
         }
     }
+}
+
+int PlatformNetWaitReadable(struct netCtx *c, int wakeFd, int64_t timeout_ns) {
+    WappBurstWaitBegin();
+    int rc = netWaitReadable(c, wakeFd, timeout_ns);
+    WappBurstWaitEnd();
+    return rc;
 }
 
 int PlatformNetPoll(struct netCtx *c, bool *readable, bool *writable,

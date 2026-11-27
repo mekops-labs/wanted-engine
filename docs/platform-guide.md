@@ -75,7 +75,8 @@ Linux and the NuttX simulator are both POSIX environments, so most of the seam h
 |--------|----------|
 | `posix/socket.c` | `PlatformNet*` — the BSD socket calls (open, connect, recv, send, accept, shutdown, close) |
 | `posix/mutex.c` | `PlatformMutex*` |
-| `posix/thread.c` | `PlatformThreadStart` / `Join`, the helper threads of drivers such as `graph` |
+| `posix/thread.c` | `PlatformThreadCaptureBase` / `Start` / `Join`, the helper threads of drivers such as `graph`, round-robin at the priority steps asked above the wapp base; `PlatformThreadCpuClock` / `CpuNs`, a thread's CPU clock |
+| `posix/thread-data.c` | `PlatformThreadSetData` / `GetData`, one pointer for each thread, in a pthread key |
 | `posix/clock.c` | `PlatformClockGetRes` / `GetTime` / `SetTime` |
 | `posix/fs.c` | `PlatformOpenStateDir`, `PlatformFsRename`, `PlatformFsMkdir` |
 | `posix/registry-fs.c` | the filesystem registry store: one file for each blob, named by its digest, and one for each entry record |
@@ -587,6 +588,16 @@ Each wapp owns a ready event, `plat_ready_t`, which a driver raises when a call 
 Every platform sets the worker's native C stack **explicitly** from `CONFIG_WANTED_WASM_WORKER_STACK_SIZE`, floored at `PTHREAD_STACK_MIN`, rather than taking the host default: the classic WAMR interpreter is recursive and the WASI/VFS host calls add frames, so an RTOS default (NuttX's `CONFIG_PTHREAD_STACK_DEFAULT` is ~2 KB) overflows the moment real wasm runs, while glibc's 8 MB is wasteful.
 
 The supervisor runs **one scheduling step above** the wapps it manages, so it can always preempt and terminate a runaway. Priorities are set explicitly rather than inherited — a wapp is launched from the supervisor's own elevated thread, and inheriting would lift it to the supervisor's priority and defeat exactly that. A host that forbids real-time scheduling (Linux without `CAP_SYS_NICE`) returns `EPERM`; every thread then falls back to default scheduling, where the host scheduler time-slices anyway.
+
+### The execution watchdog
+
+A wapp must not keep the CPU from the other wapps or from the board's own services. A watchdog thread runs one scheduling step above the wapps and ends a wapp whose run between two waits exceeds `CONFIG_WANTED_WAPP_BURST_MS` (3 s by default). It ends the wapp through `PlatformWappStop`, as a stop does, so a blocked host call is interrupted too; the wapp reports `failure` and its neighbours keep running. The supervisor is not watched.
+
+A run is the thread's CPU time where the platform has a thread CPU clock (`PlatformThreadCpuClock`), which only Linux does: it reads a running thread's clock live. NuttX and FreeRTOS add to a thread's run time only when it is switched out, so a thread that never yields would read a frozen clock; there a run is wall time, and time the wapp spends preempted counts against it.
+
+A wait resets the run only when it blocks for at least a millisecond, so a loop of calls that return at once, such as `poll()` with a zero timeout, is still ended. `PlatformReadyWait`, `PlatformNetWaitReadable` and `PlatformClockNanoSleep` are waits on every platform; so are a socket's connect, receive, send and accept, 9P I/O and reconnect waits, a framebuffer flush or refresh, a LoRa CAD or transmit, a Wi-Fi scan, and on ESP-IDF a wait for the flash or OTA helper. Any other call that can block a wapp thread must be wrapped in `WappBurstWaitBegin` and `WappBurstWaitEnd`. The wrappers find the wapp through `PlatformThreadSetData`.
+
+The watchdog scans every quarter of the shortest budget in force, so it ends a run at most a quarter of the default budget plus 50 ms after its budget (`WAPP_BURST_END_LATENCY_MS`). A launch config may set one wapp's budget with `burstMs`, up to `CONFIG_WANTED_WAPP_BURST_MAX_MS`. Keep that ceiling plus the end latency below the platform's task watchdog timeout, or the board resets before the engine ends the wapp; the ESP-IDF build checks it with a 100 ms margin. `CONFIG_WANTED_EXEC_WATCHDOG=n` removes the watchdog.
 
 ### The classic ESP32 cannot read flash while a wapp holds PSRAM
 

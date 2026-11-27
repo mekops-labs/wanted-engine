@@ -29,6 +29,7 @@
 #include <wanted-api.h>
 #include <wanted-hmac.h>
 #include <wanted_malloc.h>
+#include <wapp-burst.h>
 #include <wifi-bringup.h>
 #include <wifi-ctl.h>
 
@@ -252,7 +253,9 @@ static bool scanRecords(wifi_ap_record_t **out, uint16_t *num) {
     memset(&scanCfg, 0, sizeof(scanCfg));
     scanCfg.show_hidden = true;
 
+    WappBurstWaitBegin();
     esp_err_t startErr = esp_wifi_scan_start(&scanCfg, true);
+    WappBurstWaitEnd();
     ESP_LOGI(TAG, "scan_start -> %s", esp_err_to_name(startErr));
     if (startErr != ESP_OK)
         return false;

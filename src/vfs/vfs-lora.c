@@ -17,6 +17,7 @@
 #include <wanted-api.h>
 #include <wanted-autoconf.h>
 #include <wanted_malloc.h>
+#include <wapp-burst.h>
 
 /* LoRa driver: /dev/lora/<name>/{rx,tx,ctl,status}. One wapp owns a radio from
  * its first open of rx, tx or ctl; the core keeps the frame queue and enforces
@@ -693,7 +694,9 @@ static int writeTx(lora_device_t *dev, const void *buf, size_t nbyte) {
         return -EIO;
     if (dev->cad) {
         bool active = false;
+        WappBurstWaitBegin();
         int rc = dev->ops->channel_active(dev->ctx, &active);
+        WappBurstWaitEnd();
         if (rc < 0 || active) {
             if (before == LORA_STATE_RX)
                 (void)dev->ops->start(dev->ctx);
@@ -707,7 +710,9 @@ static int writeTx(lora_device_t *dev, const void *buf, size_t nbyte) {
     }
 
     setState(dev, LORA_STATE_TX);
+    WappBurstWaitBegin();
     int rc = dev->ops->transmit(dev->ctx, buf, nbyte);
+    WappBurstWaitEnd();
     PlatformMutexLock(table.lock);
     if (rc == 0) {
         accountCharge(acct, nowMs(), air);

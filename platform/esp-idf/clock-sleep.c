@@ -12,6 +12,7 @@
 
 #include <clock-posix.h>
 #include <platform.h>
+#include <wapp-burst.h>
 
 #define NS_PER_US 1000ULL
 #define USLEEP_CHUNK_US 1000000000U /* keep each usleep within useconds_t */
@@ -23,8 +24,8 @@
 
 #define TICK_US ((uint64_t)portTICK_PERIOD_MS * 1000ULL)
 
-int PlatformClockNanoSleep(plat_clk_id_t clk_id, plat_timestamp_t timeout,
-                           plat_clk_flags_t flags) {
+static int clockNanoSleep(plat_clk_id_t clk_id, plat_timestamp_t timeout,
+                          plat_clk_flags_t flags) {
     if (convert_clockid(clk_id) < 0)
         return -EINVAL;
 
@@ -49,4 +50,12 @@ int PlatformClockNanoSleep(plat_clk_id_t clk_id, plat_timestamp_t timeout,
         us -= chunk;
     }
     return 0;
+}
+
+int PlatformClockNanoSleep(plat_clk_id_t clk_id, plat_timestamp_t timeout,
+                           plat_clk_flags_t flags) {
+    WappBurstWaitBegin();
+    int rc = clockNanoSleep(clk_id, timeout, flags);
+    WappBurstWaitEnd();
+    return rc;
 }
