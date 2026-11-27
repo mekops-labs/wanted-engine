@@ -4,12 +4,14 @@
 
 #include <errno.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <dummy-fs.h>
 #include <vfs.h>
 #include <wanted-vfs-api.h>
 #include <wanted_malloc.h>
+#include <wapp-burst.h>
 
 /***************************************/
 TEST_GROUP(wanted_vfs_api);
@@ -134,6 +136,56 @@ TEST(wanted_vfs_api, WappPrivilegeThatIsNotABooleanIsRefused) {
             -EINVAL, WantedParseWappConfigJson(bad[i], strlen(bad[i]), &cfg),
             bad[i]);
 }
+
+#ifdef CONFIG_WANTED_EXEC_WATCHDOG
+TEST(wanted_vfs_api, BurstBudgetIsTheEngineDefaultUnlessTheLaunchConfigSetsIt) {
+    wapp_config_t cfg;
+    char json[64];
+    const char *absent = "{\"image\":\"app\"}";
+    const char *zero = "{\"burstMs\":0}";
+
+    cfg.burstMs = 7;
+    TEST_ASSERT_EQUAL(0,
+                      WantedParseWappConfigJson(absent, strlen(absent), &cfg));
+    TEST_ASSERT_EQUAL_UINT32(0, cfg.burstMs);
+    TEST_ASSERT_EQUAL(0, WantedParseWappConfigJson(zero, strlen(zero), &cfg));
+    TEST_ASSERT_EQUAL_UINT32(0, cfg.burstMs);
+    snprintf(json, sizeof(json), "{\"burstMs\":%d}", WAPP_BURST_MIN_MS);
+    TEST_ASSERT_EQUAL(0, WantedParseWappConfigJson(json, strlen(json), &cfg));
+    TEST_ASSERT_EQUAL_UINT32(WAPP_BURST_MIN_MS, cfg.burstMs);
+    snprintf(json, sizeof(json), "{\"burstMs\":%d}", WAPP_BURST_CEILING_MS);
+    TEST_ASSERT_EQUAL(0, WantedParseWappConfigJson(json, strlen(json), &cfg));
+    TEST_ASSERT_EQUAL_UINT32(WAPP_BURST_CEILING_MS, cfg.burstMs);
+}
+
+TEST(wanted_vfs_api, BurstBudgetOutOfRangeOrNotAnIntegerIsRefused) {
+    wapp_config_t cfg;
+    char low[48], high[48];
+    snprintf(low, sizeof(low), "{\"burstMs\":%d}", WAPP_BURST_MIN_MS - 1);
+    snprintf(high, sizeof(high), "{\"burstMs\":%d}", WAPP_BURST_CEILING_MS + 1);
+    const char *bad[] = {low,
+                         high,
+                         "{\"burstMs\":-1}",
+                         "{\"burstMs\":\"1000\"}",
+                         "{\"burstMs\":true}",
+                         "{\"burstMs\":null}",
+                         "{\"burstMs\":1.5}"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
+        TEST_ASSERT_EQUAL_MESSAGE(
+            -EINVAL, WantedParseWappConfigJson(bad[i], strlen(bad[i]), &cfg),
+            bad[i]);
+}
+#else
+TEST(wanted_vfs_api, BurstBudgetIsRefusedWithoutTheExecutionWatchdog) {
+    wapp_config_t cfg;
+    const char *cases[] = {"{\"burstMs\":0}", "{\"burstMs\":1000}"};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+        TEST_ASSERT_EQUAL_MESSAGE(
+            -EINVAL,
+            WantedParseWappConfigJson(cases[i], strlen(cases[i]), &cfg),
+            cases[i]);
+}
+#endif
 
 TEST(wanted_vfs_api, SupervisorPrivilegeComesFromItsLaunchParams) {
     const char *cfg =
@@ -308,6 +360,14 @@ TEST_GROUP_RUNNER(wanted_vfs_api) {
     RUN_TEST_CASE(wanted_vfs_api,
                   WappPrivilegeIsOffUnlessTheLaunchConfigGrantsIt);
     RUN_TEST_CASE(wanted_vfs_api, WappPrivilegeThatIsNotABooleanIsRefused);
+#ifdef CONFIG_WANTED_EXEC_WATCHDOG
+    RUN_TEST_CASE(wanted_vfs_api,
+                  BurstBudgetIsTheEngineDefaultUnlessTheLaunchConfigSetsIt);
+    RUN_TEST_CASE(wanted_vfs_api, BurstBudgetOutOfRangeOrNotAnIntegerIsRefused);
+#else
+    RUN_TEST_CASE(wanted_vfs_api,
+                  BurstBudgetIsRefusedWithoutTheExecutionWatchdog);
+#endif
     RUN_TEST_CASE(wanted_vfs_api, SupervisorPrivilegeComesFromItsLaunchParams);
     RUN_TEST_CASE(wanted_vfs_api,
                   SupervisorPrivilegeThatIsNotABooleanRefusesTheConfig);

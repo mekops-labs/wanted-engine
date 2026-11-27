@@ -239,6 +239,8 @@ selftest() {
     stage_test_wapp stackbomb:0.0.1-1
     stage_test_wapp membomb:0.0.1-1
     stage_test_wapp cpuhog:0.0.1-1
+    stage_test_wapp slowloop:0.0.1-1
+    stage_test_wapp pollspin:0.0.1-1
     stage_test_wapp blocker:0.0.1-1
     stage_test_wapp pblock:0.0.1-1
     stage_test_wapp escaper:0.0.1-1

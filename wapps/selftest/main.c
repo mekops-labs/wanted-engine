@@ -37,6 +37,11 @@
     "{\"console\":{\"in\":{\"name\":\"null\"},"                                \
     "\"out\":{\"name\":\"log\"},\"err\":{\"name\":\"log\"}}}"
 
+/* The same, with a 300 ms run budget in place of the engine default. */
+#define BURST_CFG                                                              \
+    "{\"burstMs\":300,\"console\":{\"in\":{\"name\":\"null\"},"              \
+    "\"out\":{\"name\":\"log\"},\"err\":{\"name\":\"log\"}}}"
+
 /* A launched wapp's captured stdout/stderr is read back through the `log` mount
  * the supervisor config binds at /log (one read-only node per wapp), not the
  * /dev/wanted control plane. */
@@ -686,6 +691,56 @@ static void cpuhog_check(void) {
     int stopped = ran && write_path(ctl, "stop") >= 0 && wait_state(state, 0);
     tap_ok(stopped, "robustness: a never-yielding cpuhog is stoppable");
     delete_wapp("cpuhog");
+}
+
+/* The execution watchdog ends a wapp that runs too long without waiting, even
+ * with no stop issued and even when each call returns at once, and leaves one
+ * alone that waits between runs shorter than the budget. */
+static void watchdog_checks(void) {
+    static const char *const spinners[] = {"cpuhog", "pollspin"};
+    char state[96], buf[64], desc[96];
+
+    /* A build without the watchdog refuses any burstMs. */
+    wapp_node(desc, sizeof(desc), "wdprobe", "config");
+    int present =
+        create_wapp("wdprobe") && write_path(desc, BURST_CFG) >= 0;
+    delete_wapp("wdprobe");
+    if (!present) {
+        tap_skip("watchdog: runaway wapps are ended", "no execution watchdog");
+        return;
+    }
+
+    for (unsigned i = 0; i < sizeof(spinners) / sizeof(*spinners); i++) {
+        wapp_node(state, sizeof(state), spinners[i], "state");
+        int ran = launch(spinners[i]) && wait_state(state, 1);
+        int ended = ran && wait_state(state, 0) &&
+                    read_path(state, buf, sizeof(buf)) > 0 &&
+                    strstr(buf, "failure") != NULL;
+        snprintf(desc, sizeof(desc),
+                 "watchdog: %s is ended with no stop issued", spinners[i]);
+        tap_ok(ended, desc);
+        delete_wapp(spinners[i]);
+    }
+
+    wapp_node(state, sizeof(state), "slowloop", "state");
+    int ran = launch("slowloop") && wait_state(state, 1);
+    int done = ran && wait_state(state, 0) &&
+               read_path(state, buf, sizeof(buf)) > 0 &&
+               strstr(buf, "exited") != NULL;
+    tap_ok(done, "watchdog: a wapp that waits between long runs is not ended");
+    delete_wapp("slowloop");
+
+    /* Its one-second runs are inside the default budget but not 300 ms. */
+    int endedShort = launch_with("slowloop", BURST_CFG) &&
+                     wait_state(state, 0) &&
+                     read_path(state, buf, sizeof(buf)) > 0 &&
+                     strstr(buf, "failure") != NULL;
+    tap_ok(endedShort, "watchdog: a launch config's burstMs sets the budget");
+    delete_wapp("slowloop");
+
+    tap_ok(read_path(SUPERVISOR_STATE, buf, sizeof(buf)) > 0 &&
+               strstr(buf, "running") != NULL,
+           "watchdog: the supervisor is still running");
 }
 
 /* Launch a long-running wapp, confirm it runs concurrently with the
@@ -1461,6 +1516,23 @@ static void launch_config_validation_check(void) {
     tap_ok(all, "launch config: malformed drivers/mounts/sockets are rejected "
                 "at install");
 
+    /* A run budget out of range or not an integer is refused when the config
+     * is written, before any start. */
+    static const char *const badBurst[] = {
+        "{\"image\":\"looper\",\"burstMs\":50}",
+        "{\"image\":\"looper\",\"burstMs\":99999999}",
+        "{\"image\":\"looper\",\"burstMs\":\"1000\"}",
+    };
+    int refused = 1;
+
+    for (unsigned i = 0; i < sizeof(badBurst) / sizeof(*badBurst); i++) {
+        char node[96];
+        wapp_node(node, sizeof(node), "burstbad", "config");
+        refused &= create_wapp("burstbad") && write_path(node, badBurst[i]) < 0;
+        delete_wapp("burstbad");
+    }
+    tap_ok(refused, "launch config: a burstMs out of range is refused");
+
     /* A valid config mount on a launched wapp must still come up. */
     int ok =
         create_wapp("cfgok") &&
@@ -1929,6 +2001,7 @@ int main(void) {
         {"containment_checks", containment_checks},
         {"memcap_checks", memcap_checks},
         {"cpuhog_check", cpuhog_check},
+        {"watchdog_checks", watchdog_checks},
         {"console_checks", console_checks},
         {"argenv_check", argenv_check},
         {"observer_check", observer_check},
