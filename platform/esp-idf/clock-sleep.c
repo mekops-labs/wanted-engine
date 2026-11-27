@@ -17,10 +17,9 @@
 #define NS_PER_US 1000ULL
 #define USLEEP_CHUNK_US 1000000000U /* keep each usleep within useconds_t */
 
-/* One tick of the scheduler. Below it usleep spins on the CPU instead of
- * blocking, which starves the idle task and trips the task watchdog, thus a
- * sleep of any length waits at least this long.
- */
+/* One scheduler tick. Below it usleep spins on the CPU instead of blocking,
+ * starving the idle task and tripping the task watchdog, so any non-zero sleep
+ * waits at least this long. */
 
 #define TICK_US ((uint64_t)portTICK_PERIOD_MS * 1000ULL)
 

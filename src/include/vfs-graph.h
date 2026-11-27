@@ -64,10 +64,9 @@ graph_client_t *GraphClaim(const graph_claim_t *claim, int *err);
 /* Stop drawing and give the screen back. Tolerates NULL. */
 void GraphRelease(graph_client_t *c);
 
-/* The operations of the `graph` tree, by node. All return 0 or -errno, except
- * ImageData and GridCells, which return the bytes stored. Every call returns
- * -ENODEV once a grant has taken the screen. Text arguments are the node
- * formats. */
+/* Operations of the `graph` tree, by node. Return 0 or -errno (ImageData and
+ * GridCells return bytes stored), or -ENODEV after a grant takes the screen.
+ * Text arguments use the node formats. */
 int GraphClientList(graph_client_t *c, unsigned layer, const void *list,
                     size_t len);
 int GraphClientXform(graph_client_t *c, unsigned layer, const char *text);
