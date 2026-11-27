@@ -1,6 +1,25 @@
 Changelog
 =========
 
+0.35.0 (2026-11-27)
+-------------------
+
+### Added
+
+- `CONFIG_WANTED_EXEC_WATCHDOG` (on by default) ends a non-supervisor wapp
+  whose run between blocking waits exceeds `CONFIG_WANTED_WAPP_BURST_MS`
+  (3000 ms by default).
+- The launch-config field `burstMs` sets one wapp's budget between 100 ms and
+  `CONFIG_WANTED_WAPP_BURST_MAX_MS` (4000 ms by default); out-of-range values,
+  or any non-zero value without the watchdog, refuse the config.
+- `FbScreenOwner` reports the current owner of a screen (`FB_OWNER_NONE` when
+  free or unknown).
+- `PlatformThreadSetData`, `PlatformThreadGetData`, and
+  `PlatformThreadCaptureBase` manage per-thread data and base priority.
+- `PlatformThreadCpuClock` and `PlatformThreadCpuNs` read a thread's CPU
+  clock where supported (live on Linux).
+- `WantedIsSupervisor` reports whether a wapp descriptor is the supervisor.
+
 0.34.0 (2026-11-24)
 -------------------
 
