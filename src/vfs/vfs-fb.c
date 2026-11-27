@@ -424,6 +424,19 @@ bool FbScreenRelease(const char *name, fb_owner_t kind) {
     return dropped;
 }
 
+fb_owner_t FbScreenOwner(const char *name) {
+    fb_owner_t owner = FB_OWNER_NONE;
+
+    if (name == NULL || table.lock == NULL)
+        return FB_OWNER_NONE;
+    PlatformMutexLock(table.lock);
+    const fb_screen_t *s = findScreen(name, strlen(name));
+    if (s != NULL)
+        owner = (fb_owner_t)s->owner;
+    PlatformMutexUnlock(table.lock);
+    return owner;
+}
+
 uint8_t *FbScreenPixelsRw(const char *name, uint32_t *stride) {
     const fb_screen_t *s = name != NULL ? findScreen(name, strlen(name)) : NULL;
     if (s == NULL)

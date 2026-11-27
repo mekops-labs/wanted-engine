@@ -130,10 +130,25 @@ TEST(fb_grant, RepeatedOrEmptyScreenFailsLaunch) {
     TEST_ASSERT_NULL(VfsFbInit(NULL, "screens=main,"));
 }
 
+TEST(fb_grant, OwnerQueryTracksWriterAndNative) {
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_NONE, FbScreenOwner("main"));
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_NONE, FbScreenOwner("nope"));
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_NONE, FbScreenOwner(NULL));
+    TEST_ASSERT_EQUAL_INT(
+        0, FbScreenClaim("main", FB_OWNER_NATIVE, false, NULL, NULL));
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_NATIVE, FbScreenOwner("main"));
+    TEST_ASSERT_TRUE(setupGrant("screens=main"));
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_WRITER, FbScreenOwner("main"));
+    VfsDestroy(&vfs);
+    drv = NULL;
+    TEST_ASSERT_EQUAL_INT(FB_OWNER_NONE, FbScreenOwner("main"));
+}
+
 TEST_GROUP_RUNNER(fb_grant) {
     RUN_TEST_CASE(fb_grant, MissingScreensClauseFailsLaunch);
     RUN_TEST_CASE(fb_grant, UnknownScreenFailsLaunch);
     RUN_TEST_CASE(fb_grant, RepeatedOrEmptyScreenFailsLaunch);
+    RUN_TEST_CASE(fb_grant, OwnerQueryTracksWriterAndNative);
 }
 
 /***************************************/
