@@ -18,6 +18,7 @@
 #include "nvs_flash.h"
 
 #include <platform.h>
+#include <wapp-burst.h>
 
 /* Must clear the empirical ~5 s supervisor load with headroom, but not leave
  * an operator waiting forever on a hung image -- 3x that measured worst
@@ -179,7 +180,9 @@ static bool otaRunOnHelper(ota_job_fn_t fn, void *arg) {
         g_jobFn = fn;
         g_jobArg = arg;
         sem_post(&g_jobReady);
+        WappBurstWaitBegin();
         sem_wait(&g_jobDone);
+        WappBurstWaitEnd();
     }
     pthread_mutex_unlock(&g_helperLock);
     return ok;

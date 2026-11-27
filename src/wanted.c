@@ -32,6 +32,7 @@
 #include <wanted-version.h>
 #include <wanted-vfs-api.h>
 #include <wanted.h>
+#include <wapp-burst.h>
 
 #include <log-store.h>
 #include <platform.h>
@@ -1026,7 +1027,10 @@ int WantedWappRun(wapp_data_t *ctx) {
     DEBUG_TRACE("starting wapp: %d", ctx->id);
     uint32_t callArgv[1] = {(uint32_t)ctx->id};
 
-    if (wasm_runtime_call_wasm(ctx->wamr->exec_env, f, 1, callArgv)) {
+    WappBurstBind(ctx, WantedIsSupervisor(wapp));
+    bool called = wasm_runtime_call_wasm(ctx->wamr->exec_env, f, 1, callArgv);
+    WappBurstUnbind(ctx);
+    if (called) {
         /* Returned without trapping — a clean exit. A WASI wapp leaves through
          * proc_exit; a bare wapp just returns. The recorded code is
          * authoritative (0 if proc_exit was never called). */
@@ -1389,6 +1393,13 @@ supervisorHealth_t WantedSupervisorObserve(bool running, bool failed,
                                            : SUPERVISOR_UNRECOVERABLE;
 }
 
+/* The supervisor's descriptor once built; read only by WantedIsSupervisor. */
+static wapp_t *supervisorDesc;
+
+bool WantedIsSupervisor(const wapp_t *wapp) {
+    return wapp != NULL && wapp == supervisorDesc;
+}
+
 wapp_t *WantedGetCurrentSupervisor(void) {
     int ret = 0;
     static wapp_t *w = NULL;
@@ -1416,6 +1427,7 @@ wapp_t *WantedGetCurrentSupervisor(void) {
     }
 
     w = WantedMalloc(sizeof(wapp_t));
+    supervisorDesc = w;
     /* The supervisor is loaded directly, so the loader never stamps its image
      * and version fields. Zero them so the control-plane string nodes read
      * empty rather than uninitialised memory. */
@@ -1469,6 +1481,8 @@ int WantedStart(const char *cfg, size_t cfgLen) {
     RegistryInit();
     if (wappTeardownLock == NULL)
         wappTeardownLock = PlatformMutexNew();
+    PlatformThreadCaptureBase();
+    WappBurstInit();
 
     ret = WantedParseConfig(cfg, cfgLen);
     DEBUG_TRACE("WantedParseConfig -> %d", ret);
@@ -1491,13 +1505,19 @@ int WantedStart(const char *cfg, size_t cfgLen) {
     app = WantedGetCurrentSupervisor();
     DEBUG_TRACE("WantedGetCurrentSupervisor -> %p", (void *)app);
 
+    if (WappBurstWatchdogStart() < 0)
+        LOG_ERROR("the execution watchdog did not start");
+
     ret = PlatformWappStart(app);
     DEBUG_TRACE("PlatformWappStart -> %d", ret);
-    if (ret < 0)
+    if (ret < 0) {
+        WappBurstWatchdogStop();
         return ret;
+    }
 
     PlatformWappLoop();
     DEBUG_TRACE("PlatformWappLoop returned");
+    WappBurstWatchdogStop();
 
     return 0;
 }

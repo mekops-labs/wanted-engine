@@ -5,10 +5,11 @@
 
 #include <clock-posix.h>
 #include <platform.h>
+#include <wapp-burst.h>
 #include <wapp-stop.h>
 
-int PlatformClockNanoSleep(plat_clk_id_t clk_id, plat_timestamp_t timeout,
-                           plat_clk_flags_t flags) {
+static int clockNanoSleep(plat_clk_id_t clk_id, plat_timestamp_t timeout,
+                          plat_clk_flags_t flags) {
     struct timespec rqtp = convert_timestamp(timeout);
 
     /* clock_nanosleep returns the error number directly (it does not set
@@ -24,4 +25,12 @@ int PlatformClockNanoSleep(plat_clk_id_t clk_id, plat_timestamp_t timeout,
         return -EINTR;
 
     return 0;
+}
+
+int PlatformClockNanoSleep(plat_clk_id_t clk_id, plat_timestamp_t timeout,
+                           plat_clk_flags_t flags) {
+    WappBurstWaitBegin();
+    int rc = clockNanoSleep(clk_id, timeout, flags);
+    WappBurstWaitEnd();
+    return rc;
 }

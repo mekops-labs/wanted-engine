@@ -9,6 +9,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
+#include <wapp-burst.h>
 
 #include <platform.h>
 #include <wanted_malloc.h>
@@ -118,7 +119,7 @@ static bool deadlineAfter(clockid_t clock, int64_t ns, struct timespec *ts) {
     return true;
 }
 
-int PlatformReadyWait(plat_ready_t *r, int64_t timeoutNs) {
+static int readyWait(plat_ready_t *r, int64_t timeoutNs) {
     struct timespec until = {0, 0};
     int64_t end = 0;
     int ret = 0;
@@ -165,4 +166,11 @@ int PlatformReadyWait(plat_ready_t *r, int64_t timeoutNs) {
     }
     pthread_mutex_unlock(&r->mtx);
     return ret;
+}
+
+int PlatformReadyWait(plat_ready_t *r, int64_t timeoutNs) {
+    WappBurstWaitBegin();
+    int rc = readyWait(r, timeoutNs);
+    WappBurstWaitEnd();
+    return rc;
 }

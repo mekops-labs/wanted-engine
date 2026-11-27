@@ -7,6 +7,7 @@ set(ENGINE ${CMAKE_CURRENT_LIST_DIR}/../../../..)
 set(core_srcs
     ${ENGINE}/src/wanted_malloc.c
     ${ENGINE}/src/wanted.c
+    ${ENGINE}/src/wapp-burst.c
     ${ENGINE}/src/wanted_wasm_api.c
     ${ENGINE}/src/wanted-vfs-api.c
     ${ENGINE}/src/wanted-image-verify.c
@@ -85,6 +86,7 @@ set(platform_srcs
     ${ENGINE}/platform/posix/clock.c
     ${ENGINE}/platform/posix/mutex.c
     ${ENGINE}/platform/esp-idf/thread.c
+    ${ENGINE}/platform/posix/thread-data.c
     ${ENGINE}/platform/posix/ready-event.c
     ${ENGINE}/platform/posix/ready.c
     # lwIP exposes the same BSD socket API this file already targets (it is also

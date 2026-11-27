@@ -1,6 +1,7 @@
 set(sources
     "wanted_malloc.c"
     "wanted.c"
+    "wapp-burst.c"
     "wanted_wasm_api.c"
     "wanted-vfs-api.c"
     "wanted-image-verify.c"
