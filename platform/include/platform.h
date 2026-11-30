@@ -106,15 +106,22 @@ void PlatformThreadJoin(plat_thread_t *t);
 void PlatformThreadSetData(void *data);
 void *PlatformThreadGetData(void);
 
-/* A thread's CPU clock: taken on the thread, read from any thread. */
+/* A thread's CPU clock: taken on the thread, read from any thread. A platform
+ * that samples its clock keeps the last sample here. */
 typedef struct plat_cpu_clock_t {
     uintptr_t id;
     bool valid;
+    bool running;
+    int64_t wallNs;
+    int64_t cpuNs;
+    int64_t pendingNs;
+    uint32_t counter;
 } plat_cpu_clock_t;
 /* The calling thread's CPU clock; `valid` is false where there is none. */
 void PlatformThreadCpuClock(plat_cpu_clock_t *out);
-/* Nanoseconds the thread has run, or -1 where the clock is not valid. */
-int64_t PlatformThreadCpuNs(const plat_cpu_clock_t *c);
+/* Nanoseconds the thread has run, or -1 where the clock is not valid. Calls
+ * for one clock are serialized by the caller. */
+int64_t PlatformThreadCpuNs(plat_cpu_clock_t *c);
 
 /* This platform's driver table (config name -> VfsInitFunction_t), NULL-
  * terminated; NULL or an empty table is valid. Searched after the core table,

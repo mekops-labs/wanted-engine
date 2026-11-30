@@ -5,6 +5,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <sched.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -100,7 +101,7 @@ void PlatformThreadJoin(plat_thread_t *t) {
 void PlatformThreadCpuClock(plat_cpu_clock_t *out) {
     if (out == NULL)
         return;
-    out->valid = false;
+    memset(out, 0, sizeof(*out));
 #ifdef CPU_CLOCK
     clockid_t id;
 
@@ -111,7 +112,7 @@ void PlatformThreadCpuClock(plat_cpu_clock_t *out) {
 #endif
 }
 
-int64_t PlatformThreadCpuNs(const plat_cpu_clock_t *c) {
+int64_t PlatformThreadCpuNs(plat_cpu_clock_t *c) {
 #ifdef CPU_CLOCK
     struct timespec ts;
 
