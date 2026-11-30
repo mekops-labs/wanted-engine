@@ -1,6 +1,16 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Added
+
+- `WANTED_COREDUMP_KB` in `board.cmake` adds a `coredump` partition to the
+  A/B flash layout.
+- The factory layout refuses a non-zero `WANTED_COREDUMP_KB`.
+- A negative `WANTED_COREDUMP_KB` fails the build.
+
 0.35.0 (2026-11-27)
 -------------------
 

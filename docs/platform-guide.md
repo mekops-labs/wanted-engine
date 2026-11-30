@@ -249,6 +249,7 @@ The host `Makefile` mounts the directory at `/board` in every build container. I
 
 - `WANTED_FLASH_KB` — flash size in KiB. Match `CONFIG_ESPTOOLPY_FLASHSIZE_*` in `sdkconfig.defaults`.
 - `WANTED_APP_SLOT_KB` — size of each app slot in KiB. Must be a multiple of 64.
+- `WANTED_COREDUMP_KB` — size in KiB of a `coredump` partition placed after `otadata`. Must be a multiple of 4. Unset or 0 adds no partition. The A/B layout only; the factory layout refuses it. The partition comes out of `persist`, so setting or changing it moves `persist` and `wapps`: a serial flash of the new table reformats `persist` and loses the installed wapps. An app OTA does not rewrite the partition table, so a device updated over the air gets no `coredump` partition.
 - `WANTED_BOARD_SRCS` — C sources compiled into the engine component. When set, they must define `BoardInit()`, `BoardHeartbeat()` and `BoardPowerOff()` (`platform/esp-idf/include/board.h`), and `ExtraDriverTable()` (`vfs-drivers.h`). When unset, the engine compiles defaults that do nothing.
 - `WANTED_BOARD_INCLUDE_DIRS` — include directories for those sources.
 - `WANTED_BOARD_REQUIRES` — extra ESP-IDF components, for example `esp_driver_i2c`.
