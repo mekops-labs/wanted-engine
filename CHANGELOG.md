@@ -13,6 +13,8 @@ Unreleased
 - `PlatformThreadCpuNs` takes a non-const clock.
 - `graph` maps an unrotated layer without trigonometry, and eases a layer whose
   ends share a rotation or a zoom without the turn or the power.
+- `graph` skips a frame's layer work while no commit, damage, velocity or ease
+  is pending.
 
 ### Added
 

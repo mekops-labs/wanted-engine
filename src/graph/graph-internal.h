@@ -101,7 +101,10 @@ struct graph_t {
     bool busy;
     bool sendFailed; /* render thread only: the sink refused a strip */
     uint64_t now;
-    int damageFirst; /* bounding rows of this frame's damage */
+    uint64_t settleUs; /* after this no layer's pose changes until a commit */
+    bool settled;      /* a full frame ran past settleUs with nothing changed */
+    uint32_t quietFrames; /* frames that skipped the layers */
+    int damageFirst;      /* bounding rows of this frame's damage */
     int damageLast;
 };
 
