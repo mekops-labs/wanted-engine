@@ -11,6 +11,8 @@ Unreleased
 - ESP-IDF projects enable the FreeRTOS trace facility and run-time statistics,
   clocked by the ESP timer.
 - `PlatformThreadCpuNs` takes a non-const clock.
+- `graph` maps an unrotated layer without trigonometry, and eases a layer whose
+  ends share a rotation or a zoom without the turn or the power.
 
 ### Added
 

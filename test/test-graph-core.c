@@ -359,6 +359,25 @@ TEST(graph_core, RotationEasesTheShortWayAndZoomGeometrically) {
     TEST_ASSERT_TRUE(q.rot > 88.0);
 }
 
+TEST(graph_core, AnUnrotatedPoseMapsWithoutTurning) {
+    graph_pose_t p = {30.0, 20.0, 100.0, 50.0, 0.0, 2.0};
+    float m[6];
+    GraphPoseMatrix(&p, m);
+    TEST_ASSERT_TRUE(m[0] == 2.0f && m[3] == 2.0f);
+    TEST_ASSERT_TRUE(m[1] == 0.0f && m[2] == 0.0f);
+    TEST_ASSERT_TRUE(m[4] == -170.0f && m[5] == -80.0f);
+}
+
+TEST(graph_core, AnEaseWithEqualEndsKeepsRotationAndZoomExact) {
+    graph_pose_t from = {0, 0, 0, 0, 37.5, 1.25};
+    graph_pose_t to = {50, 0, 0, 0, 37.5, 1.25};
+    graph_pose_t mid;
+    GraphPoseEase(&from, &to, 0.3, &mid);
+    TEST_ASSERT_TRUE(mid.rot == 37.5);
+    TEST_ASSERT_TRUE(mid.zoom == 1.25);
+    TEST_ASSERT_TRUE(mid.ax > 0.0 && mid.ax < 50.0);
+}
+
 /* ── Damage ──────────────────────────────────────────────────────────────── */
 
 TEST(graph_core, AFrameWithNoChangeSendsNothing) {
@@ -774,6 +793,8 @@ TEST_GROUP_RUNNER(graph_core) {
     RUN_TEST_CASE(graph_core, VelocityMovesALayerEveryFrameThenHolds);
     RUN_TEST_CASE(graph_core, EaseJoinsTheExtrapolatedPathWithoutAJump);
     RUN_TEST_CASE(graph_core, RotationEasesTheShortWayAndZoomGeometrically);
+    RUN_TEST_CASE(graph_core, AnUnrotatedPoseMapsWithoutTurning);
+    RUN_TEST_CASE(graph_core, AnEaseWithEqualEndsKeepsRotationAndZoomExact);
     RUN_TEST_CASE(graph_core, AFrameWithNoChangeSendsNothing);
     RUN_TEST_CASE(graph_core, AMovedLayerDamagesItsOldAndNewRows);
     RUN_TEST_CASE(graph_core, OpacityAndClipChangesDamageTheirRows);
