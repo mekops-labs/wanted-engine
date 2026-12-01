@@ -225,6 +225,20 @@ if(NOT _app_slot_align EQUAL 0)
     )
 endif()
 
+if(NOT DEFINED WANTED_COREDUMP_KB)
+    set(WANTED_COREDUMP_KB 0)
+endif()
+math(EXPR _coredump_align "${WANTED_COREDUMP_KB} % 4")
+if(WANTED_COREDUMP_KB LESS 0 OR NOT _coredump_align EQUAL 0)
+    message(
+        FATAL_ERROR
+            "WANTED_COREDUMP_KB=${WANTED_COREDUMP_KB} is not a non-negative multiple of 4 KiB"
+    )
+endif()
+if(WANTED_COREDUMP_KB GREATER 0 AND WANTED_OTA_LAYOUT STREQUAL "factory")
+    message(FATAL_ERROR "WANTED_COREDUMP_KB needs the A/B layout")
+endif()
+
 if(WANTED_OTA_LAYOUT STREQUAL "factory")
     # 64 KiB reserved, one factory app slot, no A/B; persist+wapps take the
     # rest.
@@ -233,9 +247,19 @@ if(WANTED_OTA_LAYOUT STREQUAL "factory")
     set(_partition_template
         ${ENGINE}/platform/esp-idf/project/partitions-factory.csv.in)
 else()
-    # 64 KiB reserved + otadata 8 KiB + two app slots; persist takes the rest.
+    # 64 KiB reserved + otadata 8 KiB + two app slots + the optional core dump
+    # partition; persist takes the rest.
     set(OTA_SLOT_KB ${WANTED_APP_SLOT_KB})
-    math(EXPR OTA_POOL_KB "${WANTED_FLASH_KB} - 64 - 8 - (2 * ${OTA_SLOT_KB})")
+    set(COREDUMP_ROW "")
+    if(WANTED_COREDUMP_KB GREATER 0)
+        set(COREDUMP_ROW
+            "coredump,   data, coredump, ,         ${WANTED_COREDUMP_KB}K,\n")
+    endif()
+    math(
+        EXPR
+        OTA_POOL_KB
+        "${WANTED_FLASH_KB} - 64 - 8 - (2 * ${OTA_SLOT_KB}) - ${WANTED_COREDUMP_KB}"
+    )
     set(_partition_template
         ${ENGINE}/platform/esp-idf/project/partitions.csv.in)
 endif()
