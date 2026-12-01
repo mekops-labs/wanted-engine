@@ -4,6 +4,14 @@ Changelog
 Unreleased
 ----------
 
+### Changed
+
+- ESP-IDF charges a wapp's run as time on the CPU; time spent preempted no
+  longer counts against the execution watchdog.
+- ESP-IDF projects enable the FreeRTOS trace facility and run-time statistics,
+  clocked by the ESP timer.
+- `PlatformThreadCpuNs` takes a non-const clock.
+
 ### Added
 
 - `WANTED_COREDUMP_KB` in `board.cmake` adds a `coredump` partition to the

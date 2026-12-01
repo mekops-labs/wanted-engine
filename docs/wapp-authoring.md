@@ -226,7 +226,8 @@ A wait counts when it blocks for at least a millisecond: a sleep; a read, poll
 or accept that finds nothing ready; a socket connect, receive or send; 9P I/O;
 a framebuffer flush; a LoRa transmit or CAD; or a Wi-Fi scan. A call that
 returns at once does not count, and neither does a loop of them. Where the
-platform has a thread CPU clock, time the wapp spends preempted is not counted.
+platform has a thread CPU clock (Linux and ESP-IDF), time the wapp spends
+preempted is not counted.
 Split a long computation into steps shorter than the budget and sleep between
 them.
 

@@ -71,7 +71,7 @@ void WappBurstSetClock(int64_t (*clock)(void)) {
     useCpu = clock == NULL;
 }
 
-static int64_t cpuNow(const burst_t *b) {
+static int64_t cpuNow(burst_t *b) {
     return useCpu ? PlatformThreadCpuNs(&b->cpu) : -1;
 }
 
@@ -155,7 +155,7 @@ void WappBurstWaitEnd(void) {
 
 /* How long the run has gone: CPU time where the thread has a CPU clock, so
  * time preempted is not charged; wall time otherwise. */
-static int64_t ranNs(const burst_t *b, int64_t now) {
+static int64_t ranNs(burst_t *b, int64_t now) {
     int64_t cpu = b->startCpu >= 0 ? cpuNow(b) : -1;
     int64_t ran = cpu >= 0 ? cpu - b->startCpu : now - b->startNs;
 

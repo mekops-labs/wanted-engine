@@ -57,14 +57,56 @@ void PlatformThreadJoin(plat_thread_t *t) {
     WantedFree(t);
 }
 
-/* FreeRTOS adds to a task's run time only when it is switched out, so a task
- * that never yields would read frozen: a thread here has no CPU clock. */
+#if CONFIG_FREERTOS_USE_TRACE_FACILITY &&                                      \
+    CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS &&                                 \
+    CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER
+#include <string.h>
+
+#include <esp_timer.h>
+#include <freertos/task.h>
+
+#include <cpu-sample.h>
+
+/* FreeRTOS adds to a task's run time only when it is switched out, so the
+ * clock is sampled: see PlatformCpuSample. */
+static int64_t wallNowNs(void) { return esp_timer_get_time() * 1000LL; }
+
+static int64_t sampleTask(plat_cpu_clock_t *c) {
+    TaskStatus_t st;
+
+    vTaskGetInfo((TaskHandle_t)c->id, &st, pdFALSE, eInvalid);
+    return PlatformCpuSample(c, wallNowNs(), (uint32_t)st.ulRunTimeCounter,
+                             st.eCurrentState == eRunning);
+}
+
+void PlatformThreadCpuClock(plat_cpu_clock_t *out) {
+    TaskStatus_t st;
+
+    if (out == NULL)
+        return;
+    memset(out, 0, sizeof(*out));
+    out->id = (uintptr_t)xTaskGetCurrentTaskHandle();
+    vTaskGetInfo((TaskHandle_t)out->id, &st, pdFALSE, eInvalid);
+    out->counter = (uint32_t)st.ulRunTimeCounter;
+    out->wallNs = wallNowNs();
+    out->running = true;
+    out->valid = true;
+}
+
+int64_t PlatformThreadCpuNs(plat_cpu_clock_t *c) {
+    return c != NULL && c->valid ? sampleTask(c) : -1;
+}
+
+#else
+
 void PlatformThreadCpuClock(plat_cpu_clock_t *out) {
     if (out != NULL)
         out->valid = false;
 }
 
-int64_t PlatformThreadCpuNs(const plat_cpu_clock_t *c) {
+int64_t PlatformThreadCpuNs(plat_cpu_clock_t *c) {
     (void)c;
     return -1;
 }
+
+#endif

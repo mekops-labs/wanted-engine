@@ -48,3 +48,10 @@ CONFIG_WAMR_ENABLE_SHARED_MEMORY=n
 # A task watchdog that only prints leaves a wedged board wedged, and the boot
 # that follows a reset now carries the log that preceded it.
 CONFIG_ESP_TASK_WDT_PANIC=y
+
+# A wapp's run is its time on the CPU, sampled from the RTOS run-time counter,
+# so time spent preempted is not charged against the execution watchdog.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+# The sampler reads the counter in microseconds.
+CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
