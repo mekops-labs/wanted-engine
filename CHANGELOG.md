@@ -1,6 +1,14 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Changed
+
+- The bundled Sheriff is v0.19.3. Its firmware installer opens the update,
+  which erases the slot, before it requests the image.
+
 0.36.2 (2026-12-01)
 -------------------
 
