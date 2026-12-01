@@ -1,6 +1,16 @@
 Changelog
 =========
 
+0.36.1 (2026-12-01)
+-------------------
+
+### Fixed
+
+- `WantedMalloc` and `WantedFree` keep no shared byte count, so concurrent
+  calls no longer race. `WantedGetAllocatedMem()` is removed.
+- Coverage builds use atomic profile counters: a multithreaded test no longer
+  fails the report with a negative count.
+
 0.36.0 (2026-12-01)
 -------------------
 
