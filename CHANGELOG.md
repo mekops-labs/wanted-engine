@@ -7,9 +7,13 @@ Unreleased
 ### Fixed
 
 - An ESP-IDF firmware update erases the slot in 64 KiB pieces when it begins,
-  yielding between them, and writes the image without erasing. One erase of
-  the whole slot held the flash long enough for the task watchdog to reset
-  the board.
+  yielding between them, and writes the image without erasing. The task
+  watchdog no longer resets the board during the erase.
+
+### Changed
+
+- The bundled Sheriff is v0.19.2. It holds the deployed wapps down while a
+  firmware install downloads.
 
 0.36.1 (2026-12-01)
 -------------------
