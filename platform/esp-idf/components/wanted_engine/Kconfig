@@ -13,4 +13,16 @@ config WANTED_ESP_TLS
         ESP-IDF's mbedTLS. Without it secure socket entries are rejected
         at wapp launch.
 
+config WANTED_ESP_CPU_STATS
+    bool "Charge a wapp's run as time on the CPU"
+    default n
+    select FREERTOS_USE_TRACE_FACILITY
+    select FREERTOS_GENERATE_RUN_TIME_STATS
+    select FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER
+    help
+        Turns on the FreeRTOS trace facility and run-time statistics, which
+        the execution watchdog samples to leave out the time a wapp spends
+        preempted. They cost RAM and a counter read at each task switch.
+        Without it a wapp's run is wall time.
+
 endmenu

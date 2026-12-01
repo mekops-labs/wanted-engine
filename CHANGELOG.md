@@ -6,10 +6,9 @@ Unreleased
 
 ### Changed
 
-- ESP-IDF charges a wapp's run as time on the CPU; time spent preempted no
-  longer counts against the execution watchdog.
-- ESP-IDF projects enable the FreeRTOS trace facility and run-time statistics,
-  clocked by the ESP timer.
+- With `CONFIG_WANTED_ESP_CPU_STATS`, ESP-IDF charges a wapp's run as time on
+  the CPU, and time spent preempted no longer counts against the execution
+  watchdog.
 - `PlatformThreadCpuNs` takes a non-const clock.
 - `graph` maps an unrotated layer without trigonometry, and eases a layer whose
   ends share a rotation or a zoom without the turn or the power.
@@ -21,6 +20,8 @@ Unreleased
 
 ### Added
 
+- `CONFIG_WANTED_ESP_CPU_STATS` (off by default) turns on the FreeRTOS trace
+  facility and run-time statistics, clocked by the ESP timer.
 - `WANTED_COREDUMP_KB` in `board.cmake` adds a `coredump` partition to the
   A/B flash layout.
 - The factory layout refuses a non-zero `WANTED_COREDUMP_KB`.
