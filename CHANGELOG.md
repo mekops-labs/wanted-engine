@@ -1,17 +1,24 @@
 Changelog
 =========
 
-Unreleased
-----------
+0.36.0 (2026-12-01)
+-------------------
+
+### Added
+
+- `CONFIG_WANTED_ESP_CPU_STATS` (off by default) charges an ESP-IDF wapp's run
+  as time on the CPU, so time spent preempted no longer counts against the
+  execution watchdog. It turns on the FreeRTOS trace facility and run-time
+  statistics, clocked by the ESP timer. Without it a run is wall time.
+- `WANTED_COREDUMP_KB` in `board.cmake` adds a `coredump` partition to the
+  A/B flash layout.
+- The factory layout refuses a non-zero `WANTED_COREDUMP_KB`.
+- A negative `WANTED_COREDUMP_KB` fails the build.
 
 ### Changed
 
-- With `CONFIG_WANTED_ESP_CPU_STATS`, ESP-IDF charges a wapp's run as time on
-  the CPU, and time spent preempted no longer counts against the execution
-  watchdog.
-- Without it a wapp's run on ESP-IDF is wall time. A project that relied on
-  the earlier defaults sets `CONFIG_WANTED_ESP_CPU_STATS=y`.
-- `PlatformThreadCpuNs` takes a non-const clock.
+- `PlatformThreadCpuNs` takes a non-const clock, and `plat_cpu_clock_t` keeps
+  the last sample. A platform that implements either must follow.
 - `graph` maps an unrotated layer without trigonometry, and eases a layer whose
   ends share a rotation or a zoom without the turn or the power.
 - `graph` skips a frame's layer work while no commit, damage, velocity or ease
@@ -19,15 +26,6 @@ Unreleased
 - The bundled Sheriff is v0.19.1. It writes `observed.log` only when the
   launch config's `envs[]` has `SHERIFF_OBSERVED_LOG=1`, and it rewrites a
   layer's tier file only when the tier changes.
-
-### Added
-
-- `CONFIG_WANTED_ESP_CPU_STATS` (off by default) turns on the FreeRTOS trace
-  facility and run-time statistics, clocked by the ESP timer.
-- `WANTED_COREDUMP_KB` in `board.cmake` adds a `coredump` partition to the
-  A/B flash layout.
-- The factory layout refuses a non-zero `WANTED_COREDUMP_KB`.
-- A negative `WANTED_COREDUMP_KB` fails the build.
 
 0.35.0 (2026-11-27)
 -------------------
