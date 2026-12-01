@@ -6,6 +6,7 @@
 
 #include <pthread.h>
 #include <stdbool.h>
+#include <string.h>
 
 #include <esp_pthread.h>
 #include <freertos/FreeRTOS.h>
@@ -57,10 +58,12 @@ void PlatformThreadJoin(plat_thread_t *t) {
     WantedFree(t);
 }
 
-#if CONFIG_FREERTOS_USE_TRACE_FACILITY &&                                      \
-    CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS &&                                 \
-    CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER
-#include <string.h>
+#if CONFIG_WANTED_ESP_CPU_STATS
+#if !CONFIG_FREERTOS_USE_TRACE_FACILITY ||                                     \
+    !CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS ||                                \
+    !CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER
+#error CONFIG_WANTED_ESP_CPU_STATS needs the ESP timer as the run-time clock
+#endif
 
 #include <esp_timer.h>
 #include <freertos/task.h>
@@ -101,7 +104,7 @@ int64_t PlatformThreadCpuNs(plat_cpu_clock_t *c) {
 
 void PlatformThreadCpuClock(plat_cpu_clock_t *out) {
     if (out != NULL)
-        out->valid = false;
+        memset(out, 0, sizeof(*out));
 }
 
 int64_t PlatformThreadCpuNs(plat_cpu_clock_t *c) {

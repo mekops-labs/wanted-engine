@@ -9,6 +9,8 @@ Unreleased
 - With `CONFIG_WANTED_ESP_CPU_STATS`, ESP-IDF charges a wapp's run as time on
   the CPU, and time spent preempted no longer counts against the execution
   watchdog.
+- Without it a wapp's run on ESP-IDF is wall time. A project that relied on
+  the earlier defaults sets `CONFIG_WANTED_ESP_CPU_STATS=y`.
 - `PlatformThreadCpuNs` takes a non-const clock.
 - `graph` maps an unrotated layer without trigonometry, and eases a layer whose
   ends share a rotation or a zoom without the turn or the power.
