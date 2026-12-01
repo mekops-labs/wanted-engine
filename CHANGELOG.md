@@ -15,6 +15,9 @@ Unreleased
   ends share a rotation or a zoom without the turn or the power.
 - `graph` skips a frame's layer work while no commit, damage, velocity or ease
   is pending.
+- The bundled Sheriff is v0.19.1. It writes `observed.log` only when the
+  launch config's `envs[]` has `SHERIFF_OBSERVED_LOG=1`, and it rewrites a
+  layer's tier file only when the tier changes.
 
 ### Added
 
