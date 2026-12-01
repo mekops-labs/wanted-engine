@@ -359,6 +359,98 @@ TEST(graph_core, RotationEasesTheShortWayAndZoomGeometrically) {
     TEST_ASSERT_TRUE(q.rot > 88.0);
 }
 
+TEST(graph_core, AnUnrotatedPoseMapsWithoutTurning) {
+    graph_pose_t p = {30.0, 20.0, 100.0, 50.0, 0.0, 2.0};
+    float m[6];
+    GraphPoseMatrix(&p, m);
+    TEST_ASSERT_TRUE(m[0] == 2.0f && m[3] == 2.0f);
+    TEST_ASSERT_TRUE(m[1] == 0.0f && m[2] == 0.0f);
+    TEST_ASSERT_TRUE(m[4] == -170.0f && m[5] == -80.0f);
+}
+
+TEST(graph_core, AnEaseWithEqualEndsKeepsRotationAndZoomExact) {
+    graph_pose_t from = {0, 0, 0, 0, 37.5, 1.25};
+    graph_pose_t to = {50, 0, 0, 0, 37.5, 1.25};
+    graph_pose_t mid;
+    GraphPoseEase(&from, &to, 0.3, &mid);
+    TEST_ASSERT_TRUE(mid.rot == 37.5);
+    TEST_ASSERT_TRUE(mid.zoom == 1.25);
+    TEST_ASSERT_TRUE(mid.ax > 0.0 && mid.ax < 50.0);
+}
+
+TEST(graph_core, ASettledScreenSkipsItsLayers) {
+    stageRect(0, 0, 10, 4, 4, RED);
+    commit();
+    frame();
+    frame();
+    uint32_t quiet = g->quietFrames;
+    int sent = sends;
+    TEST_ASSERT_EQUAL_INT(0, frame());
+    TEST_ASSERT_EQUAL_UINT32(quiet + 1, g->quietFrames);
+    TEST_ASSERT_EQUAL_INT(sent, sends);
+    TEST_ASSERT_EQUAL_INT(0, firstX(11));
+}
+
+TEST(graph_core, AMovingLayerIsNotSkippedUntilItsVelocityRunsOut) {
+    stageRect(0, 0, 10, 4, 4, RED);
+    setXform(0, "0 0 0 0 0 1 -20 0 0 0");
+    commit();
+    frame();
+    uint64_t t0 = clockUs - FRAME_US;
+    uint32_t quiet = g->quietFrames;
+    for (int i = 0; i < 10; i++)
+        frame();
+    TEST_ASSERT_EQUAL_UINT32(quiet, g->quietFrames);
+    clockUs = t0 + 5000000ULL;
+    frame();
+    TEST_ASSERT_EQUAL_UINT32(quiet, g->quietFrames);
+    int held = firstX(11);
+    frame();
+    TEST_ASSERT_EQUAL_UINT32(quiet + 1, g->quietFrames);
+    TEST_ASSERT_EQUAL_INT(held, firstX(11));
+    TEST_ASSERT_INT_WITHIN(1, 40, held);
+}
+
+TEST(graph_core, AnEasingLayerIsNotSkippedUntilTheEaseEnds) {
+    stageRect(0, 0, 10, 4, 4, RED);
+    commit();
+    frame();
+    setXform(0, "20 0 0 0 0 1 0 0 0 1000");
+    commit();
+    frame();
+    uint64_t t0 = clockUs - FRAME_US;
+    uint32_t quiet = g->quietFrames;
+    for (int i = 0; i < 20; i++)
+        frame();
+    TEST_ASSERT_EQUAL_UINT32(quiet, g->quietFrames);
+    clockUs = t0 + 1500000ULL;
+    frame();
+    frame();
+    TEST_ASSERT_EQUAL_UINT32(quiet + 1, g->quietFrames);
+    TEST_ASSERT_EQUAL_INT(20, firstX(11));
+}
+
+TEST(graph_core, ACommitOrAnUnblankAfterSettlingIsDrawn) {
+    stageRect(0, 0, 10, 4, 4, RED);
+    commit();
+    frame();
+    frame();
+    frame();
+    uint32_t quiet = g->quietFrames;
+    setXform(0, "10 0 0 0 0 1 0 0 0 0");
+    commit();
+    TEST_ASSERT_TRUE(frame() >= 0);
+    TEST_ASSERT_EQUAL_UINT32(quiet, g->quietFrames);
+    TEST_ASSERT_EQUAL_INT(10, firstX(11));
+    frame();
+    frame();
+    int sent = sends;
+    GraphBlank(g, true, clockUs);
+    GraphBlank(g, false, clockUs);
+    frame();
+    TEST_ASSERT_TRUE(sends > sent);
+}
+
 /* ── Damage ──────────────────────────────────────────────────────────────── */
 
 TEST(graph_core, AFrameWithNoChangeSendsNothing) {
@@ -774,6 +866,12 @@ TEST_GROUP_RUNNER(graph_core) {
     RUN_TEST_CASE(graph_core, VelocityMovesALayerEveryFrameThenHolds);
     RUN_TEST_CASE(graph_core, EaseJoinsTheExtrapolatedPathWithoutAJump);
     RUN_TEST_CASE(graph_core, RotationEasesTheShortWayAndZoomGeometrically);
+    RUN_TEST_CASE(graph_core, AnUnrotatedPoseMapsWithoutTurning);
+    RUN_TEST_CASE(graph_core, AnEaseWithEqualEndsKeepsRotationAndZoomExact);
+    RUN_TEST_CASE(graph_core, ASettledScreenSkipsItsLayers);
+    RUN_TEST_CASE(graph_core, AMovingLayerIsNotSkippedUntilItsVelocityRunsOut);
+    RUN_TEST_CASE(graph_core, AnEasingLayerIsNotSkippedUntilTheEaseEnds);
+    RUN_TEST_CASE(graph_core, ACommitOrAnUnblankAfterSettlingIsDrawn);
     RUN_TEST_CASE(graph_core, AFrameWithNoChangeSendsNothing);
     RUN_TEST_CASE(graph_core, AMovedLayerDamagesItsOldAndNewRows);
     RUN_TEST_CASE(graph_core, OpacityAndClipChangesDamageTheirRows);

@@ -182,6 +182,17 @@ int GraphFramePrepare(graph_t *g, uint64_t nowUs) {
         return 0;
     g->now = nowUs;
     g->busy = true;
+    /* Nothing can differ from the last frame: skip the layers. */
+    if (g->settled && g->commitReq == g->commitApplied && !g->fullDamage &&
+        !resourcesDirty(g)) {
+        if (g->damageLast >= 0) {
+            memset(g->damage, 0, g->cfg.height);
+            g->damageFirst = -1;
+            g->damageLast = -1;
+        }
+        g->quietFrames++;
+        return 0;
+    }
     if (g->commitReq != g->commitApplied)
         GraphApplyCommit(g, nowUs);
     memset(g->damage, 0, g->cfg.height);
@@ -205,6 +216,7 @@ int GraphFramePrepare(graph_t *g, uint64_t nowUs) {
             g->damageFirst = y;
         g->damageLast = y;
     }
+    g->settled = nowUs > g->settleUs;
     return rows;
 }
 

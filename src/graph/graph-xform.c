@@ -196,14 +196,25 @@ void GraphPoseEase(const graph_pose_t *from, const graph_pose_t *to, double u,
     out->ay = from->ay + (to->ay - from->ay) * s;
     out->px = from->px + (to->px - from->px) * s;
     out->py = from->py + (to->py - from->py) * s;
-    out->rot = from->rot + turnBetween(from->rot, to->rot) * s;
-    out->zoom = from->zoom * pow(to->zoom / from->zoom, s);
+    /* Equal ends skip the turn and the power; the result is the same. */
+    out->rot = from->rot == to->rot
+                   ? from->rot
+                   : from->rot + turnBetween(from->rot, to->rot) * s;
+    out->zoom = from->zoom == to->zoom
+                    ? from->zoom
+                    : from->zoom * pow(to->zoom / from->zoom, s);
 }
 
 void GraphPoseMatrix(const graph_pose_t *p, float *m) {
-    double r = p->rot * DEG_TO_RAD;
-    double c = cos(r) * p->zoom;
-    double s = sin(r) * p->zoom;
+    double c = p->zoom;
+    double s = 0.0;
+
+    /* An unrotated layer needs no trigonometry: cos 0 is 1 and sin 0 is 0. */
+    if (p->rot != 0.0) {
+        double r = p->rot * DEG_TO_RAD;
+        c = cos(r) * p->zoom;
+        s = sin(r) * p->zoom;
+    }
     /* x' = ax + c (x - px) - s (y - py); y' = ay + s (x - px) + c (y - py) */
     m[0] = (float)c;
     m[1] = (float)s;

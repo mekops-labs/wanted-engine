@@ -621,6 +621,19 @@ static void commitGrid(graph_t *g, unsigned i) {
     gr->dirtyR1 = -1;
 }
 
+/* When a layer's pose stops changing: its velocity runs out at the
+ * extrapolation limit, and an ease ends after its duration. */
+static uint64_t settleOf(const graph_t *g, const graph_layer_t *l) {
+    const graph_xf_t *x = &l->liveXf;
+    uint64_t span = 0;
+
+    if (x->vx != 0 || x->vy != 0 || x->vrot != 0)
+        span = (uint64_t)g->cfg.extrapolateMs * 1000U;
+    if (l->easing && (uint64_t)x->ease * 1000U > span)
+        span = (uint64_t)x->ease * 1000U;
+    return l->tCommit + span;
+}
+
 void GraphApplyCommit(graph_t *g, uint64_t nowUs) {
     for (unsigned i = 0; i < g->cfg.layers; i++) {
         graph_layer_t *l = &g->layers[i];
@@ -651,6 +664,13 @@ void GraphApplyCommit(graph_t *g, uint64_t nowUs) {
     for (unsigned i = 0; i < g->cfg.grids; i++)
         commitGrid(g, i);
     g->commitApplied = g->commitReq;
+    g->settleUs = 0;
+    for (unsigned i = 0; i < g->cfg.layers; i++) {
+        uint64_t t = settleOf(g, &g->layers[i]);
+        if (t > g->settleUs)
+            g->settleUs = t;
+    }
+    g->settled = false;
 }
 
 uint32_t GraphCommit(graph_t *g, uint64_t nowUs) {
