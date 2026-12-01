@@ -44,7 +44,8 @@ message("-- Default configuration: ${CONFIG_WANTED_DEFAULT_CONFIG}")
 # just the test binary. Report target wired in test/.
 if(CONFIG_WANTED_BUILD_COVERAGE)
     message("-- Code coverage build enabled")
-    add_compile_options(--coverage -O0 -g)
+    # Atomic counters: test threads race on plain ones and gcov reads negatives.
+    add_compile_options(--coverage -fprofile-update=atomic -O0 -g)
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} --coverage")
     set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} --coverage")
 endif()
