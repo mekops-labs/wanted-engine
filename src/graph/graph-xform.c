@@ -199,7 +199,7 @@ void GraphPoseEase(const graph_pose_t *from, const graph_pose_t *to, double u,
     /* Equal ends skip the turn and the power; the result is the same. */
     out->rot = from->rot == to->rot
                    ? from->rot
-                   : from->rot + turnBetween(from->rot, to->rot) * s;
+                   : from->rot + (turnBetween(from->rot, to->rot) * s);
     out->zoom = from->zoom == to->zoom
                     ? from->zoom
                     : from->zoom * pow(to->zoom / from->zoom, s);
