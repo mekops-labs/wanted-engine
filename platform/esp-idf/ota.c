@@ -12,10 +12,14 @@
 #include <string.h>
 
 #include "esp_ota_ops.h"
+#include "esp_partition.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "spi_flash_mmap.h"
 
 #include <platform.h>
 #include <wapp-burst.h>
@@ -310,6 +314,26 @@ typedef struct {
     int rc;
 } beginJob_t;
 
+/* The slot is erased in pieces of this size, with a yield between them. */
+#define OTA_ERASE_CHUNK (64 * 1024)
+
+/* Erase `from` up to the slot's end, one chunk at a time. */
+static esp_err_t eraseSlotFrom(const esp_partition_t *slot, size_t from) {
+    size_t off = from;
+
+    while (off < slot->size) {
+        size_t n = OTA_ERASE_CHUNK - (off % OTA_ERASE_CHUNK);
+        if (n > slot->size - off)
+            n = slot->size - off;
+        esp_err_t err = esp_partition_erase_range(slot, off, n);
+        if (err != ESP_OK)
+            return err;
+        off += n;
+        vTaskDelay(1);
+    }
+    return ESP_OK;
+}
+
 static void beginJobFn(void *arg) {
     beginJob_t *j = arg;
 
@@ -319,9 +343,19 @@ static void beginJobFn(void *arg) {
         return;
     }
 
-    esp_err_t err = esp_ota_begin(target, OTA_SIZE_UNKNOWN, &g_ota.writeHandle);
+    /* One sector here, so the rollback check runs before the slot is touched
+     * and the writes erase nothing; the rest is erased in chunks below, since
+     * one whole-slot erase outlasts the task watchdog. */
+    esp_err_t err =
+        esp_ota_begin(target, SPI_FLASH_SEC_SIZE, &g_ota.writeHandle);
     if (err != ESP_OK) {
         j->rc = (err == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) ? -EPERM : -EIO;
+        return;
+    }
+    err = eraseSlotFrom(target, SPI_FLASH_SEC_SIZE);
+    if (err != ESP_OK) {
+        esp_ota_abort(g_ota.writeHandle);
+        j->rc = -EIO;
         return;
     }
 

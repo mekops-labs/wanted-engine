@@ -1,6 +1,16 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Fixed
+
+- An ESP-IDF firmware update erases the slot in 64 KiB pieces when it begins,
+  yielding between them, and writes the image without erasing. One erase of
+  the whole slot held the flash long enough for the task watchdog to reset
+  the board.
+
 0.36.1 (2026-12-01)
 -------------------
 
