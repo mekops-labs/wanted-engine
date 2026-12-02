@@ -1132,7 +1132,8 @@ properties:
   the buffer is smaller than the value).
 - Writes send notifications or indications (choosing indications when both are
   supported and subscribed), or set (`VALUE` mode) or enqueue (`QUEUE` mode)
-  values for `READ` characteristics.
+  values for `READ` characteristics. Each central read removes one value; a long
+  read (Read Blob) continues that value.
 
 A board registers its GATT table, name prefix, and advertising interval before
 boot via `BleRegisterGatt()` (`src/include/vfs-ble.h`), and reads the current

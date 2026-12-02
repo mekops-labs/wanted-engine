@@ -42,8 +42,16 @@ static ble_uuid_any_t chrUuids[CONFIG_WANTED_BLE_GATT_MAX_CHRS];
 static uint16_t chrValHandles[CONFIG_WANTED_BLE_GATT_MAX_CHRS];
 static uint16_t chrMaxLens[CONFIG_WANTED_BLE_GATT_MAX_CHRS];
 static uint8_t chrSecs[CONFIG_WANTED_BLE_GATT_MAX_CHRS];
+static uint8_t chrReadModes[CONFIG_WANTED_BLE_GATT_MAX_CHRS];
 static uint8_t chrTotalCount;
 static bool gattBuilt;
+
+/* Access-callback buffers: only the NimBLE host task touches them. */
+static uint8_t writeBuf[BLE_GATT_MAX_LEN];
+static uint8_t readBuf[BLE_GATT_MAX_LEN];
+static uint16_t readLen;
+static int readChr = -1;
+static uint16_t readConn = BLE_HS_CONN_HANDLE_NONE;
 
 static uint16_t connHandle = BLE_HS_CONN_HANDLE_NONE;
 static uint8_t ownAddrType;
@@ -101,11 +109,22 @@ static int gattAccessCb(uint16_t handle, uint16_t attrHandle,
         return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
 
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
-        uint8_t buf[BLE_GATT_MAX_LEN];
-        size_t len = sizeof(buf);
-        if (BleOnGattRead(chrIdx, buf, &len) < 0)
-            return BLE_ATT_ERR_UNLIKELY;
-        if (len > 0 && os_mbuf_append(ctxt->om, buf, (uint16_t)len) != 0)
+        /* NimBLE asks for the whole value on every Read Blob and trims it to
+         * the offset, so a long read is served from the value taken first. */
+        bool cached = readChr == (int)chrIdx && readConn == handle;
+        if (ctxt->offset > 0 && !cached &&
+            chrReadModes[chrIdx] == BLE_READ_QUEUE)
+            return BLE_ATT_ERR_INVALID_OFFSET;
+        if (ctxt->offset == 0 || !cached) {
+            size_t len = sizeof(readBuf);
+            readChr = -1;
+            if (BleOnGattRead(chrIdx, readBuf, &len) < 0)
+                return BLE_ATT_ERR_UNLIKELY;
+            readLen = (uint16_t)len;
+            readChr = (int)chrIdx;
+            readConn = handle;
+        }
+        if (readLen > 0 && os_mbuf_append(ctxt->om, readBuf, readLen) != 0)
             return BLE_ATT_ERR_INSUFFICIENT_RES;
         return 0;
     }
@@ -114,12 +133,11 @@ static int gattAccessCb(uint16_t handle, uint16_t attrHandle,
         uint16_t total = OS_MBUF_PKTLEN(ctxt->om);
         if (total > chrMaxLens[chrIdx])
             return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
-        uint8_t buf[BLE_GATT_MAX_LEN];
         uint16_t flatLen = 0;
-        if (total > 0 &&
-            ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof(buf), &flatLen) != 0)
+        if (total > 0 && ble_hs_mbuf_to_flat(ctxt->om, writeBuf,
+                                             sizeof(writeBuf), &flatLen) != 0)
             return BLE_ATT_ERR_UNLIKELY;
-        BleOnGattWrite(chrIdx, buf, flatLen);
+        BleOnGattWrite(chrIdx, writeBuf, flatLen);
         return 0;
     }
 
@@ -161,6 +179,7 @@ static int onGapEvent(struct ble_gap_event *event, void *arg) {
     case BLE_GAP_EVENT_DISCONNECT:
         connHandle = BLE_HS_CONN_HANDLE_NONE;
         pairingActive = false;
+        readChr = -1;
         BleOnDisconnected();
         return 0;
 
@@ -264,6 +283,7 @@ static void onReset(int reason) {
     ESP_LOGW(TAG, "host reset: reason=%d", reason);
     connHandle = BLE_HS_CONN_HANDLE_NONE;
     pairingActive = false;
+    readChr = -1;
     BleOnControllerReady(false, 0, false);
 }
 
@@ -324,6 +344,7 @@ static int nimbleGattRegister(void *ctx, const ble_gatt_table_t *table) {
             uint8_t idx = chrTotalCount++;
             chrMaxLens[idx] = ch->maxLen;
             chrSecs[idx] = (uint8_t)ch->security;
+            chrReadModes[idx] = (uint8_t)ch->readMode;
             gattChrs[s][c].uuid = toNimbleUuid(&ch->uuid, &chrUuids[idx]);
             gattChrs[s][c].access_cb = gattAccessCb;
             gattChrs[s][c].arg = (void *)(uintptr_t)idx;
