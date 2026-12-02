@@ -1,0 +1,837 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#include "unity_fixture.h"
+
+#include <errno.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#include <dummy-fs.h>
+#include <platform.h>
+#include <vfs-ble.h>
+#include <vfs-devfs.h>
+#include <vfs-drivers.h>
+#include <vfs.h>
+#include <vfs/vfs-internal.h>
+#include <wanted-autoconf.h>
+
+#define SEC_NS 1000000000ULL
+#define MS_NS 1000000ULL
+
+static const uint8_t PEER_A[BLE_ADDR_LEN] = {0xAA, 0xBB, 0xCC,
+                                             0xDD, 0xEE, 0x01};
+static const uint8_t PEER_B[BLE_ADDR_LEN] = {0xAA, 0xBB, 0xCC,
+                                             0xDD, 0xEE, 0x02};
+static const uint8_t PEER_C[BLE_ADDR_LEN] = {0xAA, 0xBB, 0xCC,
+                                             0xDD, 0xEE, 0x03};
+static const uint8_t PEER_D[BLE_ADDR_LEN] = {0xAA, 0xBB, 0xCC,
+                                             0xDD, 0xEE, 0x04};
+
+static const wanted_ble_uuid_t UUID_SVC_PRIMARY = {
+    true,
+    0,
+    {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0, 0x12, 0x34, 0x56, 0x78,
+     0x9A, 0xBC, 0x00, 0x01}};
+static const wanted_ble_uuid_t UUID_CHR_RX = {false, 0xFFF1, {0}};
+static const wanted_ble_uuid_t UUID_CHR_TX = {false, 0xFFF2, {0}};
+static const wanted_ble_uuid_t UUID_CHR_IND = {false, 0xFFF3, {0}};
+static const wanted_ble_uuid_t UUID_CHR_VAL = {false, 0xFFF4, {0}};
+static const wanted_ble_uuid_t UUID_CHR_QUE = {false, 0xFFF5, {0}};
+static const wanted_ble_uuid_t UUID_CHR_RW = {false, 0xFFF6, {0}};
+static const wanted_ble_uuid_t UUID_CHR_BOTH = {false, 0xFFF7, {0}};
+static const wanted_ble_uuid_t UUID_CHR_ENC = {false, 0xFFF8, {0}};
+
+typedef struct fake_ble_t {
+    int initCalls;
+    int gattRegCalls;
+    int advStartCalls;
+    int advStopCalls;
+    int disconnectCalls;
+    int notifyCalls;
+    int indicateCalls;
+    int pairReplyCalls;
+    int bondDeleteCalls;
+    int bondDeleteAllCalls;
+
+    ble_adv_cfg_t lastAdv;
+    bool lastPairConfirm;
+    uint8_t lastDeletedAddr[BLE_ADDR_LEN];
+
+    uint16_t lastChrIdx;
+    uint8_t lastSent[BLE_GATT_MAX_LEN];
+    size_t lastSentLen;
+
+    int notifyRc;
+    int indicateRc;
+
+    ble_bond_t bonds[CONFIG_WANTED_BLE_MAX_BONDS];
+    size_t bondCount;
+} fake_ble_t;
+
+static fake_ble_t fake;
+
+static int fInit(void *ctx) {
+    (void)ctx;
+    fake.initCalls++;
+    return 0;
+}
+
+static int fPeerAdvStart(void *ctx, const ble_adv_cfg_t *cfg) {
+    (void)ctx;
+    fake.advStartCalls++;
+    fake.lastAdv = *cfg;
+    return 0;
+}
+
+static int fPeerAdvStop(void *ctx) {
+    (void)ctx;
+    fake.advStopCalls++;
+    return 0;
+}
+
+static int fDisconnect(void *ctx) {
+    (void)ctx;
+    fake.disconnectCalls++;
+    return 0;
+}
+
+static int fGattRegister(void *ctx, const ble_gatt_table_t *table) {
+    (void)ctx;
+    (void)table;
+    fake.gattRegCalls++;
+    return 0;
+}
+
+static int fNotify(void *ctx, uint16_t chrIdx, const uint8_t *data,
+                   size_t len) {
+    (void)ctx;
+    fake.notifyCalls++;
+    fake.lastChrIdx = chrIdx;
+    if (fake.notifyRc < 0)
+        return fake.notifyRc;
+    memcpy(fake.lastSent, data, len);
+    fake.lastSentLen = len;
+    return 0;
+}
+
+static int fIndicate(void *ctx, uint16_t chrIdx, const uint8_t *data,
+                     size_t len) {
+    (void)ctx;
+    fake.indicateCalls++;
+    fake.lastChrIdx = chrIdx;
+    if (fake.indicateRc < 0)
+        return fake.indicateRc;
+    memcpy(fake.lastSent, data, len);
+    fake.lastSentLen = len;
+    return 0;
+}
+
+static int fPairReply(void *ctx, bool confirm) {
+    (void)ctx;
+    fake.pairReplyCalls++;
+    fake.lastPairConfirm = confirm;
+    return 0;
+}
+
+static int fBondList(void *ctx, ble_bond_t *out, size_t cap, size_t *count) {
+    (void)ctx;
+    size_t n = fake.bondCount < cap ? fake.bondCount : cap;
+    if (n > 0)
+        memcpy(out, fake.bonds, sizeof(ble_bond_t) * n);
+    *count = n;
+    return 0;
+}
+
+static int fBondDelete(void *ctx, const uint8_t addr[BLE_ADDR_LEN]) {
+    (void)ctx;
+    fake.bondDeleteCalls++;
+    memcpy(fake.lastDeletedAddr, addr, BLE_ADDR_LEN);
+    for (size_t i = 0; i < fake.bondCount; i++) {
+        if (memcmp(fake.bonds[i].addr, addr, BLE_ADDR_LEN) == 0) {
+            for (size_t j = i; j + 1 < fake.bondCount; j++)
+                fake.bonds[j] = fake.bonds[j + 1];
+            fake.bondCount--;
+            return 0;
+        }
+    }
+    return -ENOENT;
+}
+
+static int fBondDeleteAll(void *ctx) {
+    (void)ctx;
+    fake.bondDeleteAllCalls++;
+    fake.bondCount = 0;
+    return 0;
+}
+
+static const ble_backing_ops_t fakeOps = {
+    .init = fInit,
+    .peer_adv_start = fPeerAdvStart,
+    .peer_adv_stop = fPeerAdvStop,
+    .disconnect = fDisconnect,
+    .gatt_register = fGattRegister,
+    .notify = fNotify,
+    .indicate = fIndicate,
+    .pair_reply = fPairReply,
+    .bond_list = fBondList,
+    .bond_delete = fBondDelete,
+    .bond_delete_all = fBondDeleteAll,
+};
+
+static const ble_gatt_chr_t stdChrs[] = {
+    {"rx", UUID_CHR_RX, BLE_CHR_WRITE_NR, BLE_SEC_BONDED, BLE_READ_VALUE, 244},
+    {"tx", UUID_CHR_TX, BLE_CHR_NOTIFY, BLE_SEC_BONDED, BLE_READ_VALUE, 244},
+    {"ind", UUID_CHR_IND, BLE_CHR_INDICATE, BLE_SEC_OPEN, BLE_READ_VALUE, 244},
+    {"val", UUID_CHR_VAL, BLE_CHR_READ | BLE_CHR_NOTIFY, BLE_SEC_OPEN,
+     BLE_READ_VALUE, 64},
+    {"que", UUID_CHR_QUE, BLE_CHR_READ, BLE_SEC_OPEN, BLE_READ_QUEUE, 512},
+    {"rw", UUID_CHR_RW, BLE_CHR_READ | BLE_CHR_WRITE, BLE_SEC_OPEN,
+     BLE_READ_VALUE, 64},
+    {"both", UUID_CHR_BOTH, BLE_CHR_NOTIFY | BLE_CHR_INDICATE, BLE_SEC_OPEN,
+     BLE_READ_VALUE, 64},
+    {"enc", UUID_CHR_ENC, BLE_CHR_NOTIFY, BLE_SEC_ENCRYPTED, BLE_READ_VALUE,
+     64},
+};
+
+static const ble_gatt_svc_t stdSvcs[] = {
+    {UUID_SVC_PRIMARY, stdChrs, 8},
+};
+
+static const ble_gatt_table_t stdTable = {stdSvcs, 1, "Dev", 100};
+
+typedef struct peer_vfs_t {
+    vfs_ctx_t vfs;
+    vfs_driver_t *drv;
+} peer_vfs_t;
+
+static peer_vfs_t wappA;
+static peer_vfs_t wappB;
+
+static bool attach(peer_vfs_t *p, const char *options) {
+    p->vfs = VfsInit();
+    p->drv = VfsBleInit(NULL, options);
+    if (p->drv == NULL)
+        return false;
+    DevFs_Register(p->vfs, "ble", p->drv);
+    return true;
+}
+
+static void detach(peer_vfs_t *p) {
+    if (p->vfs != NULL)
+        VfsDestroy(&p->vfs);
+    p->drv = NULL;
+}
+
+static void resetEnv(bool registerTable) {
+    detach(&wappB);
+    detach(&wappA);
+    BleReset();
+    memset(&fake, 0, sizeof(fake));
+    DummyClockReset();
+    if (registerTable)
+        TEST_ASSERT_EQUAL_INT(0, BleRegisterGatt(&stdTable));
+    TEST_ASSERT_EQUAL_INT(0, BleRegisterBacking(&fakeOps, NULL));
+}
+
+static void readText(peer_vfs_t *p, const char *path, char *buf, size_t cap) {
+    int fd = VfsOpen(p->vfs, path, VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    int n = VfsRead(p->vfs, fd, buf, cap - 1);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, n);
+    buf[n] = '\0';
+    VfsClose(p->vfs, fd);
+}
+
+static void assertContains(const char *hay, const char *needle) {
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(hay, needle), hay);
+}
+
+static int ctlWrite(peer_vfs_t *p, const char *cmd) {
+    int fd = VfsOpen(p->vfs, "/dev/ble/peer/ctl", VFS_O_WRONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    int rc = VfsWrite(p->vfs, fd, cmd, strlen(cmd));
+    VfsClose(p->vfs, fd);
+    return rc;
+}
+
+/* ── Table validation ────────────────────────────────────────────────────── */
+
+TEST_GROUP(ble_table);
+
+TEST_SETUP(ble_table) { resetEnv(false); }
+TEST_TEAR_DOWN(ble_table) { resetEnv(false); }
+
+TEST(ble_table, ValidAndInvalidTables) {
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterGatt(NULL));
+
+    ble_gatt_table_t t = stdTable;
+    t.namePrefix = "";
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterGatt(&t));
+
+    t = stdTable;
+    t.namePrefix = "TooLongPrefix123456789";
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterGatt(&t));
+
+    t = stdTable;
+    t.advIntervalMs = 10;
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterGatt(&t));
+
+    t = stdTable;
+    t.svcCount = CONFIG_WANTED_BLE_GATT_MAX_SVCS + 1;
+    TEST_ASSERT_EQUAL_INT(-ENOSPC, BleRegisterGatt(&t));
+
+    ble_gatt_chr_t badChr = stdChrs[0];
+    badChr.name = "bad/name";
+    ble_gatt_svc_t badSvc = {UUID_SVC_PRIMARY, &badChr, 1};
+    t = stdTable;
+    t.svcs = &badSvc;
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterGatt(&t));
+
+    ble_gatt_chr_t dupChrs[2] = {stdChrs[0], stdChrs[0]};
+    badSvc.chrs = dupChrs;
+    badSvc.chrCount = 2;
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterGatt(&t));
+
+    badChr = stdChrs[0];
+    badChr.maxLen = BLE_GATT_MAX_LEN + 1;
+    badSvc.chrs = &badChr;
+    badSvc.chrCount = 1;
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterGatt(&t));
+
+    badChr = stdChrs[0];
+    badChr.props = 0;
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterGatt(&t));
+
+    TEST_ASSERT_EQUAL_INT(0, BleRegisterGatt(&stdTable));
+}
+
+TEST_GROUP_RUNNER(ble_table) {
+    RUN_TEST_CASE(ble_table, ValidAndInvalidTables);
+}
+
+/* ── Grants & tree ───────────────────────────────────────────────────────── */
+
+TEST_GROUP(ble_grant);
+
+TEST_SETUP(ble_grant) { resetEnv(true); }
+TEST_TEAR_DOWN(ble_grant) { resetEnv(false); }
+
+TEST(ble_grant, EmptyGrantExposesOnlyState) {
+    TEST_ASSERT_TRUE(attach(&wappA, ""));
+    char buf[256];
+    readText(&wappA, "/dev/ble/state", buf, sizeof(buf));
+    assertContains(buf, "controller=absent\n");
+    assertContains(buf, "adv_sets=0\n");
+    assertContains(buf, "ext_scan=0\n");
+    assertContains(buf, "adv_dropped=0\n");
+    assertContains(buf, "roles=");
+
+    TEST_ASSERT_EQUAL_INT(
+        -ENOENT, VfsOpen(wappA.vfs, "/dev/ble/peer/state", VFS_O_RDONLY));
+    TEST_ASSERT_EQUAL_INT(-ENOENT,
+                          VfsOpen(wappA.vfs, "/dev/ble/gatt/rx", VFS_O_RDONLY));
+    TEST_ASSERT_EQUAL_INT(-ENOENT,
+                          VfsOpen(wappA.vfs, "/dev/ble/ctl", VFS_O_WRONLY));
+}
+
+TEST(ble_grant, GattGrantExposesTreeAndRejectsBadClauses) {
+    TEST_ASSERT_FALSE(attach(&wappA, "bogus"));
+    TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+    detach(&wappA);
+
+    TEST_ASSERT_FALSE(attach(&wappA, "gatt,gatt"));
+    TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+    detach(&wappA);
+
+    TEST_ASSERT_FALSE(attach(&wappA, "gatt,"));
+    TEST_ASSERT_EQUAL_INT(EINVAL, errno);
+    detach(&wappA);
+
+#ifndef CONFIG_WANTED_BLE_SCAN
+    TEST_ASSERT_FALSE(attach(&wappA, "scan"));
+    TEST_ASSERT_EQUAL_INT(ENOTSUP, errno);
+    detach(&wappA);
+#endif
+
+    TEST_ASSERT_TRUE(attach(&wappA, "gatt"));
+    int dfd = VfsOpen(wappA.vfs, "/dev/ble/gatt", VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, dfd);
+    uint8_t dbuf[512];
+    uint64_t cookie = 0;
+    size_t used = 0;
+    TEST_ASSERT_EQUAL_INT(
+        0, VfsReadDir(wappA.vfs, dfd, dbuf, sizeof(dbuf), &cookie, &used));
+    TEST_ASSERT_GREATER_THAN(0, used);
+    VfsClose(wappA.vfs, dfd);
+
+    TEST_ASSERT_EQUAL_INT(-EACCES,
+                          VfsOpen(wappA.vfs, "/dev/ble/state", VFS_O_WRONLY));
+    TEST_ASSERT_EQUAL_INT(
+        -EACCES, VfsOpen(wappA.vfs, "/dev/ble/peer/state", VFS_O_WRONLY));
+    TEST_ASSERT_EQUAL_INT(
+        -EACCES, VfsOpen(wappA.vfs, "/dev/ble/peer/bonds", VFS_O_WRONLY));
+
+    int ctlFd = VfsOpen(wappA.vfs, "/dev/ble/peer/ctl", VFS_O_WRONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, ctlFd);
+    char tmp[8];
+    TEST_ASSERT_EQUAL_INT(-EPERM, VfsRead(wappA.vfs, ctlFd, tmp, sizeof(tmp)));
+    VfsClose(wappA.vfs, ctlFd);
+}
+
+TEST(ble_grant, GattGrantFailsWithoutBoardTable) {
+    resetEnv(false);
+    TEST_ASSERT_FALSE(attach(&wappA, "gatt"));
+    TEST_ASSERT_EQUAL_INT(ENODEV, errno);
+}
+
+TEST_GROUP_RUNNER(ble_grant) {
+    RUN_TEST_CASE(ble_grant, EmptyGrantExposesOnlyState);
+    RUN_TEST_CASE(ble_grant, GattGrantExposesTreeAndRejectsBadClauses);
+    RUN_TEST_CASE(ble_grant, GattGrantFailsWithoutBoardTable);
+}
+
+/* ── Ownership & lifecycle reset ─────────────────────────────────────────── */
+
+TEST_GROUP(ble_owner);
+
+TEST_SETUP(ble_owner) {
+    resetEnv(true);
+    TEST_ASSERT_EQUAL_INT(0, BleBoot());
+    BleOnControllerReady(true, 1, false);
+}
+TEST_TEAR_DOWN(ble_owner) { resetEnv(false); }
+
+TEST(ble_owner, GattExclusiveAndResetsStoresOnRelease) {
+    TEST_ASSERT_TRUE(attach(&wappA, "gatt"));
+    TEST_ASSERT_TRUE(attach(&wappB, "gatt"));
+
+    int fdVal = VfsOpen(wappA.vfs, "/dev/ble/gatt/val", VFS_O_RDWR);
+    int fdQue = VfsOpen(wappA.vfs, "/dev/ble/gatt/que", VFS_O_RDWR);
+    int fdRx = VfsOpen(wappA.vfs, "/dev/ble/gatt/rx", VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdVal);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdQue);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdRx);
+
+    /* Second wapp gets EBUSY while first holds any GATT fd. */
+    TEST_ASSERT_EQUAL_INT(-EBUSY,
+                          VfsOpen(wappB.vfs, "/dev/ble/gatt/tx", VFS_O_RDWR));
+
+    /* State and peer files remain unowned and accessible to both. */
+    char buf[256];
+    readText(&wappB, "/dev/ble/peer/state", buf, sizeof(buf));
+    assertContains(buf, "state=idle\n");
+
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wappA.vfs, fdVal, "abc", 3));
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wappA.vfs, fdQue, "xyz", 3));
+    BleOnGattWrite(0, (const uint8_t *)"keep", 4);
+
+    /* Closing all GATT fds releases ownership and clears VALUE and QUEUE. */
+    VfsClose(wappA.vfs, fdVal);
+    VfsClose(wappA.vfs, fdQue);
+    VfsClose(wappA.vfs, fdRx);
+
+    uint8_t out[64];
+    size_t outLen = sizeof(out);
+    TEST_ASSERT_EQUAL_INT(0, BleOnGattRead(3, out, &outLen));
+    TEST_ASSERT_EQUAL_size_t(0, outLen);
+    outLen = sizeof(out);
+    TEST_ASSERT_EQUAL_INT(0, BleOnGattRead(4, out, &outLen));
+    TEST_ASSERT_EQUAL_size_t(0, outLen);
+
+    /* Next owner reads RX values queued while unowned. */
+    int fdRxB = VfsOpen(wappB.vfs, "/dev/ble/gatt/rx", VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdRxB);
+    int n = VfsRead(wappB.vfs, fdRxB, out, sizeof(out));
+    TEST_ASSERT_EQUAL_INT(4, n);
+    TEST_ASSERT_EQUAL_MEMORY("keep", out, 4);
+    VfsClose(wappB.vfs, fdRxB);
+}
+
+TEST_GROUP_RUNNER(ble_owner) {
+    RUN_TEST_CASE(ble_owner, GattExclusiveAndResetsStoresOnRelease);
+}
+
+/* ── Peer state machine, pairing, bonds ──────────────────────────────────── */
+
+TEST_GROUP(ble_peer);
+
+TEST_SETUP(ble_peer) {
+    resetEnv(true);
+    TEST_ASSERT_EQUAL_INT(0, BleBoot());
+    TEST_ASSERT_TRUE(attach(&wappA, "gatt"));
+}
+TEST_TEAR_DOWN(ble_peer) { resetEnv(false); }
+
+TEST(ble_peer, IdleWithNoBondsAndWindowClosed) {
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_OFF, BlePeerState());
+    BleOnControllerReady(true, 1, false);
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_IDLE, BlePeerState());
+    TEST_ASSERT_EQUAL_INT(0, fake.advStartCalls);
+}
+
+TEST(ble_peer, WindowOpenTimeoutDisconnectsUnbondedCentral) {
+    BleOnControllerReady(true, 1, false);
+    TEST_ASSERT_GREATER_THAN_INT(0, ctlWrite(&wappA, "pair open 15\n"));
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_ADVERTISING, BlePeerState());
+    TEST_ASSERT_TRUE(fake.lastAdv.privAddr);
+    TEST_ASSERT_TRUE(fake.lastAdv.withName);
+    TEST_ASSERT_FALSE(fake.lastAdv.filterAccept);
+
+    BleOnConnected(PEER_A);
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_CONNECTED, BlePeerState());
+
+    DummyClockAdvance(15 * SEC_NS);
+    BleTick();
+    TEST_ASSERT_EQUAL_INT(1, fake.disconnectCalls);
+
+    char buf[512];
+    readText(&wappA, "/dev/ble/peer/state", buf, sizeof(buf));
+    assertContains(buf, "window=closed\n");
+}
+
+TEST(ble_peer, ComparisonTimeoutRefusesAndClearsPairing) {
+    BleOnControllerReady(true, 1, false);
+    TEST_ASSERT_GREATER_THAN_INT(0, ctlWrite(&wappA, "pair open\n"));
+    BleOnConnected(PEER_A);
+    BleOnPairConfirm(123456);
+
+    char buf[512];
+    readText(&wappA, "/dev/ble/peer/state", buf, sizeof(buf));
+    assertContains(buf, "pairing=123456\n");
+
+    DummyClockAdvance(30 * SEC_NS);
+    BleTick();
+    TEST_ASSERT_EQUAL_INT(1, fake.pairReplyCalls);
+    TEST_ASSERT_FALSE(fake.lastPairConfirm);
+
+    readText(&wappA, "/dev/ble/peer/state", buf, sizeof(buf));
+    TEST_ASSERT_NULL(strstr(buf, "pairing="));
+}
+
+TEST(ble_peer, FullBondStoreRefusesNewPairing) {
+    fake.bonds[0] = (ble_bond_t){{0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x01}, 0};
+    fake.bonds[1] = (ble_bond_t){{0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x02}, 0};
+    fake.bonds[2] = (ble_bond_t){{0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x03}, 0};
+    fake.bondCount = CONFIG_WANTED_BLE_MAX_BONDS;
+
+    BleOnControllerReady(true, 1, false);
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_ADVERTISING, BlePeerState());
+    TEST_ASSERT_FALSE(fake.lastAdv.withName);
+    TEST_ASSERT_TRUE(fake.lastAdv.filterAccept);
+
+    TEST_ASSERT_GREATER_THAN_INT(0, ctlWrite(&wappA, "pair open"));
+    BleOnConnected(PEER_D);
+    BleOnPairConfirm(654321);
+    TEST_ASSERT_EQUAL_INT(1, fake.pairReplyCalls);
+    TEST_ASSERT_FALSE(fake.lastPairConfirm);
+
+    char buf[512];
+    readText(&wappA, "/dev/ble/peer/state", buf, sizeof(buf));
+    assertContains(buf, "bonds=3/3\n");
+    TEST_ASSERT_NULL(strstr(buf, "pairing="));
+}
+
+TEST(ble_peer, PairLifecycleForgetAndControllerReset) {
+    BleOnControllerReady(true, 1, false);
+    TEST_ASSERT_EQUAL_INT(-EINVAL, ctlWrite(&wappA, "pair open 5"));
+    TEST_ASSERT_EQUAL_INT(-EINVAL, ctlWrite(&wappA, "pair open 601"));
+    TEST_ASSERT_EQUAL_INT(-EINVAL, ctlWrite(&wappA, "pair confirm"));
+    TEST_ASSERT_EQUAL_INT(-EINVAL, ctlWrite(&wappA, "unknown"));
+    TEST_ASSERT_EQUAL_INT(-ENOENT, ctlWrite(&wappA, "forget aabbccddee01"));
+
+    /* Pairing while window is closed is refused immediately. */
+    BleOnConnected(PEER_A);
+    BleOnPairConfirm(111222);
+    TEST_ASSERT_EQUAL_INT(1, fake.pairReplyCalls);
+    TEST_ASSERT_FALSE(fake.lastPairConfirm);
+    BleOnDisconnected();
+
+    /* Open window, connect, confirm pairing, become bonded. */
+    TEST_ASSERT_GREATER_THAN_INT(0, ctlWrite(&wappA, "pair open 20"));
+    BleOnConnected(PEER_A);
+    BleOnPairConfirm(424242);
+    TEST_ASSERT_GREATER_THAN_INT(0, ctlWrite(&wappA, "pair confirm"));
+    TEST_ASSERT_EQUAL_INT(2, fake.pairReplyCalls);
+    TEST_ASSERT_TRUE(fake.lastPairConfirm);
+
+    DummyClockAdvance(1 * SEC_NS);
+    PlatformClockSetTime(PLAT_CLOCKID_REALTIME, 1700000000ULL * SEC_NS);
+    BleOnPairResult(true, true, PEER_A);
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_BONDED, BlePeerState());
+
+    char buf[512];
+    readText(&wappA, "/dev/ble/peer/state", buf, sizeof(buf));
+    assertContains(buf, "state=bonded\n");
+    assertContains(buf, "window=closed\n");
+    assertContains(buf, "bonds=1/3\n");
+
+    readText(&wappA, "/dev/ble/peer/bonds", buf, sizeof(buf));
+    assertContains(buf, "addr=aabbccddee01 last=1700000000\n");
+
+    /* Controller reset drops state and connection; resync resumes adv. */
+    BleOnControllerReady(false, 0, false);
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_OFF, BlePeerState());
+    fake.bonds[0].lastSeen = 0;
+    memcpy(fake.bonds[0].addr, PEER_A, BLE_ADDR_LEN);
+    fake.bondCount = 1;
+    BleOnControllerReady(true, 1, false);
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_ADVERTISING, BlePeerState());
+    TEST_ASSERT_TRUE(fake.lastAdv.filterAccept);
+
+    /* Reconnect as bonded and forget that bond -> disconnects. */
+    BleOnConnected(PEER_A);
+    BleOnEncrypted(true, PEER_A);
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_BONDED, BlePeerState());
+    TEST_ASSERT_GREATER_THAN_INT(0, ctlWrite(&wappA, "forget aabbccddee01"));
+    TEST_ASSERT_EQUAL_INT(1, fake.bondDeleteCalls);
+    TEST_ASSERT_EQUAL_INT(1, fake.disconnectCalls);
+    BleOnDisconnected();
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_IDLE, BlePeerState());
+}
+
+TEST_GROUP_RUNNER(ble_peer) {
+    RUN_TEST_CASE(ble_peer, IdleWithNoBondsAndWindowClosed);
+    RUN_TEST_CASE(ble_peer, WindowOpenTimeoutDisconnectsUnbondedCentral);
+    RUN_TEST_CASE(ble_peer, ComparisonTimeoutRefusesAndClearsPairing);
+    RUN_TEST_CASE(ble_peer, FullBondStoreRefusesNewPairing);
+    RUN_TEST_CASE(ble_peer, PairLifecycleForgetAndControllerReset);
+}
+
+/* ── GATT queues, stores, notify, indicate ───────────────────────────────── */
+
+TEST_GROUP(ble_gatt);
+
+TEST_SETUP(ble_gatt) {
+    resetEnv(true);
+    TEST_ASSERT_EQUAL_INT(0, BleBoot());
+    BleOnControllerReady(true, 1, false);
+    TEST_ASSERT_TRUE(attach(&wappA, "gatt"));
+}
+TEST_TEAR_DOWN(ble_gatt) { resetEnv(false); }
+
+TEST(ble_gatt, RxQueueWholeValuesSmallBufAndOverflow) {
+    int fd =
+        VfsOpen(wappA.vfs, "/dev/ble/gatt/rx", VFS_O_RDONLY | VFS_O_NONBLOCK);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+
+    uint8_t small[2];
+    TEST_ASSERT_EQUAL_INT(-EAGAIN,
+                          VfsRead(wappA.vfs, fd, small, sizeof(small)));
+
+    uint32_t avail = 0;
+    TEST_ASSERT_EQUAL_INT(0, VfsPoll(wappA.vfs, fd, &avail));
+
+    BleOnGattWrite(0, (const uint8_t *)"hello", 5);
+    TEST_ASSERT_EQUAL_INT(VFS_POLL_IN, VfsPoll(wappA.vfs, fd, &avail));
+    TEST_ASSERT_EQUAL_UINT32(5, avail);
+
+    /* Too-small buffer fails without consuming the queued value. */
+    TEST_ASSERT_EQUAL_INT(-EINVAL,
+                          VfsRead(wappA.vfs, fd, small, sizeof(small)));
+    uint8_t buf[256];
+    TEST_ASSERT_EQUAL_INT(5, VfsRead(wappA.vfs, fd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_MEMORY("hello", buf, 5);
+
+    /* Overflow drops oldest values and counts rx_dropped. */
+    uint8_t big[244];
+    memset(big, 'A', sizeof(big));
+    for (int i = 0; i < 10; i++) {
+        big[0] = (uint8_t)('0' + i);
+        BleOnGattWrite(0, big, sizeof(big));
+    }
+    char pstate[512];
+    readText(&wappA, "/dev/ble/peer/state", pstate, sizeof(pstate));
+    assertContains(pstate, "gatt.rx.rx_dropped=2\n");
+
+    TEST_ASSERT_EQUAL_INT(244, VfsRead(wappA.vfs, fd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_UINT8('2', buf[0]);
+    VfsClose(wappA.vfs, fd);
+}
+
+TEST(ble_gatt, NotifySecurityMtuAndSubscribeChecks) {
+    int fdTx =
+        VfsOpen(wappA.vfs, "/dev/ble/gatt/tx", VFS_O_WRONLY | VFS_O_NONBLOCK);
+    int fdEnc =
+        VfsOpen(wappA.vfs, "/dev/ble/gatt/enc", VFS_O_WRONLY | VFS_O_NONBLOCK);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdTx);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdEnc);
+
+    TEST_ASSERT_EQUAL_INT(-EINVAL, VfsWrite(wappA.vfs, fdTx, "", 0));
+    TEST_ASSERT_EQUAL_INT(-ENOTCONN, VfsWrite(wappA.vfs, fdTx, "hi", 2));
+
+    BleOnConnected(PEER_A);
+    BleOnMtu(247);
+    BleOnSubscribe(1, true, false);
+    BleOnSubscribe(7, true, false);
+
+    /* Unencrypted link fails BONDED and ENCRYPTED characteristics. */
+    TEST_ASSERT_EQUAL_INT(-ENOTCONN, VfsWrite(wappA.vfs, fdTx, "hi", 2));
+    TEST_ASSERT_EQUAL_INT(-ENOTCONN, VfsWrite(wappA.vfs, fdEnc, "hi", 2));
+
+    /* Encrypted without bond unlocks ENCRYPTED, still refuses BONDED. */
+    BleOnEncrypted(false, PEER_A);
+    TEST_ASSERT_EQUAL_INT(2, VfsWrite(wappA.vfs, fdEnc, "hi", 2));
+    TEST_ASSERT_EQUAL_INT(-ENOTCONN, VfsWrite(wappA.vfs, fdTx, "hi", 2));
+
+    /* Bonded unlocks BONDED. */
+    BleOnEncrypted(true, PEER_A);
+    TEST_ASSERT_EQUAL_INT(2, VfsWrite(wappA.vfs, fdTx, "hi", 2));
+    TEST_ASSERT_EQUAL_INT(2, fake.notifyCalls);
+
+    /* MTU - 3 check (247 - 3 = 244; 245 fails EMSGSIZE). */
+    BleOnMtu(23);
+    uint8_t over[21] = {0};
+    TEST_ASSERT_EQUAL_INT(-EMSGSIZE,
+                          VfsWrite(wappA.vfs, fdTx, over, sizeof(over)));
+
+    /* Non-blocking notify propagates -EAGAIN from backing. */
+    fake.notifyRc = -EAGAIN;
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, VfsWrite(wappA.vfs, fdTx, "ab", 2));
+    fake.notifyRc = 0;
+
+    VfsClose(wappA.vfs, fdTx);
+    VfsClose(wappA.vfs, fdEnc);
+}
+
+typedef struct ind_thread_arg_t {
+    peer_vfs_t *p;
+    int fd;
+    int rc;
+} ind_thread_arg_t;
+
+static void *indWriteThread(void *arg) {
+    ind_thread_arg_t *a = arg;
+    a->rc = VfsWrite(a->p->vfs, a->fd, "ping", 4);
+    return NULL;
+}
+
+TEST(ble_gatt, IndicateConfirmationTimeoutAndBothPreference) {
+    int fdInd = VfsOpen(wappA.vfs, "/dev/ble/gatt/ind", VFS_O_RDWR);
+    int fdBoth = VfsOpen(wappA.vfs, "/dev/ble/gatt/both", VFS_O_RDWR);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdInd);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdBoth);
+
+    BleOnConnected(PEER_A);
+    BleOnMtu(247);
+    BleOnSubscribe(2, false, true);
+
+    /* Concurrent non-blocking indicate returns EAGAIN while one waits. */
+    ind_thread_arg_t arg = {&wappA, fdInd, 0};
+    pthread_t th;
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&th, NULL, indWriteThread, &arg));
+    while (fake.indicateCalls < 1)
+        sched_yield();
+
+    int fdIndNb =
+        VfsOpen(wappA.vfs, "/dev/ble/gatt/ind", VFS_O_WRONLY | VFS_O_NONBLOCK);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdIndNb);
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, VfsWrite(wappA.vfs, fdIndNb, "x", 1));
+    VfsClose(wappA.vfs, fdIndNb);
+
+    BleOnIndicateDone(2, 0);
+    pthread_join(th, NULL);
+    TEST_ASSERT_EQUAL_INT(4, arg.rc);
+
+    /* 30 s ATT timeout returns -ETIMEDOUT. */
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&th, NULL, indWriteThread, &arg));
+    while (fake.indicateCalls < 2)
+        sched_yield();
+    DummyClockAdvance(30 * SEC_NS);
+    BleTick();
+    pthread_join(th, NULL);
+    TEST_ASSERT_EQUAL_INT(-ETIMEDOUT, arg.rc);
+
+    /* Characteristic with both NOTIFY & INDICATE picks notify unless
+     * indicate is enabled. */
+    BleOnSubscribe(6, true, false);
+    TEST_ASSERT_EQUAL_INT(2, VfsWrite(wappA.vfs, fdBoth, "n1", 2));
+    TEST_ASSERT_EQUAL_INT(1, fake.notifyCalls);
+
+    BleOnSubscribe(6, true, true);
+    int fdBothNb =
+        VfsOpen(wappA.vfs, "/dev/ble/gatt/both", VFS_O_WRONLY | VFS_O_NONBLOCK);
+    (void)fdBothNb;
+    arg.fd = fdBoth;
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&th, NULL, indWriteThread, &arg));
+    while (fake.indicateCalls < 3)
+        sched_yield();
+    BleOnIndicateDone(6, 0);
+    pthread_join(th, NULL);
+    TEST_ASSERT_EQUAL_INT(4, arg.rc);
+
+    VfsClose(wappA.vfs, fdBothNb);
+    VfsClose(wappA.vfs, fdBoth);
+    VfsClose(wappA.vfs, fdInd);
+}
+
+TEST(ble_gatt, ValueQueueAndReadWriteModes) {
+    int fdVal = VfsOpen(wappA.vfs, "/dev/ble/gatt/val", VFS_O_RDWR);
+    int fdQue =
+        VfsOpen(wappA.vfs, "/dev/ble/gatt/que", VFS_O_WRONLY | VFS_O_NONBLOCK);
+    int fdRw = VfsOpen(wappA.vfs, "/dev/ble/gatt/rw", VFS_O_RDWR);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdVal);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdQue);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdRw);
+
+    /* VALUE mode: empty before first write; write without sub sets value. */
+    uint8_t out[512];
+    size_t outLen = sizeof(out);
+    TEST_ASSERT_EQUAL_INT(0, BleOnGattRead(3, out, &outLen));
+    TEST_ASSERT_EQUAL_size_t(0, outLen);
+
+    TEST_ASSERT_EQUAL_INT(4, VfsWrite(wappA.vfs, fdVal, "v123", 4));
+    outLen = sizeof(out);
+    TEST_ASSERT_EQUAL_INT(0, BleOnGattRead(3, out, &outLen));
+    TEST_ASSERT_EQUAL_size_t(4, outLen);
+    TEST_ASSERT_EQUAL_MEMORY("v123", out, 4);
+
+    /* VALUE + NOTIFY: sends when subscribed. */
+    BleOnConnected(PEER_A);
+    BleOnMtu(247);
+    BleOnSubscribe(3, true, false);
+    TEST_ASSERT_EQUAL_INT(4, VfsWrite(wappA.vfs, fdVal, "v456", 4));
+    TEST_ASSERT_EQUAL_INT(1, fake.notifyCalls);
+
+    /* QUEUE mode: FIFO, full -> EAGAIN, read removes oldest, empty -> 0. */
+    uint8_t block[512];
+    memset(block, 'Q', sizeof(block));
+    for (int i = 0; i < 4; i++) {
+        block[0] = (uint8_t)('A' + i);
+        TEST_ASSERT_EQUAL_INT(512,
+                              VfsWrite(wappA.vfs, fdQue, block, sizeof(block)));
+    }
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, VfsWrite(wappA.vfs, fdQue, "x", 1));
+
+    char pstate[512];
+    readText(&wappA, "/dev/ble/peer/state", pstate, sizeof(pstate));
+    assertContains(pstate, "gatt.que.tx_values=4\n");
+
+    outLen = sizeof(out);
+    TEST_ASSERT_EQUAL_INT(0, BleOnGattRead(4, out, &outLen));
+    TEST_ASSERT_EQUAL_size_t(512, outLen);
+    TEST_ASSERT_EQUAL_UINT8('A', out[0]);
+
+    /* READ+WRITE: read gets central writes, write sets readable value. */
+    BleOnGattWrite(5, (const uint8_t *)"from_c", 6);
+    TEST_ASSERT_EQUAL_INT(6, VfsRead(wappA.vfs, fdRw, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_MEMORY("from_c", out, 6);
+    TEST_ASSERT_EQUAL_INT(4, VfsWrite(wappA.vfs, fdRw, "to_c", 4));
+    outLen = sizeof(out);
+    TEST_ASSERT_EQUAL_INT(0, BleOnGattRead(5, out, &outLen));
+    TEST_ASSERT_EQUAL_size_t(4, outLen);
+    TEST_ASSERT_EQUAL_MEMORY("to_c", out, 4);
+
+    VfsClose(wappA.vfs, fdVal);
+    VfsClose(wappA.vfs, fdQue);
+    VfsClose(wappA.vfs, fdRw);
+}
+
+TEST_GROUP_RUNNER(ble_gatt) {
+    RUN_TEST_CASE(ble_gatt, RxQueueWholeValuesSmallBufAndOverflow);
+    RUN_TEST_CASE(ble_gatt, NotifySecurityMtuAndSubscribeChecks);
+    RUN_TEST_CASE(ble_gatt, IndicateConfirmationTimeoutAndBothPreference);
+    RUN_TEST_CASE(ble_gatt, ValueQueueAndReadWriteModes);
+}
