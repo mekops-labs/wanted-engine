@@ -76,6 +76,7 @@ set(platform_srcs
     ${ENGINE}/platform/esp-idf/platform.c
     ${ENGINE}/platform/esp-idf/registry_flash.c
     ${ENGINE}/platform/esp-idf/flash-guard.c
+    ${ENGINE}/platform/esp-idf/flash-erase.c
     ${ENGINE}/platform/registry/registry-page.c
     ${ENGINE}/platform/posix/registry-files.c
     ${ENGINE}/platform/esp-idf/vfs/vfs-esp-idf.c
@@ -378,6 +379,8 @@ idf_component_register(
     esp_timer
     joltwallet__littlefs
     ${driver_requires}
+    LDFRAGMENTS
+    flash-erase.lf
     EMBED_FILES
     ${_supervisor_embed})
 

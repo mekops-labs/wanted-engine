@@ -17,6 +17,7 @@
 #include "esp_netif.h"
 
 #include <board.h>
+#include <flash-erase.h>
 #include <platform.h>
 #include <registry.h>
 #include <vfs-drivers.h>
@@ -87,6 +88,7 @@ extern const char _binary_wanted_config_json_start[];
 
 void app_main(void) {
     ESP_LOGI(TAG, "WANTED engine — ESP-IDF platform bring-up");
+    EspFlashEraseHoldInit();
     ESP_LOGI(TAG, "platform: %s", PlatformName());
 
     /* The input of the setup access point's passphrase, on the console only. */
