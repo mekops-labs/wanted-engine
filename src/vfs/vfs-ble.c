@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <errno.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -27,7 +28,6 @@ static const char id[] = {'B', 'l', 'E', 'd'};
 
 #define BLE_MAX_FDS 16
 #define BLE_CTL_MAX 128
-#define BLE_SNAPSHOT_MAX 1024
 #define BLE_DEFAULT_MTU 23
 #define BLE_ATT_HDR_LEN 3
 #define BLE_SLEEP_NS 1000000ULL /* 1 ms */
@@ -45,6 +45,23 @@ static const char id[] = {'B', 'l', 'E', 'd'};
 
 /* A queue holds at most byteCap / BLE_QUEUE_MIN_ITEM values. */
 #define BLE_QUEUE_MIN_ITEM 8U
+
+/* Text files: one buffer per open text node, sized for the longest render. */
+#define BLE_TEXT_SLOTS 3
+#define BLE_TEXT_DIGITS 20 /* a uint64_t in decimal */
+#define BLE_TEXT_HDR_MAX 160
+#define BLE_TEXT_CHR_MAX                                                       \
+    (3U * (sizeof("gatt..tx_values=\n") + BLE_NAME_MAX + BLE_TEXT_DIGITS))
+#define BLE_TEXT_BOND_MAX                                                      \
+    (sizeof("addr= last=\n") + ((size_t)BLE_ADDR_LEN * 2U) + BLE_TEXT_DIGITS)
+#define BLE_TEXT_PEER_MAX                                                      \
+    (BLE_TEXT_HDR_MAX +                                                        \
+     ((size_t)CONFIG_WANTED_BLE_GATT_MAX_CHRS * BLE_TEXT_CHR_MAX))
+#define BLE_TEXT_BONDS_MAX                                                     \
+    ((size_t)CONFIG_WANTED_BLE_MAX_BONDS * BLE_TEXT_BOND_MAX)
+#define BLE_TEXT_MAX                                                           \
+    (BLE_TEXT_PEER_MAX > BLE_TEXT_BONDS_MAX ? BLE_TEXT_PEER_MAX                \
+                                            : BLE_TEXT_BONDS_MAX)
 
 #ifdef CONFIG_WANTED_BLE_GATT
 #define BLE_ROLES "gatt"
@@ -169,7 +186,7 @@ struct ble_fd_t {
     uint8_t chrIdx;
     bool nonblock;
     bool ownsGatt;
-    char *text;
+    int textSlot; /* -1 when the node is not a text file */
     size_t textLen;
     size_t offset;
 };
@@ -178,6 +195,9 @@ struct vfs_driver_ctx_t {
     uint8_t grants;
     int wakeFd;
     plat_ready_t *ready;
+    char *textPool; /* BLE_TEXT_SLOTS buffers of textCap bytes */
+    size_t textCap;
+    bool textUsed[BLE_TEXT_SLOTS];
     struct ble_fd_t fds[BLE_MAX_FDS];
 };
 
@@ -1256,106 +1276,91 @@ static const char *peerStateStr(ble_peer_state_t s) {
     }
 }
 
-static char *renderBleState(size_t *outLen) {
-    char *buf = WantedMalloc(BLE_SNAPSHOT_MAX);
-    if (buf == NULL)
-        return NULL;
-    PlatformMutexLock(core.lock);
-    int n = snprintf(buf, BLE_SNAPSHOT_MAX,
-                     "controller=%s\nadv_sets=%u\next_scan=%d\n"
-                     "adv_dropped=%lu\nroles=" BLE_ROLES "\n",
-                     core.controllerReady ? "ready" : "absent",
-                     (unsigned)core.advSets, core.extScan ? 1 : 0,
-                     (unsigned long)core.advDropped);
-    PlatformMutexUnlock(core.lock);
-    if (n < 0) {
-        WantedFree(buf);
-        return NULL;
+/* Appends whole lines; once one does not fit, later ones are dropped. */
+typedef struct ble_text_t {
+    char *out;
+    size_t cap;
+    size_t len;
+    bool full;
+} ble_text_t;
+
+static void textAppend(ble_text_t *t, const char *fmt, ...) {
+    if (t->full)
+        return;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(t->out + t->len, t->cap - t->len, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= t->cap - t->len) {
+        t->out[t->len] = '\0';
+        t->full = true;
+        return;
     }
-    *outLen = (size_t)n < BLE_SNAPSHOT_MAX ? (size_t)n : BLE_SNAPSHOT_MAX - 1;
-    return buf;
+    t->len += (size_t)n;
 }
 
-static char *renderPeerState(size_t *outLen) {
-    char *buf = WantedMalloc(BLE_SNAPSHOT_MAX);
-    if (buf == NULL)
-        return NULL;
+static size_t renderBleState(char *out, size_t cap) {
+    ble_text_t t = {out, cap, 0, false};
+    PlatformMutexLock(core.lock);
+    textAppend(&t,
+               "controller=%s\nadv_sets=%u\next_scan=%d\n"
+               "adv_dropped=%lu\nroles=" BLE_ROLES "\n",
+               core.controllerReady ? "ready" : "absent",
+               (unsigned)core.advSets, core.extScan ? 1 : 0,
+               (unsigned long)core.advDropped);
+    PlatformMutexUnlock(core.lock);
+    return t.len;
+}
+
+static size_t renderPeerState(char *out, size_t cap) {
+    ble_text_t t = {out, cap, 0, false};
     ble_actions_t act;
     memset(&act, 0, sizeof(act));
 
     PlatformMutexLock(core.lock);
     uint64_t now = nowMs();
     checkTimersLocked(now, &act);
-    ble_peer_state_t st = computePeerStateLocked();
-    int n = snprintf(buf, BLE_SNAPSHOT_MAX, "state=%s\nwindow=%s\n",
-                     peerStateStr(st), core.windowOpen ? "open" : "closed");
-    if (core.windowOpen && n >= 0 && (size_t)n < BLE_SNAPSHOT_MAX) {
+    textAppend(&t, "state=%s\nwindow=%s\n",
+               peerStateStr(computePeerStateLocked()),
+               core.windowOpen ? "open" : "closed");
+    if (core.windowOpen) {
         uint64_t remMs =
             core.windowDeadlineMs > now ? core.windowDeadlineMs - now : 0;
-        unsigned long remS =
-            (unsigned long)((remMs + BLE_MS_PER_S - 1) / BLE_MS_PER_S);
-        n += snprintf(buf + n, BLE_SNAPSHOT_MAX - (size_t)n, "window_s=%lu\n",
-                      remS);
+        textAppend(&t, "window_s=%lu\n",
+                   (unsigned long)((remMs + BLE_MS_PER_S - 1) / BLE_MS_PER_S));
     }
-    if (core.pairWaiting && n >= 0 && (size_t)n < BLE_SNAPSHOT_MAX) {
-        n += snprintf(buf + n, BLE_SNAPSHOT_MAX - (size_t)n, "pairing=%06lu\n",
-                      (unsigned long)core.pairCode);
-    }
-    if (n >= 0 && (size_t)n < BLE_SNAPSHOT_MAX) {
-        n += snprintf(buf + n, BLE_SNAPSHOT_MAX - (size_t)n, "bonds=%zu/%d\n",
-                      core.bondCount, CONFIG_WANTED_BLE_MAX_BONDS);
-    }
-    if (core.connected && n >= 0 && (size_t)n < BLE_SNAPSHOT_MAX) {
-        n += snprintf(buf + n, BLE_SNAPSHOT_MAX - (size_t)n, "mtu=%u\n",
-                      (unsigned)core.mtu);
-    }
+    if (core.pairWaiting)
+        textAppend(&t, "pairing=%06lu\n", (unsigned long)core.pairCode);
+    textAppend(&t, "bonds=%lu/%d\n", (unsigned long)core.bondCount,
+               CONFIG_WANTED_BLE_MAX_BONDS);
+    if (core.connected)
+        textAppend(&t, "mtu=%u\n", (unsigned)core.mtu);
     for (uint8_t i = 0; i < core.chrCount; i++) {
-        if (n < 0 || (size_t)n >= BLE_SNAPSHOT_MAX)
-            break;
         const ble_chr_rt_t *rt = &core.chrRt[i];
-        int sub = (rt->subNotify || rt->subIndicate) ? 1 : 0;
-        size_t txVals = rt->hasTx ? rt->tx.count : 0;
-        n += snprintf(buf + n, BLE_SNAPSHOT_MAX - (size_t)n,
-                      "gatt.%s.sub=%d\ngatt.%s.rx_dropped=%lu\n"
-                      "gatt.%s.tx_values=%zu\n",
-                      core.chrs[i].name, sub, core.chrs[i].name,
-                      (unsigned long)rt->rxDropped, core.chrs[i].name, txVals);
+        const char *name = core.chrs[i].name;
+        textAppend(&t, "gatt.%s.sub=%d\n", name,
+                   (rt->subNotify || rt->subIndicate) ? 1 : 0);
+        textAppend(&t, "gatt.%s.rx_dropped=%lu\n", name,
+                   (unsigned long)rt->rxDropped);
+        textAppend(&t, "gatt.%s.tx_values=%lu\n", name,
+                   (unsigned long)(rt->hasTx ? rt->tx.count : 0));
     }
     PlatformMutexUnlock(core.lock);
     execActions(&act);
-
-    if (n < 0) {
-        WantedFree(buf);
-        return NULL;
-    }
-    *outLen = (size_t)n < BLE_SNAPSHOT_MAX ? (size_t)n : BLE_SNAPSHOT_MAX - 1;
-    return buf;
+    return t.len;
 }
 
-static char *renderPeerBonds(size_t *outLen) {
-    char *buf = WantedMalloc(BLE_SNAPSHOT_MAX);
-    if (buf == NULL)
-        return NULL;
-
+static size_t renderPeerBonds(char *out, size_t cap) {
+    ble_text_t t = {out, cap, 0, false};
     PlatformMutexLock(core.lock);
-    int n = 0;
     for (size_t i = 0; i < core.bondCount; i++) {
-        if (n < 0 || (size_t)n >= BLE_SNAPSHOT_MAX)
-            break;
         char addrHex[13];
         formatHexAddr(core.bonds[i].addr, addrHex);
-        n += snprintf(buf + n, BLE_SNAPSHOT_MAX - (size_t)n,
-                      "addr=%s last=%llu\n", addrHex,
-                      (unsigned long long)core.bonds[i].lastSeen);
+        textAppend(&t, "addr=%s last=%llu\n", addrHex,
+                   (unsigned long long)core.bonds[i].lastSeen);
     }
     PlatformMutexUnlock(core.lock);
-
-    if (n < 0) {
-        WantedFree(buf);
-        return NULL;
-    }
-    *outLen = (size_t)n < BLE_SNAPSHOT_MAX ? (size_t)n : BLE_SNAPSHOT_MAX - 1;
-    return buf;
+    return t.len;
 }
 
 /* ── peer/ctl command handling ───────────────────────────────────────────── */
@@ -1846,6 +1851,14 @@ vfs_driver_t *VfsBleInit(const wapp_t *wapp, const char *options) {
     memset(ctx, 0, sizeof(*ctx));
     ctx->grants = grants;
     ctx->wakeFd = -1;
+    ctx->textCap = hasPeerGrant(ctx) ? BLE_TEXT_MAX : BLE_TEXT_HDR_MAX;
+    ctx->textPool = WantedMalloc(BLE_TEXT_SLOTS * ctx->textCap);
+    if (ctx->textPool == NULL) {
+        WantedFree(driver);
+        WantedFree(ctx);
+        errno = ENOMEM;
+        return NULL;
+    }
 
     memset(driver, 0, sizeof(*driver));
     driver->bytesId = *(const uint32_t *)(id);
@@ -1893,8 +1906,6 @@ static int _Destroy(struct vfs_driver_t *drv) {
         for (int i = 0; i < BLE_MAX_FDS; i++) {
             if (ctx->fds[i].used && ctx->fds[i].ownsGatt)
                 hadGatt = true;
-            WantedFree(ctx->fds[i].text);
-            ctx->fds[i].text = NULL;
             ctx->fds[i].used = false;
         }
         if (hadGatt)
@@ -1904,6 +1915,7 @@ static int _Destroy(struct vfs_driver_t *drv) {
             waitDelLocked(ctx->ready);
             PlatformMutexUnlock(core.lock);
         }
+        WantedFree(ctx->textPool);
     }
     WantedFree(ctx);
     WantedFree(drv);
@@ -1914,6 +1926,10 @@ static struct ble_fd_t *fdAt(vfs_driver_ctx_t d, int fd) {
     if (fd < 0 || fd >= BLE_MAX_FDS || !d->fds[fd].used)
         return NULL;
     return &d->fds[fd];
+}
+
+static char *textAt(vfs_driver_ctx_t d, int textSlot) {
+    return d->textPool + ((size_t)textSlot * d->textCap);
 }
 
 static bool isReadOnlyNode(uint8_t node) {
@@ -1955,23 +1971,23 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
         PlatformMutexUnlock(core.lock);
     }
 
-    char *text = NULL;
+    int textSlot = -1;
     size_t textLen = 0;
-    if (node == BLE_NODE_STATE)
-        text = renderBleState(&textLen);
-    else if (node == BLE_NODE_PEER_STATE)
-        text = renderPeerState(&textLen);
-    else if (node == BLE_NODE_PEER_BONDS)
-        text = renderPeerBonds(&textLen);
-
-    if (isReadOnlyNode(node) && text == NULL) {
-        if (ownsGatt) {
-            PlatformMutexLock(core.lock);
-            if (--core.gattOpenCount == 0)
-                core.gattOwner = NULL;
-            PlatformMutexUnlock(core.lock);
+    if (isReadOnlyNode(node)) {
+        for (int i = 0; i < BLE_TEXT_SLOTS && textSlot < 0; i++) {
+            if (!d->textUsed[i])
+                textSlot = i;
         }
-        return -ENOMEM;
+        if (textSlot < 0)
+            return -EMFILE;
+        d->textUsed[textSlot] = true;
+        char *text = textAt(d, textSlot);
+        if (node == BLE_NODE_STATE)
+            textLen = renderBleState(text, d->textCap);
+        else if (node == BLE_NODE_PEER_STATE)
+            textLen = renderPeerState(text, d->textCap);
+        else
+            textLen = renderPeerBonds(text, d->textCap);
     }
 
     struct ble_fd_t *f = &d->fds[slot];
@@ -1981,7 +1997,7 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
     f->chrIdx = chrIdx;
     f->nonblock = (flags & VFS_O_NONBLOCK) != 0;
     f->ownsGatt = ownsGatt;
-    f->text = text;
+    f->textSlot = textSlot;
     f->textLen = textLen;
     return slot;
 }
@@ -1999,7 +2015,8 @@ static int _Close(vfs_driver_ctx_t d, int fd) {
         }
         PlatformMutexUnlock(core.lock);
     }
-    WantedFree(f->text);
+    if (f->textSlot >= 0)
+        d->textUsed[f->textSlot] = false;
     memset(f, 0, sizeof(*f));
     if (releaseGatt)
         releaseGattOwner(d);
@@ -2034,7 +2051,7 @@ static int _Read(vfs_driver_ctx_t d, int fd, void *buf, size_t nbyte) {
     if (n > nbyte)
         n = nbyte;
     if (n > 0)
-        memcpy(buf, f->text + f->offset, n);
+        memcpy(buf, textAt(d, f->textSlot) + f->offset, n);
     f->offset += n;
     return (int)n;
 }

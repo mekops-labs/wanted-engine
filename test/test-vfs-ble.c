@@ -387,16 +387,81 @@ TEST(ble_grant, GattGrantExposesTreeAndRejectsBadClauses) {
     VfsClose(wappA.vfs, ctlFd);
 }
 
+TEST(ble_grant, TextFilesShareAFixedPool) {
+    TEST_ASSERT_TRUE(attach(&wappA, "gatt"));
+    int fds[3];
+    fds[0] = VfsOpen(wappA.vfs, "/dev/ble/state", VFS_O_RDONLY);
+    fds[1] = VfsOpen(wappA.vfs, "/dev/ble/peer/state", VFS_O_RDONLY);
+    fds[2] = VfsOpen(wappA.vfs, "/dev/ble/peer/bonds", VFS_O_RDONLY);
+    for (int i = 0; i < 3; i++)
+        TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fds[i]);
+    TEST_ASSERT_EQUAL_INT(-EMFILE,
+                          VfsOpen(wappA.vfs, "/dev/ble/state", VFS_O_RDONLY));
+
+    /* Each open file keeps its own text. */
+    char buf[256];
+    int n = VfsRead(wappA.vfs, fds[0], buf, sizeof(buf) - 1);
+    TEST_ASSERT_GREATER_THAN_INT(0, n);
+    buf[n] = '\0';
+    assertContains(buf, "controller=absent\n");
+    n = VfsRead(wappA.vfs, fds[1], buf, sizeof(buf) - 1);
+    TEST_ASSERT_GREATER_THAN_INT(0, n);
+    buf[n] = '\0';
+    assertContains(buf, "state=off\n");
+
+    VfsClose(wappA.vfs, fds[0]);
+    int again = VfsOpen(wappA.vfs, "/dev/ble/state", VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, again);
+    VfsClose(wappA.vfs, again);
+    VfsClose(wappA.vfs, fds[1]);
+    VfsClose(wappA.vfs, fds[2]);
+}
+
 TEST(ble_grant, GattGrantFailsWithoutBoardTable) {
     resetEnv(false);
     TEST_ASSERT_FALSE(attach(&wappA, "gatt"));
     TEST_ASSERT_EQUAL_INT(ENODEV, errno);
 }
 
+TEST(ble_grant, PeerStateListsEveryCharacteristic) {
+    static char names[CONFIG_WANTED_BLE_GATT_MAX_CHRS][BLE_NAME_MAX + 1];
+    static ble_gatt_chr_t chrs[CONFIG_WANTED_BLE_GATT_MAX_CHRS];
+    for (int i = 0; i < CONFIG_WANTED_BLE_GATT_MAX_CHRS; i++) {
+        char tag = (char)(i < 26 ? 'A' + i : 'a' + (i - 26));
+        snprintf(names[i], sizeof(names[i]), "characteristic%c", tag);
+        chrs[i] = (ble_gatt_chr_t){names[i],
+                                   {false, (uint16_t)(0xFF00 + i), {0}},
+                                   BLE_CHR_WRITE | BLE_CHR_READ,
+                                   BLE_SEC_OPEN,
+                                   BLE_READ_QUEUE,
+                                   BLE_GATT_MAX_LEN};
+    }
+    ble_gatt_svc_t svc = {UUID_SVC_PRIMARY, chrs,
+                          CONFIG_WANTED_BLE_GATT_MAX_CHRS};
+    ble_gatt_table_t table = {&svc, 1, "Dev", 100};
+    resetEnv(false);
+    TEST_ASSERT_EQUAL_INT(0, BleRegisterGatt(&table));
+    TEST_ASSERT_TRUE(attach(&wappA, "gatt"));
+
+    /* Large counters on the last characteristic, the line read last. */
+    uint8_t one = 1;
+    uint16_t last = CONFIG_WANTED_BLE_GATT_MAX_CHRS - 1;
+    for (int i = 0; i < 10000; i++)
+        BleOnGattWrite(last, &one, 1);
+
+    static char buf[8192];
+    readText(&wappA, "/dev/ble/peer/state", buf, sizeof(buf));
+    char want[64];
+    snprintf(want, sizeof(want), "gatt.%s.tx_values=0\n", names[last]);
+    assertContains(buf, want);
+}
+
 TEST_GROUP_RUNNER(ble_grant) {
     RUN_TEST_CASE(ble_grant, EmptyGrantExposesOnlyState);
     RUN_TEST_CASE(ble_grant, GattGrantExposesTreeAndRejectsBadClauses);
+    RUN_TEST_CASE(ble_grant, TextFilesShareAFixedPool);
     RUN_TEST_CASE(ble_grant, GattGrantFailsWithoutBoardTable);
+    RUN_TEST_CASE(ble_grant, PeerStateListsEveryCharacteristic);
 }
 
 /* ── Ownership & lifecycle reset ─────────────────────────────────────────── */

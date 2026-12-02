@@ -1109,7 +1109,9 @@ Built with `CONFIG_WANTED_VFS_BLE`.
 and `state` have no exclusive owner. The first open of any `gatt/<name>` claims
 exclusive ownership of the GATT set; another wapp gets `EBUSY` until the owner
 closes all GATT descriptors. Closing the last GATT descriptor clears `VALUE` and
-`QUEUE` read stores while preserving received central writes.
+`QUEUE` read stores while preserving received central writes. A wapp holds at
+most three of `state`, `peer/state`, and `peer/bonds` open at once; a fourth
+open returns `EMFILE`. Each open file keeps the text rendered at open.
 
 `peer/ctl` accepts one command per write (optional trailing `\n`):
 
