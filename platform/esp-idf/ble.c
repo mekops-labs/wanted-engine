@@ -164,11 +164,19 @@ static int onGapEvent(struct ble_gap_event *event, void *arg) {
         BleOnDisconnected();
         return 0;
 
-    case BLE_GAP_EVENT_ENC_CHANGE:
-        if (ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0 &&
-            event->enc_change.status == 0 && desc.sec_state.encrypted) {
-            bool bonded =
-                desc.sec_state.bonded != 0 && desc.sec_state.authenticated != 0;
+    case BLE_GAP_EVENT_ENC_CHANGE: {
+        bool encrypted =
+            ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0 &&
+            event->enc_change.status == 0 && desc.sec_state.encrypted;
+        if (encrypted && desc.sec_state.authenticated == 0) {
+            /* Just Works; NimBLE stored its keys before this event. */
+            ESP_LOGW(TAG, "unauthenticated link refused");
+            ble_store_util_delete_peer(&desc.peer_id_addr);
+            ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_AUTH_FAIL);
+            encrypted = false;
+        }
+        if (encrypted) {
+            bool bonded = desc.sec_state.bonded != 0;
             addrToCore(desc.peer_id_addr.val, addr);
             if (pairingActive) {
                 pairingActive = false;
@@ -184,6 +192,7 @@ static int onGapEvent(struct ble_gap_event *event, void *arg) {
             BleOnPairResult(false, false, NULL);
         }
         return 0;
+    }
 
     case BLE_GAP_EVENT_PASSKEY_ACTION:
         if (event->passkey.params.action == BLE_SM_IOACT_NUMCMP) {
@@ -353,6 +362,7 @@ static int nimbleInit(void *ctx) {
     ble_hs_cfg.sm_bonding = 1;
     ble_hs_cfg.sm_mitm = 1;
     ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_sc_only = 1;
     ble_hs_cfg.sm_our_key_dist =
         BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_hs_cfg.sm_their_key_dist =

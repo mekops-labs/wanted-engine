@@ -1120,6 +1120,10 @@ closes all GATT descriptors. Closing the last GATT descriptor clears `VALUE` and
 - `forget <12 hex digits>` / `forget all`: deletes stored bonds and disconnects a
   connected central whose bond is removed.
 
+Pairing uses LE Secure Connections with numeric comparison only. A central that
+pairs without authentication (Just Works) is disconnected, and the keys it
+stored are deleted.
+
 Each characteristic file under `/dev/ble/gatt/<name>` maps directly to its
 properties:
 

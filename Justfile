@@ -218,6 +218,8 @@ build:
                     echo 'CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL=y'
                     echo '# CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL is not set'
                 fi
+                echo 'CONFIG_BT_NIMBLE_SM_SC_ONLY=1'
+                echo '# CONFIG_BT_NIMBLE_SM_LEGACY is not set'
                 if grep -qx 'CONFIG_WANTED_BLE_GATT=y' "$ble_cfg"; then
                     echo 'CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y'
                     echo 'CONFIG_BT_NIMBLE_GATT_SERVER=y'
@@ -238,8 +240,6 @@ build:
                     echo 'CONFIG_BT_NIMBLE_ROLE_CENTRAL=y'
                 else
                     echo '# CONFIG_BT_NIMBLE_ROLE_CENTRAL is not set'
-                    echo 'CONFIG_BT_NIMBLE_SM_SC_ONLY=1'
-                    echo '# CONFIG_BT_NIMBLE_SM_LEGACY is not set'
                 fi
             } >sdkconfig.ble
         else
