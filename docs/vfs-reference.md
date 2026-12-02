@@ -1089,17 +1089,18 @@ touches the queue or the account.
 ### `/dev/ble/` — Bluetooth Low Energy
 
 `ble` exposes the device's BLE radio under `/dev/ble`. The `drivers[]` `options`
-string accepts comma-separated role clauses (`scan`, `gatt`, `beacon`, `central`,
-`l2cap`); an empty string exposes `/dev/ble/state` only. An unknown or repeated
-clause fails launch with `EINVAL`, a clause for an unbuilt role fails with
-`ENOTSUP`, and `gatt` without a board GATT table fails with `ENODEV`. Built with
-`CONFIG_WANTED_VFS_BLE`.
+string accepts comma-separated role clauses; an empty string exposes
+`/dev/ble/state` only. `gatt` is the only role the driver implements: `scan`,
+`beacon`, `central`, and `l2cap` fail launch with `ENOTSUP`, as does `gatt` in a
+build without `CONFIG_WANTED_BLE_GATT`. An unknown or repeated clause fails
+launch with `EINVAL`, and `gatt` without a board GATT table fails with `ENODEV`.
+Built with `CONFIG_WANTED_VFS_BLE`.
 
 ```text
 /dev/ble/state         (r)   always
-/dev/ble/peer/state    (r)   gatt or l2cap
-/dev/ble/peer/ctl      (w)   gatt or l2cap
-/dev/ble/peer/bonds    (r)   gatt or l2cap
+/dev/ble/peer/state    (r)   gatt
+/dev/ble/peer/ctl      (w)   gatt
+/dev/ble/peer/bonds    (r)   gatt
 /dev/ble/gatt/<name>   (rw)  gatt, one file per registered characteristic
 ```
 

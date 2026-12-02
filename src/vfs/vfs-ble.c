@@ -46,6 +46,12 @@ static const char id[] = {'B', 'l', 'E', 'd'};
 /* A queue holds at most byteCap / BLE_QUEUE_MIN_ITEM values. */
 #define BLE_QUEUE_MIN_ITEM 8U
 
+#ifdef CONFIG_WANTED_BLE_GATT
+#define BLE_ROLES "gatt"
+#else
+#define BLE_ROLES ""
+#endif
+
 #define BLE_GRANT_SCAN (1U << 0)
 #define BLE_GRANT_GATT (1U << 1)
 #define BLE_GRANT_BEACON (1U << 2)
@@ -1128,14 +1134,12 @@ static int parseGrant(const char *options, uint8_t *outGrants) {
         if (len == 0)
             return -EINVAL;
 
+        /* Only the GATT role has nodes; the other clauses are not built. */
         uint8_t flag = 0;
         bool built = false;
         bool tableMissing = false;
         if (len == 4 && strncmp(p, "scan", 4) == 0) {
             flag = BLE_GRANT_SCAN;
-#ifdef CONFIG_WANTED_BLE_SCAN
-            built = true;
-#endif
         } else if (len == 4 && strncmp(p, "gatt", 4) == 0) {
             flag = BLE_GRANT_GATT;
 #ifdef CONFIG_WANTED_BLE_GATT
@@ -1144,20 +1148,10 @@ static int parseGrant(const char *options, uint8_t *outGrants) {
             tableMissing = !core.tableValid;
         } else if (len == 6 && strncmp(p, "beacon", 6) == 0) {
             flag = BLE_GRANT_BEACON;
-#ifdef CONFIG_WANTED_BLE_BEACON
-            built = true;
-#endif
         } else if (len == 7 && strncmp(p, "central", 7) == 0) {
             flag = BLE_GRANT_CENTRAL;
-#ifdef CONFIG_WANTED_BLE_CENTRAL
-            built = true;
-#endif
         } else if (len == 5 && strncmp(p, "l2cap", 5) == 0) {
             flag = BLE_GRANT_L2CAP;
-#ifdef CONFIG_WANTED_BLE_L2CAP
-            built = true;
-#endif
-            tableMissing = true;
         } else {
             return -EINVAL;
         }
@@ -1262,51 +1256,17 @@ static const char *peerStateStr(ble_peer_state_t s) {
     }
 }
 
-static size_t formatRoles(char *out, size_t cap) {
-    static const char *const names[] = {
-#ifdef CONFIG_WANTED_BLE_SCAN
-        "scan",
-#endif
-#ifdef CONFIG_WANTED_BLE_GATT
-        "gatt",
-#endif
-#ifdef CONFIG_WANTED_BLE_BEACON
-        "beacon",
-#endif
-#ifdef CONFIG_WANTED_BLE_CENTRAL
-        "central",
-#endif
-#ifdef CONFIG_WANTED_BLE_L2CAP
-        "l2cap",
-#endif
-        NULL};
-    size_t pos = 0;
-    for (size_t i = 0; names[i] != NULL; i++) {
-        int w =
-            snprintf(out + pos, cap - pos, "%s%s", i > 0 ? "," : "", names[i]);
-        if (w < 0 || (size_t)w >= cap - pos)
-            break;
-        pos += (size_t)w;
-    }
-    if (pos == 0 && cap > 0)
-        out[0] = '\0';
-    return pos;
-}
-
 static char *renderBleState(size_t *outLen) {
     char *buf = WantedMalloc(BLE_SNAPSHOT_MAX);
     if (buf == NULL)
         return NULL;
-    char roles[64];
-    formatRoles(roles, sizeof(roles));
-
     PlatformMutexLock(core.lock);
     int n = snprintf(buf, BLE_SNAPSHOT_MAX,
                      "controller=%s\nadv_sets=%u\next_scan=%d\n"
-                     "adv_dropped=%lu\nroles=%s\n",
+                     "adv_dropped=%lu\nroles=" BLE_ROLES "\n",
                      core.controllerReady ? "ready" : "absent",
                      (unsigned)core.advSets, core.extScan ? 1 : 0,
-                     (unsigned long)core.advDropped, roles);
+                     (unsigned long)core.advDropped);
     PlatformMutexUnlock(core.lock);
     if (n < 0) {
         WantedFree(buf);

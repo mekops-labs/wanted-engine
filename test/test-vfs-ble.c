@@ -331,7 +331,7 @@ TEST(ble_grant, EmptyGrantExposesOnlyState) {
     assertContains(buf, "adv_sets=0\n");
     assertContains(buf, "ext_scan=0\n");
     assertContains(buf, "adv_dropped=0\n");
-    assertContains(buf, "roles=");
+    assertContains(buf, "roles=gatt\n");
 
     TEST_ASSERT_EQUAL_INT(
         -ENOENT, VfsOpen(wappA.vfs, "/dev/ble/peer/state", VFS_O_RDONLY));
@@ -354,11 +354,13 @@ TEST(ble_grant, GattGrantExposesTreeAndRejectsBadClauses) {
     TEST_ASSERT_EQUAL_INT(EINVAL, errno);
     detach(&wappA);
 
-#ifndef CONFIG_WANTED_BLE_SCAN
-    TEST_ASSERT_FALSE(attach(&wappA, "scan"));
-    TEST_ASSERT_EQUAL_INT(ENOTSUP, errno);
-    detach(&wappA);
-#endif
+    static const char *const unbuilt[] = {"scan", "beacon", "central", "l2cap",
+                                          "gatt,scan"};
+    for (size_t i = 0; i < sizeof(unbuilt) / sizeof(unbuilt[0]); i++) {
+        TEST_ASSERT_FALSE(attach(&wappA, unbuilt[i]));
+        TEST_ASSERT_EQUAL_INT(ENOTSUP, errno);
+        detach(&wappA);
+    }
 
     TEST_ASSERT_TRUE(attach(&wappA, "gatt"));
     int dfd = VfsOpen(wappA.vfs, "/dev/ble/gatt", VFS_O_RDONLY);

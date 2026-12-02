@@ -254,16 +254,9 @@ config WANTED_VFS_BLE
 	bool "ble — Bluetooth Low Energy"
 	default n
 	help
-	  /dev/ble: standard BLE roles behind one grant (scan, gatt, beacon,
-	  central, l2cap). The engine owns the host stack on every platform;
-	  the board registers any GATT table and L2CAP channels.
-
-config WANTED_BLE_SCAN
-	bool "ble observer (advertising scan)"
-	depends on WANTED_VFS_BLE
-	default n
-	help
-	  Exposes /dev/ble/{ctl,adv} for passive and active advertising scans.
+	  /dev/ble: the BLE peripheral role behind one grant. The engine owns
+	  the host stack on every platform; the board registers the GATT
+	  table.
 
 config WANTED_BLE_GATT
 	bool "ble peripheral (GATT server and pairing)"
@@ -272,27 +265,6 @@ config WANTED_BLE_GATT
 	help
 	  Exposes /dev/ble/peer/{state,ctl,bonds} and /dev/ble/gatt/<name>
 	  for the board-registered GATT table.
-
-config WANTED_BLE_BEACON
-	bool "ble broadcaster (non-connectable beacon)"
-	depends on WANTED_VFS_BLE
-	default n
-	help
-	  Exposes /dev/ble/beacon/{data,ctl} for non-connectable advertising.
-
-config WANTED_BLE_L2CAP
-	bool "ble L2CAP connection-oriented channels"
-	depends on WANTED_VFS_BLE
-	default n
-	help
-	  Exposes /dev/ble/l2cap/<name> for board-registered L2CAP channels.
-
-config WANTED_BLE_CENTRAL
-	bool "ble central (GATT client and outgoing connections)"
-	depends on WANTED_VFS_BLE
-	default n
-	help
-	  Exposes /dev/ble/central/{ctl,state,gatt/} for outgoing connections.
 
 config WANTED_BLE_HOST_PSRAM
 	bool "Place BLE host stack allocations in external RAM"
@@ -584,14 +556,6 @@ config WANTED_LORA_QUEUE_LEN
 	help
 	  Each frame takes about 280 bytes. A full queue drops its oldest frame.
 
-config WANTED_BLE_ADV_QUEUE
-	int "Advertising scan reports queued"
-	depends on WANTED_VFS_BLE
-	default 16
-	range 2 128
-	help
-	  Maximum buffered advertising reports before the oldest is dropped.
-
 config WANTED_BLE_GATT_RX_QUEUE
 	int "Bytes per GATT write receive queue"
 	depends on WANTED_VFS_BLE
@@ -648,15 +612,7 @@ config WANTED_BLE_MAX_CONNECTIONS
 	default 1
 	range 1 2
 	help
-	  Controller connection slots; 2 allows peer and central roles together.
-
-config WANTED_BLE_CENTRAL_NOTIFY_QUEUE
-	int "Notifications queued per central characteristic"
-	depends on WANTED_BLE_CENTRAL
-	default 16
-	range 2 128
-	help
-	  Maximum buffered notifications or indications per open notify file.
+	  Controller connection slots.
 
 config WANTED_OTA_SLOT_ROOT
 	string "OTA slot directory (host backings)"

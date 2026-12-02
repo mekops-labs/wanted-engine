@@ -227,21 +227,9 @@ build:
                     echo '# CONFIG_BT_NIMBLE_ROLE_PERIPHERAL is not set'
                     echo '# CONFIG_BT_NIMBLE_GATT_SERVER is not set'
                 fi
-                if grep -qx 'CONFIG_WANTED_BLE_SCAN=y' "$ble_cfg"; then
-                    echo 'CONFIG_BT_NIMBLE_ROLE_OBSERVER=y'
-                else
-                    echo '# CONFIG_BT_NIMBLE_ROLE_OBSERVER is not set'
-                fi
-                if grep -qx 'CONFIG_WANTED_BLE_BEACON=y' "$ble_cfg"; then
-                    echo 'CONFIG_BT_NIMBLE_ROLE_BROADCASTER=y'
-                else
-                    echo '# CONFIG_BT_NIMBLE_ROLE_BROADCASTER is not set'
-                fi
-                if grep -qx 'CONFIG_WANTED_BLE_CENTRAL=y' "$ble_cfg"; then
-                    echo 'CONFIG_BT_NIMBLE_ROLE_CENTRAL=y'
-                else
-                    echo '# CONFIG_BT_NIMBLE_ROLE_CENTRAL is not set'
-                fi
+                echo '# CONFIG_BT_NIMBLE_ROLE_OBSERVER is not set'
+                echo '# CONFIG_BT_NIMBLE_ROLE_BROADCASTER is not set'
+                echo '# CONFIG_BT_NIMBLE_ROLE_CENTRAL is not set'
             } >sdkconfig.ble
         else
             echo '# BLE disabled in engine config' >sdkconfig.ble
