@@ -66,6 +66,7 @@ typedef struct fake_ble_t {
 
     int notifyRc;
     int indicateRc;
+    void (*indicateHook)(void);
 
     ble_bond_t bonds[CONFIG_WANTED_BLE_MAX_BONDS];
     size_t bondCount;
@@ -122,11 +123,14 @@ static int fIndicate(void *ctx, uint16_t chrIdx, const uint8_t *data,
     (void)ctx;
     fake.indicateCalls++;
     fake.lastChrIdx = chrIdx;
-    if (fake.indicateRc < 0)
-        return fake.indicateRc;
-    memcpy(fake.lastSent, data, len);
-    fake.lastSentLen = len;
-    return 0;
+    int rc = fake.indicateRc;
+    if (rc == 0) {
+        memcpy(fake.lastSent, data, len);
+        fake.lastSentLen = len;
+    }
+    if (fake.indicateHook != NULL)
+        fake.indicateHook();
+    return rc;
 }
 
 static int fPairReply(void *ctx, bool confirm) {
@@ -829,8 +833,39 @@ TEST(ble_gatt, ValueQueueAndReadWriteModes) {
     VfsClose(wappA.vfs, fdRw);
 }
 
+static int raceFd;
+static int raceRc;
+
+/* The central confirms; a second writer starts and fails before the first
+ * writer looks at its result. */
+static void confirmThenRace(void) {
+    fake.indicateHook = NULL;
+    BleOnIndicateDone(2, 0);
+    fake.indicateRc = -EIO;
+    raceRc = VfsWrite(wappA.vfs, raceFd, "pong", 4);
+}
+
+TEST(ble_gatt, ConfirmedIndicationSurvivesNextWriter) {
+    int fdA = VfsOpen(wappA.vfs, "/dev/ble/gatt/ind", VFS_O_RDWR);
+    raceFd = VfsOpen(wappA.vfs, "/dev/ble/gatt/ind", VFS_O_WRONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdA);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, raceFd);
+    BleOnConnected(PEER_A);
+    BleOnMtu(247);
+    BleOnSubscribe(2, false, true);
+
+    fake.indicateHook = confirmThenRace;
+    TEST_ASSERT_EQUAL_INT(4, VfsWrite(wappA.vfs, fdA, "ping", 4));
+    TEST_ASSERT_EQUAL_INT(-EIO, raceRc);
+    TEST_ASSERT_EQUAL_INT(2, fake.indicateCalls);
+
+    VfsClose(wappA.vfs, raceFd);
+    VfsClose(wappA.vfs, fdA);
+}
+
 TEST_GROUP_RUNNER(ble_gatt) {
     RUN_TEST_CASE(ble_gatt, RxQueueWholeValuesSmallBufAndOverflow);
+    RUN_TEST_CASE(ble_gatt, ConfirmedIndicationSurvivesNextWriter);
     RUN_TEST_CASE(ble_gatt, NotifySecurityMtuAndSubscribeChecks);
     RUN_TEST_CASE(ble_gatt, IndicateConfirmationTimeoutAndBothPreference);
     RUN_TEST_CASE(ble_gatt, ValueQueueAndReadWriteModes);

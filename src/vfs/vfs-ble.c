@@ -81,6 +81,12 @@ typedef struct ble_chr_rt_t {
     uint32_t rxDropped;
 } ble_chr_rt_t;
 
+/* Outcome slot of the writer whose indication is in flight. */
+typedef struct ble_ind_wait_t {
+    bool done;
+    int status;
+} ble_ind_wait_t;
+
 typedef struct ble_actions_t {
     bool stopAdv;
     bool startAdv;
@@ -136,10 +142,8 @@ static struct {
     size_t bondCount;
 
     bool indPending;
-    bool indDone;
     uint16_t indChr;
-    uint32_t indSeq;
-    int indStatus;
+    ble_ind_wait_t *indWait; /* NULL once its writer has left */
     uint64_t indDeadlineMs;
 
     plat_ready_t *waiters[CONFIG_WANTED_MAX_WAPPS];
@@ -410,6 +414,19 @@ static void notifyWaitersLocked(void) {
         PlatformReadyRaise(core.waiters[i]);
 }
 
+/* End the in-flight indication and hand `status` to its writer. */
+static void finishIndicationLocked(int status) {
+    if (!core.indPending)
+        return;
+    core.indPending = false;
+    if (core.indWait != NULL) {
+        core.indWait->done = true;
+        core.indWait->status = status;
+        core.indWait = NULL;
+    }
+    notifyWaitersLocked();
+}
+
 /* Sleep unlocked until notified, `timeoutMs` elapses (0 = forever), or stopped.
  */
 static int waitEvent(plat_ready_t *ready, int wakeFd, uint64_t timeoutMs) {
@@ -540,12 +557,8 @@ static void checkTimersLocked(uint64_t now, ble_actions_t *act) {
         act->disconnect = true;
     }
 
-    if (core.indPending && now >= core.indDeadlineMs) {
-        core.indPending = false;
-        core.indDone = true;
-        core.indStatus = -ETIMEDOUT;
-        notifyWaitersLocked();
-    }
+    if (core.indPending && now >= core.indDeadlineMs)
+        finishIndicationLocked(-ETIMEDOUT);
 }
 
 static int findBondLocked(const uint8_t addr[BLE_ADDR_LEN]) {
@@ -842,11 +855,7 @@ void BleOnControllerReady(bool ready, uint8_t advSets, bool extScan) {
             core.chrRt[i].subNotify = false;
             core.chrRt[i].subIndicate = false;
         }
-        if (core.indPending) {
-            core.indPending = false;
-            core.indDone = true;
-            core.indStatus = -ENOTCONN;
-        }
+        finishIndicationLocked(-ENOTCONN);
         updateSnapshotsLocked();
         notifyWaitersLocked();
         PlatformMutexUnlock(core.lock);
@@ -934,11 +943,7 @@ void BleOnDisconnected(void) {
         core.chrRt[i].subNotify = false;
         core.chrRt[i].subIndicate = false;
     }
-    if (core.indPending) {
-        core.indPending = false;
-        core.indDone = true;
-        core.indStatus = -ENOTCONN;
-    }
+    finishIndicationLocked(-ENOTCONN);
     reconcileAdvLocked(&act);
     notifyWaitersLocked();
     PlatformMutexUnlock(core.lock);
@@ -1089,12 +1094,8 @@ void BleOnIndicateDone(uint16_t chrIdx, int status) {
     if (core.lock == NULL)
         return;
     PlatformMutexLock(core.lock);
-    if (core.indPending && core.indChr == chrIdx) {
-        core.indPending = false;
-        core.indDone = true;
-        core.indStatus = status;
-        notifyWaitersLocked();
-    }
+    if (core.indPending && core.indChr == chrIdx)
+        finishIndicationLocked(status);
     PlatformMutexUnlock(core.lock);
 }
 
@@ -1635,7 +1636,7 @@ static int sendNotify(vfs_driver_ctx_t d, const struct ble_fd_t *f,
 
 static int sendIndicate(vfs_driver_ctx_t d, const struct ble_fd_t *f,
                         uint8_t chrIdx, const uint8_t *data, size_t nbyte) {
-    uint32_t mySeq = 0;
+    ble_ind_wait_t wait = {false, 0};
     int (*indFn)(void *, uint16_t, const uint8_t *, size_t) = NULL;
     void *ctx = NULL;
 
@@ -1660,11 +1661,9 @@ static int sendIndicate(vfs_driver_ctx_t d, const struct ble_fd_t *f,
                 execActions(&act);
                 return -ENOSYS;
             }
-            mySeq = ++core.indSeq;
             core.indPending = true;
-            core.indDone = false;
             core.indChr = chrIdx;
-            core.indStatus = 0;
+            core.indWait = &wait;
             core.indDeadlineMs = now + BLE_ATT_TIMEOUT_MS;
             indFn = core.ops.indicate;
             ctx = core.opsCtx;
@@ -1689,12 +1688,12 @@ static int sendIndicate(vfs_driver_ctx_t d, const struct ble_fd_t *f,
     int rc = indFn(ctx, chrIdx, data, nbyte);
     if (rc < 0) {
         PlatformMutexLock(core.lock);
-        if (core.indPending && core.indSeq == mySeq) {
-            core.indPending = false;
-            notifyWaitersLocked();
+        if (core.indWait == &wait) {
+            core.indWait = NULL;
+            finishIndicationLocked(rc);
         }
         PlatformMutexUnlock(core.lock);
-        return rc;
+        return wait.done ? wait.status : rc;
     }
 
     for (;;) {
@@ -1704,18 +1703,10 @@ static int sendIndicate(vfs_driver_ctx_t d, const struct ble_fd_t *f,
         PlatformMutexLock(core.lock);
         uint64_t now = nowMs();
         checkTimersLocked(now, &act);
-        if (core.indDone && core.indSeq == mySeq) {
-            int status = core.indStatus;
-            core.indDone = false;
-            notifyWaitersLocked();
+        if (wait.done) {
             PlatformMutexUnlock(core.lock);
             execActions(&act);
-            return status == 0 ? (int)nbyte : status;
-        }
-        if (!core.indPending || core.indSeq != mySeq) {
-            PlatformMutexUnlock(core.lock);
-            execActions(&act);
-            return -ENOTCONN;
+            return wait.status == 0 ? (int)nbyte : wait.status;
         }
         uint64_t remMs =
             core.indDeadlineMs > now ? core.indDeadlineMs - now : 1;
@@ -1724,8 +1715,13 @@ static int sendIndicate(vfs_driver_ctx_t d, const struct ble_fd_t *f,
         execActions(&act);
 
         int wrc = waitEvent(d->ready, d->wakeFd, remMs);
-        if (wrc < 0)
+        if (wrc < 0) {
+            PlatformMutexLock(core.lock);
+            if (core.indWait == &wait)
+                core.indWait = NULL;
+            PlatformMutexUnlock(core.lock);
             return wrc;
+        }
     }
 }
 
