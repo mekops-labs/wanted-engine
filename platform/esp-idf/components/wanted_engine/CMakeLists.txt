@@ -142,7 +142,8 @@ endif()
 # Configurable drivers, gated like src/CMakeLists.txt. Their component REQUIRES
 # stay unconditional: ESP-IDF resolves REQUIRES before .config exists, so one
 # gated on CONFIG_WANTED_VFS_* never reaches the resolver.
-set(driver_requires esp_driver_gpio esp_driver_ledc esp_driver_uart app_update)
+set(driver_requires esp_driver_gpio esp_driver_ledc esp_driver_uart app_update
+                    bt)
 if(CONFIG_WANTED_VFS_GPIO)
     list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-gpio.c)
     list(APPEND platform_srcs ${ENGINE}/platform/esp-idf/gpio.c)
@@ -202,6 +203,16 @@ if(CONFIG_WANTED_VFS_RTC)
 endif()
 if(CONFIG_WANTED_VFS_LORA)
     list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-lora.c)
+endif()
+if(CONFIG_WANTED_VFS_BLE)
+    if(NOT CONFIG_BT_NIMBLE_ENABLED)
+        message(
+            FATAL_ERROR
+                "CONFIG_WANTED_VFS_BLE requires CONFIG_BT_NIMBLE_ENABLED in sdkconfig"
+        )
+    endif()
+    list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-ble.c)
+    list(APPEND platform_srcs ${ENGINE}/platform/esp-idf/ble.c)
 endif()
 if(CONFIG_WANTED_VFS_OTA)
     list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-ota.c)

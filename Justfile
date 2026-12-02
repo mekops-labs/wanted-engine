@@ -195,6 +195,47 @@ build:
             echo 'CONFIG_WAMR_INTERP_CLASSIC=y' >sdkconfig.wamr-interp
         fi
         SDKCONFIG_DEFAULTS="$SDKCONFIG_DEFAULTS;sdkconfig.wamr-interp"
+        # NimBLE settings derived from the engine's BLE Kconfig options.
+        ble_cfg=$(mktemp)
+        PYTHONPATH="{{ kcl }}" KCONFIG_CONFIG="$ble_cfg" python3 "{{ kcl }}/defconfig.py" \
+            --kconfig "{{ justfile_directory() }}/Kconfig.engine" "$board_dc" >/dev/null
+        if grep -qx 'CONFIG_WANTED_VFS_BLE=y' "$ble_cfg"; then
+            ble_val() { sed -n "s/^$1=//p" "$ble_cfg"; }
+            {
+                echo 'CONFIG_BT_ENABLED=y'
+                echo 'CONFIG_BT_NIMBLE_ENABLED=y'
+                echo 'CONFIG_BT_NIMBLE_SECURITY_ENABLE=y'
+                echo 'CONFIG_BT_NIMBLE_SM_SC=y'
+                echo 'CONFIG_BT_NIMBLE_NVS_PERSIST=y'
+                echo 'CONFIG_BT_NIMBLE_HS_PVCY=y'
+                echo "CONFIG_BT_NIMBLE_MAX_BONDS=$(ble_val CONFIG_WANTED_BLE_MAX_BONDS)"
+                echo "CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=$(ble_val CONFIG_WANTED_BLE_PREFERRED_MTU)"
+                echo "CONFIG_BT_NIMBLE_MAX_CONNECTIONS=$(ble_val CONFIG_WANTED_BLE_MAX_CONNECTIONS)"
+                if grep -qx 'CONFIG_WANTED_BLE_HOST_PSRAM=y' "$ble_cfg"; then
+                    echo 'CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y'
+                    echo '# CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL is not set'
+                else
+                    echo 'CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL=y'
+                    echo '# CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL is not set'
+                fi
+                echo 'CONFIG_BT_NIMBLE_SM_SC_ONLY=1'
+                echo '# CONFIG_BT_NIMBLE_SM_LEGACY is not set'
+                if grep -qx 'CONFIG_WANTED_BLE_GATT=y' "$ble_cfg"; then
+                    echo 'CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y'
+                    echo 'CONFIG_BT_NIMBLE_GATT_SERVER=y'
+                else
+                    echo '# CONFIG_BT_NIMBLE_ROLE_PERIPHERAL is not set'
+                    echo '# CONFIG_BT_NIMBLE_GATT_SERVER is not set'
+                fi
+                echo '# CONFIG_BT_NIMBLE_ROLE_OBSERVER is not set'
+                echo '# CONFIG_BT_NIMBLE_ROLE_BROADCASTER is not set'
+                echo '# CONFIG_BT_NIMBLE_ROLE_CENTRAL is not set'
+            } >sdkconfig.ble
+        else
+            echo '# BLE disabled in engine config' >sdkconfig.ble
+        fi
+        rm -f "$ble_cfg"
+        SDKCONFIG_DEFAULTS="$SDKCONFIG_DEFAULTS;sdkconfig.ble"
         # sdkconfig is generated from the defaults only when absent, so drop it
         # when the defaults change — another board, or an edited fragment.
         stamp=$(IFS=';'; cat $SDKCONFIG_DEFAULTS | cksum)

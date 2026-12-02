@@ -25,6 +25,9 @@
 #ifdef CONFIG_WANTED_VFS_RTC
 #include <vfs-rtc.h>
 #endif
+#ifdef CONFIG_WANTED_VFS_BLE
+#include <vfs-ble.h>
+#endif
 #include <vfs-stdio.h>
 #include <vfs-tarfs.h>
 #include <vfs.h>
@@ -1500,6 +1503,10 @@ int WantedStart(const char *cfg, size_t cfgLen) {
     bool clockSet = RtcBoot();
     DEBUG_TRACE("RtcBoot -> %d", (int)clockSet);
     (void)clockSet;
+#endif
+#ifdef CONFIG_WANTED_VFS_BLE
+    if (BleBoot() < 0)
+        LOG_ERROR("ble: boot failed");
 #endif
 
     app = WantedGetCurrentSupervisor();

@@ -21,6 +21,9 @@
 #include <board-ota.h>
 #include <board-wdt.h>
 #include <platform.h>
+#ifdef CONFIG_WANTED_VFS_BLE
+#include <vfs-ble.h>
+#endif
 #include <wanted-api.h>
 #include <wanted.h>
 #include <wanted_malloc.h>
@@ -402,6 +405,9 @@ void PlatformWappLoop(void) {
          * where that thread could not start. */
         BoardWdtHeartbeat();
         BoardWdtKick();
+#ifdef CONFIG_WANTED_VFS_BLE
+        BleTick();
+#endif
 
         if (otaProvisional && !otaConfirmed &&
             ++otaElapsed >= OTA_REVERT_DEADLINE_S) {

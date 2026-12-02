@@ -805,6 +805,9 @@ static const vfs_driver_table_t core_driver_table[] = {
 #ifdef CONFIG_WANTED_VFS_LORA
     {"lora", VfsLoraInit},
 #endif
+#ifdef CONFIG_WANTED_VFS_BLE
+    {"ble", VfsBleInit},
+#endif
 #ifdef CONFIG_WANTED_VFS_OTA
     {"ota", VfsOtaInit},
 #endif

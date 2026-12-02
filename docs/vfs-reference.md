@@ -194,6 +194,7 @@ Beyond the fixed namespace above, a wapp sees whatever its launch config grants 
 | `power` | `drivers[]` | `/dev/power/<name>/` | The power-mode ladder: a wapp declares which of five modes it uses and when to enter them, the engine runs the timers and the two-phase transitions, and the board supplies the hooks and the safety limits; see below. Built with `CONFIG_WANTED_VFS_POWER`. |
 | `haptic` | `drivers[]` | `/dev/haptic/<name>/` | Vibration motors: named effects and timed pulses, one subtree per granted motor; see below. Pin motors are backed by ESP-IDF (GPIO) and by a state-only backing on Linux. Built with `CONFIG_WANTED_VFS_HAPTIC`. |
 | `rtc` | `drivers[]` | `/dev/rtc/<name>/` | A wall-clock device: `time`, `status` and `source`; see below. The device named `main` is the engine's system clock. Built with `CONFIG_WANTED_VFS_RTC`. |
+| `ble` | `drivers[]` | `/dev/ble/` | Bluetooth Low Energy radio: `state`, `peer/`, and `gatt/<name>` for a board-registered GATT table; see below. Built with `CONFIG_WANTED_VFS_BLE`. |
 | `wbus` | `drivers[]` | `/dev/wbus/` | The local message bus: named objects, method calls with one reply, and events, between wapps; see below. Built with `CONFIG_WANTED_VFS_WBUS`. |
 | `wifi` | `drivers[]` | `/dev/wifi/` | Wi-Fi station and access-point control; see below. Backed by ESP-IDF and NuttX; `-ENODEV` elsewhere. |
 | `ota` | `drivers[]` | `/dev/ota` | A/B firmware update. `/dev/ota` is the control/status node — `write` one command per call (`begin` / `commit` / `abort` / `confirm` / `rollback`), `read` drains a status snapshot (`active_slot`, `status`, `pending_slot`, `last_failed_slot`, `boot_attempts`, and `pending_digest` — the staged image's own build-time digest, the value `/proc/wanted`'s `digest` reports once it boots, so confirming an update compares like with like; the line is absent when nothing is staged or the platform stamps none); `/dev/ota/slot` is the write-only streaming image sink for the inactive slot. End every `begin`: `commit` makes the staged image bootable, `abort` discards it. A session left open holds the slot, and every later `begin` answers `-EBUSY` until the board reboots. `rollback` reverts a booted image and reboots the board; it does not end a streaming write. Backed by ESP-IDF (`esp_ota_ops`) and Linux (slot directories under a boot root); `-ENOSYS` on NuttX. |
@@ -1084,6 +1085,66 @@ a name, a chip name for `status`, the backing's operations (`configure`,
 `start`, `stop`, `sleep`, and optional `transmit` and `channel_active`), and its
 bands. The backing pushes each received frame with `LoraDevicePush` and never
 touches the queue or the account.
+
+### `/dev/ble/` — Bluetooth Low Energy
+
+`ble` exposes the device's BLE radio under `/dev/ble`. The `drivers[]` `options`
+string accepts comma-separated role clauses; an empty string exposes
+`/dev/ble/state` only. `gatt` is the only role the driver implements: `scan`,
+`beacon`, `central`, and `l2cap` fail launch with `ENOTSUP`, as does `gatt` in a
+build without `CONFIG_WANTED_BLE_GATT`. An unknown or repeated clause fails
+launch with `EINVAL`, and `gatt` without a board GATT table fails with `ENODEV`.
+Built with `CONFIG_WANTED_VFS_BLE`.
+
+```text
+/dev/ble/state         (r)   always
+/dev/ble/peer/state    (r)   gatt
+/dev/ble/peer/ctl      (w)   gatt
+/dev/ble/peer/bonds    (r)   gatt
+/dev/ble/gatt/<name>   (rw)  gatt, one file per registered characteristic
+```
+
+`/dev/ble/state` reports `controller` (`ready` or `absent`), `adv_sets`,
+`ext_scan`, `adv_dropped`, and `roles`. `peer/state`, `peer/ctl`, `peer/bonds`,
+and `state` have no exclusive owner. The first open of any `gatt/<name>` claims
+exclusive ownership of the GATT set; another wapp gets `EBUSY` until the owner
+closes all GATT descriptors. Closing the last GATT descriptor clears `VALUE` and
+`QUEUE` read stores while preserving received central writes. A wapp holds at
+most three of `state`, `peer/state`, and `peer/bonds` open at once; a fourth
+open returns `EMFILE`. Each open file keeps the text rendered at open.
+
+`peer/ctl` accepts one command per write (optional trailing `\n`):
+
+- `pair open [<seconds>]`: opens the pairing window for 120 s (default) or 10 to
+  600 s.
+- `pair close`: closes the window and disconnects an unbonded central.
+- `pair confirm` / `pair reject`: answers a waiting numeric comparison shown in
+  `peer/state` as `pairing=<code>`.
+- `forget <12 hex digits>` / `forget all`: deletes stored bonds and disconnects a
+  connected central whose bond is removed.
+
+Pairing uses LE Secure Connections with numeric comparison only. A central that
+pairs without authentication (Just Works) is disconnected, and the keys it
+stored are deleted.
+
+Each characteristic file under `/dev/ble/gatt/<name>` maps directly to its
+properties:
+
+- Reads return whole values written by a central (`WRITE` or `WRITE_NR`),
+  blocking when empty (`EAGAIN` when non-blocking, `EINVAL` without consuming if
+  the buffer is smaller than the value). The queue holds
+  `CONFIG_WANTED_BLE_GATT_RX_QUEUE` bytes and at most one value per 8 bytes of
+  it; when either limit is reached, the oldest values are dropped.
+- Writes send notifications or indications (choosing indications when both are
+  supported and subscribed), or set (`VALUE` mode) or enqueue (`QUEUE` mode)
+  values for `READ` characteristics. A `QUEUE` holds
+  `CONFIG_WANTED_BLE_GATT_TX_QUEUE` bytes and at most one value per 8 bytes of
+  it. Each central read removes one value; a long read (Read Blob) continues
+  that value.
+
+A board registers its GATT table, name prefix, and advertising interval before
+boot via `BleRegisterGatt()` (`src/include/vfs-ble.h`), and reads the current
+peer state without blocking via `BlePeerState()`.
 
 ### `wbus` — local message bus
 

@@ -23,6 +23,9 @@
 #include <vfs-drivers.h>
 #include <vfs.h>
 #include <wanted-autoconf.h>
+#ifdef CONFIG_WANTED_VFS_BLE
+#include <esp-ble.h>
+#endif
 #include <wanted.h>
 
 #define TAG "wanted"
@@ -99,6 +102,9 @@ void app_main(void) {
     /* A failed board init leaves its devices absent; the engine starts. */
     int boardRc = BoardInit();
     ESP_LOGI(TAG, "board: init -> rc=%d", boardRc);
+#ifdef CONFIG_WANTED_VFS_BLE
+    EspBleRegister();
+#endif
 
     size_t used = 0, total = 0;
     PlatformMemoryStats(&used, &total);
