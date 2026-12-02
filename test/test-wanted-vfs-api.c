@@ -249,7 +249,7 @@ TEST(wanted_vfs_api, InstallFailureWithoutErrnoIsEinval) {
 /* The core drivers are always resolvable; WantedListDrivers reports them so a
  * supervisor can read available capability off /proc/wanted. */
 TEST(wanted_vfs_api, ListDriversReportsCoreDrivers) {
-    char buf[128];
+    char buf[256];
     int n = WantedListDrivers(buf, sizeof(buf));
     TEST_ASSERT_GREATER_THAN_INT(0, n);
     TEST_ASSERT_NOT_NULL(strstr(buf, "wanted"));
