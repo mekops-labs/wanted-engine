@@ -548,7 +548,17 @@ static int nimbleBondDelete(void *ctx, const uint8_t addr[BLE_ADDR_LEN]) {
 
 static int nimbleBondDeleteAll(void *ctx) {
     (void)ctx;
-    return ble_store_clear() == 0 ? 0 : -EIO;
+    /* Delete per peer so ble_store_clear() does not wipe the local IRK. */
+    ble_addr_t peers[CONFIG_WANTED_BLE_MAX_BONDS];
+    int n = 0;
+    if (ble_store_util_bonded_peers(peers, &n, CONFIG_WANTED_BLE_MAX_BONDS) !=
+        0)
+        return -EIO;
+    for (int i = 0; i < n; i++) {
+        if (ble_store_util_delete_peer(&peers[i]) != 0)
+            return -EIO;
+    }
+    return 0;
 }
 
 static const ble_backing_ops_t nimbleOps = {
