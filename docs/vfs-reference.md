@@ -1129,11 +1129,15 @@ properties:
 
 - Reads return whole values written by a central (`WRITE` or `WRITE_NR`),
   blocking when empty (`EAGAIN` when non-blocking, `EINVAL` without consuming if
-  the buffer is smaller than the value).
+  the buffer is smaller than the value). The queue holds
+  `CONFIG_WANTED_BLE_GATT_RX_QUEUE` bytes and at most one value per 8 bytes of
+  it; when either limit is reached, the oldest values are dropped.
 - Writes send notifications or indications (choosing indications when both are
   supported and subscribed), or set (`VALUE` mode) or enqueue (`QUEUE` mode)
-  values for `READ` characteristics. Each central read removes one value; a long
-  read (Read Blob) continues that value.
+  values for `READ` characteristics. A `QUEUE` holds
+  `CONFIG_WANTED_BLE_GATT_TX_QUEUE` bytes and at most one value per 8 bytes of
+  it. Each central read removes one value; a long read (Read Blob) continues
+  that value.
 
 A board registers its GATT table, name prefix, and advertising interval before
 boot via `BleRegisterGatt()` (`src/include/vfs-ble.h`), and reads the current

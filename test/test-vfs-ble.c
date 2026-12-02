@@ -655,6 +655,26 @@ TEST(ble_gatt, RxQueueWholeValuesSmallBufAndOverflow) {
     VfsClose(wappA.vfs, fd);
 }
 
+TEST(ble_gatt, RxQueueBoundsValueCount) {
+    /* One value per 8 bytes of capacity; single bytes hit that bound first. */
+    const int cap = CONFIG_WANTED_BLE_GATT_RX_QUEUE / 8;
+    for (int i = 0; i < cap + 10; i++) {
+        uint8_t v = (uint8_t)i;
+        BleOnGattWrite(0, &v, 1);
+    }
+    char pstate[512];
+    readText(&wappA, "/dev/ble/peer/state", pstate, sizeof(pstate));
+    assertContains(pstate, "gatt.rx.rx_dropped=10\n");
+
+    int fd =
+        VfsOpen(wappA.vfs, "/dev/ble/gatt/rx", VFS_O_RDONLY | VFS_O_NONBLOCK);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    uint8_t v = 0;
+    TEST_ASSERT_EQUAL_INT(1, VfsRead(wappA.vfs, fd, &v, 1));
+    TEST_ASSERT_EQUAL_UINT8(10, v);
+    VfsClose(wappA.vfs, fd);
+}
+
 TEST(ble_gatt, NotifySecurityMtuAndSubscribeChecks) {
     int fdTx =
         VfsOpen(wappA.vfs, "/dev/ble/gatt/tx", VFS_O_WRONLY | VFS_O_NONBLOCK);
@@ -896,6 +916,7 @@ TEST(ble_gatt, ConfirmedIndicationSurvivesNextWriter) {
 
 TEST_GROUP_RUNNER(ble_gatt) {
     RUN_TEST_CASE(ble_gatt, RxQueueWholeValuesSmallBufAndOverflow);
+    RUN_TEST_CASE(ble_gatt, RxQueueBoundsValueCount);
     RUN_TEST_CASE(ble_gatt, BlockedNotifyRetriesWithoutTxEvent);
     RUN_TEST_CASE(ble_gatt, ConfirmedIndicationSurvivesNextWriter);
     RUN_TEST_CASE(ble_gatt, NotifySecurityMtuAndSubscribeChecks);

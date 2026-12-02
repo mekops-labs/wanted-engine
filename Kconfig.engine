@@ -599,6 +599,7 @@ config WANTED_BLE_GATT_RX_QUEUE
 	range 64 65536
 	help
 	  Capacity of each writable characteristic's incoming value queue.
+	  It holds at most one value per 8 bytes of capacity.
 
 config WANTED_BLE_GATT_TX_QUEUE
 	int "Bytes per GATT read transmit queue"
@@ -607,6 +608,7 @@ config WANTED_BLE_GATT_TX_QUEUE
 	range 64 65536
 	help
 	  Capacity of each QUEUE-mode readable characteristic's outgoing queue.
+	  It holds at most one value per 8 bytes of capacity.
 
 config WANTED_BLE_GATT_MAX_SVCS
 	int "Maximum registered GATT services"

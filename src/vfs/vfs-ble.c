@@ -43,6 +43,9 @@ static const char id[] = {'B', 'l', 'E', 'd'};
 #define BLE_ATT_TIMEOUT_MS 30000ULL
 #define BLE_TX_RETRY_MS 10ULL
 
+/* A queue holds at most byteCap / BLE_QUEUE_MIN_ITEM values. */
+#define BLE_QUEUE_MIN_ITEM 8U
+
 #define BLE_GRANT_SCAN (1U << 0)
 #define BLE_GRANT_GATT (1U << 1)
 #define BLE_GRANT_BEACON (1U << 2)
@@ -277,9 +280,12 @@ static int parseUint(const char *s, size_t len, uint32_t *out) {
 /* ── Byte-ring queues ────────────────────────────────────────────────────── */
 
 static int qInit(ble_byte_queue_t *q, size_t byteCap) {
+    size_t itemCap = byteCap / BLE_QUEUE_MIN_ITEM;
+    if (itemCap == 0)
+        itemCap = 1;
     memset(q, 0, sizeof(*q));
     q->bytes = WantedMalloc(byteCap);
-    q->lens = WantedMalloc(byteCap * sizeof(uint16_t));
+    q->lens = WantedMalloc(itemCap * sizeof(uint16_t));
     if (q->bytes == NULL || q->lens == NULL) {
         WantedFree(q->bytes);
         WantedFree(q->lens);
@@ -287,7 +293,7 @@ static int qInit(ble_byte_queue_t *q, size_t byteCap) {
         return -ENOMEM;
     }
     q->byteCap = byteCap;
-    q->itemCap = byteCap;
+    q->itemCap = itemCap;
     return 0;
 }
 
