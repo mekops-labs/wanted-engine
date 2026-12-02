@@ -1,6 +1,18 @@
 Changelog
 =========
 
+0.37.0 (2026-12-02)
+-------------------
+
+### Added
+
+- `/dev/ble` core VFS driver (`CONFIG_WANTED_VFS_BLE`) for peer pairing and
+  bond management, with `peer` and `gatt` grant options.
+- `CONFIG_WANTED_BLE_GATT` for board-registered 128-bit GATT services with
+  stream-backed RX/TX characteristics and queued long reads.
+- ESP-IDF NimBLE backing with LESC Numeric Comparison bonding, RPA allowlist
+  advertising, MTU/DLE negotiation, and `CONFIG_WANTED_BLE_HOST_PSRAM`.
+
 0.36.4 (2026-12-02)
 -------------------
 
