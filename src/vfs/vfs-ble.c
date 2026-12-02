@@ -41,6 +41,7 @@ static const char id[] = {'B', 'l', 'E', 'd'};
 #define BLE_WINDOW_MAX_S 600U
 #define BLE_PAIR_TIMEOUT_MS 30000ULL
 #define BLE_ATT_TIMEOUT_MS 30000ULL
+#define BLE_TX_RETRY_MS 10ULL
 
 #define BLE_GRANT_SCAN (1U << 0)
 #define BLE_GRANT_GATT (1U << 1)
@@ -1624,11 +1625,12 @@ static int sendNotify(vfs_driver_ctx_t d, const struct ble_fd_t *f,
         if (f->nonblock)
             return -EAGAIN;
 
+        /* A full buffer pool raises no event when another user frees it. */
         PlatformMutexLock(core.lock);
         waitAddLocked(d->ready);
         PlatformMutexUnlock(core.lock);
 
-        int wrc = waitEvent(d->ready, d->wakeFd, 0);
+        int wrc = waitEvent(d->ready, d->wakeFd, BLE_TX_RETRY_MS);
         if (wrc < 0)
             return wrc;
     }

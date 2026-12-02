@@ -833,6 +833,37 @@ TEST(ble_gatt, ValueQueueAndReadWriteModes) {
     VfsClose(wappA.vfs, fdRw);
 }
 
+TEST(ble_gatt, BlockedNotifyRetriesWithoutTxEvent) {
+    plat_ready_t *ready = PlatformReadyNew();
+    TEST_ASSERT_NOT_NULL(ready);
+    wappA.drv->SetReady(wappA.drv->ctx, ready);
+    int fd = VfsOpen(wappA.vfs, "/dev/ble/gatt/tx", VFS_O_WRONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    BleOnConnected(PEER_A);
+    BleOnMtu(247);
+    BleOnEncrypted(true, PEER_A);
+    BleOnSubscribe(1, true, false);
+
+    /* No buffer and no NOTIFY_TX event: the writer must retry on its own. */
+    fake.notifyRc = -EAGAIN;
+    ind_thread_arg_t arg = {&wappA, fd, 0};
+    pthread_t th;
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&th, NULL, indWriteThread, &arg));
+    for (int i = 0; i < 2000 && fake.notifyCalls < 3; i++)
+        usleep(1000);
+    int calls = fake.notifyCalls;
+    fake.notifyRc = 0;
+    if (calls < 3)
+        BleOnTxAvailable();
+    pthread_join(th, NULL);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(3, calls);
+    TEST_ASSERT_EQUAL_INT(4, arg.rc);
+
+    VfsClose(wappA.vfs, fd);
+    wappA.drv->SetReady(wappA.drv->ctx, NULL);
+    PlatformReadyFree(ready);
+}
+
 static int raceFd;
 static int raceRc;
 
@@ -865,6 +896,7 @@ TEST(ble_gatt, ConfirmedIndicationSurvivesNextWriter) {
 
 TEST_GROUP_RUNNER(ble_gatt) {
     RUN_TEST_CASE(ble_gatt, RxQueueWholeValuesSmallBufAndOverflow);
+    RUN_TEST_CASE(ble_gatt, BlockedNotifyRetriesWithoutTxEvent);
     RUN_TEST_CASE(ble_gatt, ConfirmedIndicationSurvivesNextWriter);
     RUN_TEST_CASE(ble_gatt, NotifySecurityMtuAndSubscribeChecks);
     RUN_TEST_CASE(ble_gatt, IndicateConfirmationTimeoutAndBothPreference);
