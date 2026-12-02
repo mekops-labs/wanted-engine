@@ -250,6 +250,58 @@ config WANTED_VFS_LORA
 	  with a backing and its bands; the core enforces the bands and the
 	  duty cycle.
 
+config WANTED_VFS_BLE
+	bool "ble — Bluetooth Low Energy"
+	default n
+	help
+	  /dev/ble: standard BLE roles behind one grant (scan, gatt, beacon,
+	  central, l2cap). The engine owns the host stack on every platform;
+	  the board registers any GATT table and L2CAP channels.
+
+config WANTED_BLE_SCAN
+	bool "ble observer (advertising scan)"
+	depends on WANTED_VFS_BLE
+	default n
+	help
+	  Exposes /dev/ble/{ctl,adv} for passive and active advertising scans.
+
+config WANTED_BLE_GATT
+	bool "ble peripheral (GATT server and pairing)"
+	depends on WANTED_VFS_BLE
+	default y
+	help
+	  Exposes /dev/ble/peer/{state,ctl,bonds} and /dev/ble/gatt/<name>
+	  for the board-registered GATT table.
+
+config WANTED_BLE_BEACON
+	bool "ble broadcaster (non-connectable beacon)"
+	depends on WANTED_VFS_BLE
+	default n
+	help
+	  Exposes /dev/ble/beacon/{data,ctl} for non-connectable advertising.
+
+config WANTED_BLE_L2CAP
+	bool "ble L2CAP connection-oriented channels"
+	depends on WANTED_VFS_BLE
+	default n
+	help
+	  Exposes /dev/ble/l2cap/<name> for board-registered L2CAP channels.
+
+config WANTED_BLE_CENTRAL
+	bool "ble central (GATT client and outgoing connections)"
+	depends on WANTED_VFS_BLE
+	default n
+	help
+	  Exposes /dev/ble/central/{ctl,state,gatt/} for outgoing connections.
+
+config WANTED_BLE_HOST_PSRAM
+	bool "Place BLE host stack allocations in external RAM"
+	depends on WANTED_VFS_BLE
+	default n
+	help
+	  Selects external RAM allocation for the BLE host stack where the
+	  platform supports it.
+
 config WANTED_VFS_OTA
 	bool "ota — A/B firmware update"
 	default y
@@ -531,6 +583,78 @@ config WANTED_LORA_QUEUE_LEN
 	range 2 64
 	help
 	  Each frame takes about 280 bytes. A full queue drops its oldest frame.
+
+config WANTED_BLE_ADV_QUEUE
+	int "Advertising scan reports queued"
+	depends on WANTED_VFS_BLE
+	default 16
+	range 2 128
+	help
+	  Maximum buffered advertising reports before the oldest is dropped.
+
+config WANTED_BLE_GATT_RX_QUEUE
+	int "Bytes per GATT write receive queue"
+	depends on WANTED_VFS_BLE
+	default 2048
+	range 64 65536
+	help
+	  Capacity of each writable characteristic's incoming value queue.
+
+config WANTED_BLE_GATT_TX_QUEUE
+	int "Bytes per GATT read transmit queue"
+	depends on WANTED_VFS_BLE
+	default 2048
+	range 64 65536
+	help
+	  Capacity of each QUEUE-mode readable characteristic's outgoing queue.
+
+config WANTED_BLE_GATT_MAX_SVCS
+	int "Maximum registered GATT services"
+	depends on WANTED_VFS_BLE
+	default 4
+	range 1 16
+	help
+	  Bounds the board-registered GATT service table.
+
+config WANTED_BLE_GATT_MAX_CHRS
+	int "Maximum registered GATT characteristics"
+	depends on WANTED_VFS_BLE
+	default 8
+	range 1 32
+	help
+	  Bounds total characteristics across all registered GATT services.
+
+config WANTED_BLE_MAX_BONDS
+	int "Maximum stored BLE peer bonds"
+	depends on WANTED_VFS_BLE
+	default 3
+	range 1 16
+	help
+	  Maximum bonded centrals persisted by the BLE backing.
+
+config WANTED_BLE_PREFERRED_MTU
+	int "Preferred BLE ATT MTU (bytes)"
+	depends on WANTED_VFS_BLE
+	default 247
+	range 23 517
+	help
+	  ATT MTU negotiated with connected peers.
+
+config WANTED_BLE_MAX_CONNECTIONS
+	int "Maximum concurrent BLE connections"
+	depends on WANTED_VFS_BLE
+	default 1
+	range 1 2
+	help
+	  Controller connection slots; 2 allows peer and central roles together.
+
+config WANTED_BLE_CENTRAL_NOTIFY_QUEUE
+	int "Notifications queued per central characteristic"
+	depends on WANTED_BLE_CENTRAL
+	default 16
+	range 2 128
+	help
+	  Maximum buffered notifications or indications per open notify file.
 
 config WANTED_OTA_SLOT_ROOT
 	string "OTA slot directory (host backings)"

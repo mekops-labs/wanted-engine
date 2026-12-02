@@ -16,6 +16,9 @@
 
 #include <board.h>
 #include <platform.h>
+#ifdef CONFIG_WANTED_VFS_BLE
+#include <vfs-ble.h>
+#endif
 #include <vfs-led.h>
 #include <vfs-power.h>
 #include <vfs.h>
@@ -296,6 +299,9 @@ void PlatformWappLoop(void) {
         BoardHeartbeat();
 #ifdef CONFIG_WANTED_VFS_LED
         LedTick();
+#endif
+#ifdef CONFIG_WANTED_VFS_BLE
+        BleTick();
 #endif
 
         pthread_mutex_lock(&state_mtx);

@@ -1,0 +1,152 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define BLE_NAME_MAX 15
+#define BLE_PREFIX_MAX 20
+#define BLE_GATT_MAX_LEN 512
+#define BLE_ADDR_LEN 6
+#define BLE_ADV_INTERVAL_MIN_MS 20
+#define BLE_ADV_INTERVAL_MAX_MS 10240
+
+#define BLE_CHR_READ (1U << 0)
+#define BLE_CHR_WRITE (1U << 1)
+#define BLE_CHR_WRITE_NR (1U << 2)
+#define BLE_CHR_NOTIFY (1U << 3)
+#define BLE_CHR_INDICATE (1U << 4)
+#define BLE_CHR_ALL_PROPS                                                      \
+    (BLE_CHR_READ | BLE_CHR_WRITE | BLE_CHR_WRITE_NR | BLE_CHR_NOTIFY |        \
+     BLE_CHR_INDICATE)
+
+/* 16-bit UUID or 128-bit UUID in canonical RFC 4122 big-endian byte order. */
+typedef struct wanted_ble_uuid_t {
+    bool is128;
+    uint16_t u16;
+    uint8_t u128[16];
+} wanted_ble_uuid_t;
+
+typedef enum {
+    BLE_SEC_OPEN = 0,
+    BLE_SEC_ENCRYPTED,
+    BLE_SEC_BONDED,
+} ble_sec_t;
+
+typedef enum {
+    BLE_READ_VALUE = 0,
+    BLE_READ_QUEUE,
+} ble_read_mode_t;
+
+typedef enum {
+    BLE_PEER_OFF = 0,
+    BLE_PEER_IDLE,
+    BLE_PEER_ADVERTISING,
+    BLE_PEER_CONNECTED,
+    BLE_PEER_BONDED,
+} ble_peer_state_t;
+
+typedef struct ble_gatt_chr_t {
+    const char *name; /* [A-Za-z0-9_-], at most BLE_NAME_MAX */
+    wanted_ble_uuid_t uuid;
+    uint8_t props; /* bitmask of BLE_CHR_* */
+    ble_sec_t security;
+    ble_read_mode_t readMode; /* BLE_READ_VALUE or BLE_READ_QUEUE */
+    uint16_t maxLen;          /* 1..BLE_GATT_MAX_LEN */
+} ble_gatt_chr_t;
+
+typedef struct ble_gatt_svc_t {
+    wanted_ble_uuid_t uuid;
+    const ble_gatt_chr_t *chrs;
+    uint8_t chrCount;
+} ble_gatt_svc_t;
+
+typedef struct ble_gatt_table_t {
+    const ble_gatt_svc_t *svcs;
+    uint8_t svcCount;
+    const char *namePrefix; /* at most BLE_PREFIX_MAX */
+    uint16_t advIntervalMs; /* BLE_ADV_INTERVAL_MIN_MS..MAX_MS */
+} ble_gatt_table_t;
+
+/* Identity address in big-endian display order (addr[0] is MSB). */
+typedef struct ble_bond_t {
+    uint8_t addr[BLE_ADDR_LEN];
+    uint64_t lastSeen; /* UTC seconds, or 0 if unknown */
+} ble_bond_t;
+
+typedef struct ble_addr_filter_t {
+    bool enabled;
+    uint8_t addr[BLE_ADDR_LEN];
+} ble_addr_filter_t;
+
+typedef struct ble_adv_cfg_t {
+    bool privAddr;
+    bool withName;
+    bool filterAccept;
+    uint16_t intervalMs;
+    const char *namePrefix;
+    wanted_ble_uuid_t primarySvcUuid;
+    bool hasPrimarySvc;
+} ble_adv_cfg_t;
+
+/* Backing operations; optional role callbacks stay NULL when unbuilt. */
+typedef struct ble_backing_ops_t {
+    int (*init)(void *ctx);
+    int (*peer_adv_start)(void *ctx, const ble_adv_cfg_t *cfg);
+    int (*peer_adv_stop)(void *ctx);
+    int (*disconnect)(void *ctx);
+    int (*gatt_register)(void *ctx, const ble_gatt_table_t *table);
+    int (*notify)(void *ctx, uint16_t chrIdx, const uint8_t *data, size_t len);
+    int (*indicate)(void *ctx, uint16_t chrIdx, const uint8_t *data,
+                    size_t len);
+    int (*pair_reply)(void *ctx, bool confirm);
+    int (*bond_list)(void *ctx, ble_bond_t *out, size_t cap, size_t *count);
+    int (*bond_delete)(void *ctx, const uint8_t addr[BLE_ADDR_LEN]);
+    int (*bond_delete_all)(void *ctx);
+
+    int (*scan_start)(void *ctx, bool active, const ble_addr_filter_t *filter);
+    int (*scan_stop)(void *ctx);
+    int (*beacon_set)(void *ctx, const uint8_t *data, size_t len);
+    int (*beacon_interval)(void *ctx, uint16_t ms);
+    int (*beacon_start)(void *ctx);
+    int (*beacon_stop)(void *ctx);
+    uint8_t (*adv_sets)(void *ctx);
+    bool (*ext_scan)(void *ctx);
+} ble_backing_ops_t;
+
+/* Register the board's GATT table before BleBoot(). Logs fault on error. */
+int BleRegisterGatt(const ble_gatt_table_t *table);
+
+/* Register the platform BLE backing before BleBoot(). */
+int BleRegisterBacking(const ble_backing_ops_t *ops, void *ctx);
+
+/* Start the registered backing at boot. */
+int BleBoot(void);
+
+/* Advance pairing window, comparison, and ATT timers. */
+void BleTick(void);
+
+/* Non-blocking peer state snapshot for board consumers. */
+ble_peer_state_t BlePeerState(void);
+
+/* Non-blocking pairing window check for backing repeat-pairing policy. */
+bool BlePeerWindowOpen(void);
+
+/* Drop all registered state and buffers. Valid only with no open BLE driver. */
+void BleReset(void);
+
+/* Backing-to-core event callbacks (safe from the host stack task). */
+void BleOnControllerReady(bool ready, uint8_t advSets, bool extScan);
+void BleOnConnected(const uint8_t peerAddr[BLE_ADDR_LEN]);
+void BleOnDisconnected(void);
+void BleOnEncrypted(bool bonded, const uint8_t idAddr[BLE_ADDR_LEN]);
+void BleOnMtu(uint16_t mtu);
+void BleOnSubscribe(uint16_t chrIdx, bool notify, bool indicate);
+void BleOnPairConfirm(uint32_t passkey);
+void BleOnPairResult(bool ok, bool bonded, const uint8_t idAddr[BLE_ADDR_LEN]);
+void BleOnGattWrite(uint16_t chrIdx, const uint8_t *data, size_t len);
+int BleOnGattRead(uint16_t chrIdx, uint8_t *buf, size_t *len);
+void BleOnIndicateDone(uint16_t chrIdx, int status);
+void BleOnTxAvailable(void);
