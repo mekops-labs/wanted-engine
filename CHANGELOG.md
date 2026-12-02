@@ -1,6 +1,17 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Fixed
+
+- With flash auto-suspend, an ESP-IDF flash erase holds the other core until
+  it ends, so reads there no longer stall it until the task watchdog fires.
+- ESP-IDF flash ranges are erased sector by sector, not in 64 KiB blocks.
+- An ESP-IDF firmware update erases the slot a sector at a time, pausing at
+  least as long as each erase, and logs the sector count and timings.
+
 0.36.3 (2026-12-01)
 -------------------
 

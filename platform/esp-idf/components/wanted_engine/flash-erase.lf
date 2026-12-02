@@ -1,0 +1,5 @@
+# The erase hold wraps the flash chip driver, which may run with the cache off.
+[mapping:wanted_flash_erase]
+archive: libwanted_engine.a
+entries:
+    flash-erase (noflash)

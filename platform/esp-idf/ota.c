@@ -22,6 +22,7 @@
 #include "spi_flash_mmap.h"
 
 #include <platform.h>
+#include <wanted_log.h>
 #include <wapp-burst.h>
 
 /* Must clear the empirical ~5 s supervisor load with headroom, but not leave
@@ -314,23 +315,39 @@ typedef struct {
     int rc;
 } beginJob_t;
 
-/* The slot is erased in pieces of this size, with a yield between them. */
-#define OTA_ERASE_CHUNK (64 * 1024)
+/* The slot is erased a sector at a time: each erase holds both cores (see
+ * flash-erase.c), and a gap at least as long as the erase gives them back. */
+#define OTA_ERASE_CHUNK SPI_FLASH_SEC_SIZE
+#define OTA_ERASE_GAP_MIN_MS 20
 
 /* Erase `from` up to the slot's end, one chunk at a time. */
 static esp_err_t eraseSlotFrom(const esp_partition_t *slot, size_t from) {
     size_t off = from;
+    unsigned sectors = 0;
+    int64_t t0 = esp_timer_get_time();
+    int64_t longest = 0;
 
     while (off < slot->size) {
         size_t n = OTA_ERASE_CHUNK - (off % OTA_ERASE_CHUNK);
         if (n > slot->size - off)
             n = slot->size - off;
+        int64_t start = esp_timer_get_time();
         esp_err_t err = esp_partition_erase_range(slot, off, n);
         if (err != ESP_OK)
             return err;
+        int64_t ms = (esp_timer_get_time() - start) / 1000;
+        if (ms > longest)
+            longest = ms;
         off += n;
-        vTaskDelay(1);
+        sectors++;
+        int64_t gap = ms > OTA_ERASE_GAP_MIN_MS ? ms : OTA_ERASE_GAP_MIN_MS;
+        /* Rounded up, plus one: a delay can end up to a tick early. */
+        int64_t ticks = (gap + portTICK_PERIOD_MS - 1) / portTICK_PERIOD_MS;
+        vTaskDelay((TickType_t)ticks + 1);
     }
+    LOG_ERROR("ota: erased %u sectors in %lld ms, longest %lld ms", sectors,
+              (long long)((esp_timer_get_time() - t0) / 1000),
+              (long long)longest);
     return ESP_OK;
 }
 
