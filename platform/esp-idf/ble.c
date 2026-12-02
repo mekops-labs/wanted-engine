@@ -34,6 +34,7 @@ void ble_store_config_init(void);
 
 #define TAG "esp-ble"
 
+#ifdef CONFIG_WANTED_BLE_GATT
 static struct ble_gatt_svc_def gattSvcs[CONFIG_WANTED_BLE_GATT_MAX_SVCS + 1];
 static struct ble_gatt_chr_def gattChrs[CONFIG_WANTED_BLE_GATT_MAX_SVCS]
                                        [CONFIG_WANTED_BLE_GATT_MAX_CHRS + 1];
@@ -54,10 +55,12 @@ static int readChr = -1;
 static uint16_t readConn = BLE_HS_CONN_HANDLE_NONE;
 
 static uint16_t connHandle = BLE_HS_CONN_HANDLE_NONE;
-static uint8_t ownAddrType;
 static uint8_t idAddrCache[BLE_ADDR_LEN];
 static bool hasIdAddr;
 static bool pairingActive;
+#endif
+
+static uint8_t ownAddrType;
 
 /* ── Address & UUID conversion ───────────────────────────────────────────── */
 
@@ -67,6 +70,7 @@ static void addrToCore(const uint8_t nim[BLE_ADDR_LEN],
         core[i] = nim[BLE_ADDR_LEN - 1 - i];
 }
 
+#ifdef CONFIG_WANTED_BLE_GATT
 static const ble_uuid_t *toNimbleUuid(const wanted_ble_uuid_t *src,
                                       ble_uuid_any_t *dst) {
     if (!src->is128) {
@@ -259,6 +263,8 @@ static int onGapEvent(struct ble_gap_event *event, void *arg) {
     }
 }
 
+#endif
+
 static void onSync(void) {
     if (ble_hs_util_ensure_addr(0) != 0) {
         ESP_LOGE(TAG, "no BLE identity address");
@@ -270,20 +276,24 @@ static void onSync(void) {
         BleOnControllerReady(false, 0, false);
         return;
     }
+#ifdef CONFIG_WANTED_BLE_GATT
     uint8_t idRaw[BLE_ADDR_LEN];
     if (ble_hs_id_copy_addr(BLE_ADDR_PUBLIC, idRaw, NULL) == 0 ||
         ble_hs_id_copy_addr(BLE_ADDR_RANDOM, idRaw, NULL) == 0) {
         addrToCore(idRaw, idAddrCache);
         hasIdAddr = true;
     }
+#endif
     BleOnControllerReady(true, 1, false);
 }
 
 static void onReset(int reason) {
     ESP_LOGW(TAG, "host reset: reason=%d", reason);
+#ifdef CONFIG_WANTED_BLE_GATT
     connHandle = BLE_HS_CONN_HANDLE_NONE;
     pairingActive = false;
     readChr = -1;
+#endif
     BleOnControllerReady(false, 0, false);
 }
 
@@ -302,6 +312,7 @@ static void hostTask(void *arg) {
 
 /* ── Backing operations ──────────────────────────────────────────────────── */
 
+#ifdef CONFIG_WANTED_BLE_GATT
 static ble_gatt_chr_flags chrFlags(uint8_t props, ble_sec_t sec) {
     ble_gatt_chr_flags f = 0;
     if (props & BLE_CHR_READ) {
@@ -355,6 +366,7 @@ static int nimbleGattRegister(void *ctx, const ble_gatt_table_t *table) {
     gattBuilt = true;
     return 0;
 }
+#endif
 
 static int nimbleInit(void *ctx) {
     (void)ctx;
@@ -390,6 +402,7 @@ static int nimbleInit(void *ctx) {
         BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_store_config_init();
 
+#ifdef CONFIG_WANTED_BLE_GATT
     ble_att_set_preferred_mtu(CONFIG_WANTED_BLE_PREFERRED_MTU);
     ble_svc_gap_init();
     ble_svc_gatt_init();
@@ -406,11 +419,13 @@ static int nimbleInit(void *ctx) {
             return -EINVAL;
         }
     }
+#endif
 
     nimble_port_freertos_init(hostTask);
     return 0;
 }
 
+#ifdef CONFIG_WANTED_BLE_GATT
 static int nimblePeerAdvStart(void *ctx, const ble_adv_cfg_t *cfg) {
     (void)ctx;
     struct ble_hs_adv_fields fields;
@@ -542,6 +557,7 @@ static int nimblePairReply(void *ctx, bool confirm) {
     int rc = ble_sm_inject_io(connHandle, &pkey);
     return rc == 0 ? 0 : -EIO;
 }
+#endif
 
 static int nimbleBondList(void *ctx, ble_bond_t *out, size_t cap,
                           size_t *count) {
@@ -594,6 +610,7 @@ static int nimbleBondDeleteAll(void *ctx) {
 
 static const ble_backing_ops_t nimbleOps = {
     .init = nimbleInit,
+#ifdef CONFIG_WANTED_BLE_GATT
     .peer_adv_start = nimblePeerAdvStart,
     .peer_adv_stop = nimblePeerAdvStop,
     .disconnect = nimbleDisconnect,
@@ -601,6 +618,7 @@ static const ble_backing_ops_t nimbleOps = {
     .notify = nimbleNotify,
     .indicate = nimbleIndicate,
     .pair_reply = nimblePairReply,
+#endif
     .bond_list = nimbleBondList,
     .bond_delete = nimbleBondDelete,
     .bond_delete_all = nimbleBondDeleteAll,

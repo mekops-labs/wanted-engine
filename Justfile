@@ -225,6 +225,7 @@ build:
                     echo 'CONFIG_BT_NIMBLE_GATT_SERVER=y'
                 else
                     echo '# CONFIG_BT_NIMBLE_ROLE_PERIPHERAL is not set'
+                    echo '# CONFIG_BT_NIMBLE_GATT_SERVER is not set'
                 fi
                 if grep -qx 'CONFIG_WANTED_BLE_SCAN=y' "$ble_cfg"; then
                     echo 'CONFIG_BT_NIMBLE_ROLE_OBSERVER=y'
