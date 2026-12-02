@@ -12,6 +12,11 @@ Unreleased
 - An ESP-IDF firmware update erases the slot a sector at a time, pausing at
   least as long as each erase, and logs the sector count and timings.
 
+### Changed
+
+- The bundled Sheriff is v0.19.4. Deployed wapps keep running while a
+  firmware install downloads.
+
 0.36.3 (2026-12-01)
 -------------------
 
