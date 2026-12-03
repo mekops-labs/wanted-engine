@@ -1123,9 +1123,11 @@ holds at most three open snapshot text files at once; a fourth open returns
 
 #### Observer (`scan`) role
 
-Opening `/dev/ble/ctl` or `/dev/ble/adv` claims the `scan` role and allocates a
-ring of `CONFIG_WANTED_BLE_ADV_QUEUE` entries (default 16). Closing the last
-`scan` descriptor stops scanning, frees the ring, and drops unread reports.
+Launching a wapp with the `scan` clause allocates a ring of
+`CONFIG_WANTED_BLE_ADV_QUEUE` entries (default 16) of up to 1650 bytes each. The
+ring is freed when no launched wapp holds the clause. Opening `/dev/ble/ctl` or
+`/dev/ble/adv` claims the `scan` role. Closing the last `scan` descriptor stops
+scanning and drops unread reports.
 
 - `/dev/ble/ctl` accepts `scan start [active] [addr=<12 hex digits>]` and
   `scan stop`, with an optional trailing `\n`. Starting while scanning stops the
@@ -1201,7 +1203,10 @@ and peer roles concurrently.
   - `cmd` issues ATT Write Command payloads up to `mtu - 3` bytes (`EMSGSIZE`
     over limit; `EAGAIN` when non-blocking and stack buffers are full).
   - Opening `notify` enables CCCD indications if offered, else notifications, and
-    blocks until confirmed (`EBUSY` on second open). Closing disables the CCCD.
+    blocks until confirmed (`EBUSY` on second open). At most
+    `CONFIG_WANTED_BLE_CENTRAL_NOTIFY_FILES` (default 4) `notify` files are open
+    at once. One more open returns `EMFILE`. Launching a wapp with the `central`
+    clause allocates their queues. Closing disables the CCCD.
     Reads return one queued payload (`EAGAIN` when non-blocking and empty). The
     per-file ring holds `CONFIG_WANTED_BLE_CENTRAL_NOTIFY_QUEUE` values
     (default 16); overflow drops the oldest item and increments

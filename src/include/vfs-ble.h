@@ -173,6 +173,7 @@ typedef struct ble_backing_ops_t {
     int (*central_pair)(void *ctx);
     int (*central_pair_reply)(void *ctx, bool confirm);
     int (*central_passkey)(void *ctx, uint32_t passkey);
+    int (*central_pair_cancel)(void *ctx); /* abandon the waiting prompt */
 } ble_backing_ops_t;
 
 /* Register the board's GATT table before BleBoot(). Logs fault on error. */

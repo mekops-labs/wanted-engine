@@ -645,6 +645,15 @@ config WANTED_BLE_CENTRAL_NOTIFY_QUEUE
 	help
 	  Maximum queued notifications or indications per open notify file.
 
+config WANTED_BLE_CENTRAL_NOTIFY_FILES
+	int "BLE central notify files open at once"
+	depends on WANTED_VFS_BLE
+	default 4
+	range 1 8
+	help
+	  Notify queues allocated when a wapp is granted the central role.
+	  Each holds WANTED_BLE_CENTRAL_NOTIFY_QUEUE values of up to 512 bytes.
+
 config WANTED_OTA_SLOT_ROOT
 	string "OTA slot directory (host backings)"
 	depends on WANTED_VFS_OTA
