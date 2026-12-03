@@ -194,7 +194,7 @@ Beyond the fixed namespace above, a wapp sees whatever its launch config grants 
 | `power` | `drivers[]` | `/dev/power/<name>/` | The power-mode ladder: a wapp declares which of five modes it uses and when to enter them, the engine runs the timers and the two-phase transitions, and the board supplies the hooks and the safety limits; see below. Built with `CONFIG_WANTED_VFS_POWER`. |
 | `haptic` | `drivers[]` | `/dev/haptic/<name>/` | Vibration motors: named effects and timed pulses, one subtree per granted motor; see below. Pin motors are backed by ESP-IDF (GPIO) and by a state-only backing on Linux. Built with `CONFIG_WANTED_VFS_HAPTIC`. |
 | `rtc` | `drivers[]` | `/dev/rtc/<name>/` | A wall-clock device: `time`, `status` and `source`; see below. The device named `main` is the engine's system clock. Built with `CONFIG_WANTED_VFS_RTC`. |
-| `ble` | `drivers[]` | `/dev/ble/` | Bluetooth Low Energy radio: `state`, `peer/`, and `gatt/<name>` for a board-registered GATT table; see below. Built with `CONFIG_WANTED_VFS_BLE`. |
+| `ble` | `drivers[]` | `/dev/ble/` | Bluetooth Low Energy radio: `state`, `ctl`/`adv` (`scan`), `peer/` and `gatt/<name>` (`gatt`), and `central/` (`central`); see below. Built with `CONFIG_WANTED_VFS_BLE`. |
 | `wbus` | `drivers[]` | `/dev/wbus/` | The local message bus: named objects, method calls with one reply, and events, between wapps; see below. Built with `CONFIG_WANTED_VFS_WBUS`. |
 | `wifi` | `drivers[]` | `/dev/wifi/` | Wi-Fi station and access-point control; see below. Backed by ESP-IDF and NuttX; `-ENODEV` elsewhere. |
 | `ota` | `drivers[]` | `/dev/ota` | A/B firmware update. `/dev/ota` is the control/status node — `write` one command per call (`begin` / `commit` / `abort` / `confirm` / `rollback`), `read` drains a status snapshot (`active_slot`, `status`, `pending_slot`, `last_failed_slot`, `boot_attempts`, and `pending_digest` — the staged image's own build-time digest, the value `/proc/wanted`'s `digest` reports once it boots, so confirming an update compares like with like; the line is absent when nothing is staged or the platform stamps none); `/dev/ota/slot` is the write-only streaming image sink for the inactive slot. End every `begin`: `commit` makes the staged image bootable, `abort` discards it. A session left open holds the slot, and every later `begin` answers `-EBUSY` until the board reboots. `rollback` reverts a booted image and reboots the board; it does not end a streaming write. Backed by ESP-IDF (`esp_ota_ops`) and Linux (slot directories under a boot root); `-ENOSYS` on NuttX. |
@@ -1089,29 +1089,57 @@ touches the queue or the account.
 ### `/dev/ble/` — Bluetooth Low Energy
 
 `ble` exposes the device's BLE radio under `/dev/ble`. The `drivers[]` `options`
-string accepts comma-separated role clauses; an empty string exposes
-`/dev/ble/state` only. `gatt` is the only role the driver implements: `scan`,
-`beacon`, `central`, and `l2cap` fail launch with `ENOTSUP`, as does `gatt` in a
-build without `CONFIG_WANTED_BLE_GATT`. An unknown or repeated clause fails
-launch with `EINVAL`, and `gatt` without a board GATT table fails with `ENODEV`.
-Built with `CONFIG_WANTED_VFS_BLE`.
+string accepts comma-separated role clauses. An empty string exposes
+`/dev/ble/state` only. Built with `CONFIG_WANTED_VFS_BLE`, the driver implements
+`scan` (`CONFIG_WANTED_BLE_SCAN`), `gatt` (`CONFIG_WANTED_BLE_GATT`), and
+`central` (`CONFIG_WANTED_BLE_CENTRAL`). `beacon` and `l2cap`, and any role
+disabled at build time, fail launch with `ENOTSUP`. An unknown or repeated
+clause fails launch with `EINVAL`, and `gatt` without a board GATT table fails
+with `ENODEV`.
 
 ```text
-/dev/ble/state         (r)   always
-/dev/ble/peer/state    (r)   gatt
-/dev/ble/peer/ctl      (w)   gatt
-/dev/ble/peer/bonds    (r)   gatt
-/dev/ble/gatt/<name>   (rw)  gatt, one file per registered characteristic
+/dev/ble/state                            (r)   always
+/dev/ble/ctl                              (w)   scan
+/dev/ble/adv                              (r)   scan
+/dev/ble/peer/state                       (r)   gatt
+/dev/ble/peer/ctl                         (w)   gatt
+/dev/ble/peer/bonds                       (r)   gatt
+/dev/ble/gatt/<name>                      (rw)  gatt, one file per registered characteristic
+/dev/ble/central/ctl                      (w)   central
+/dev/ble/central/state                    (r)   central
+/dev/ble/central/gatt/<svc>/<chr>/props   (r)   central, while connected and ready
+/dev/ble/central/gatt/<svc>/<chr>/value   (rw)  central, read/write properties
+/dev/ble/central/gatt/<svc>/<chr>/cmd     (w)   central, write_nr property
+/dev/ble/central/gatt/<svc>/<chr>/notify  (r)   central, notify/indicate properties
 ```
 
 `/dev/ble/state` reports `controller` (`ready` or `absent`), `adv_sets`,
 `ext_scan`, `adv_dropped`, and `roles`. `peer/state`, `peer/ctl`, `peer/bonds`,
-and `state` have no exclusive owner. The first open of any `gatt/<name>` claims
-exclusive ownership of the GATT set; another wapp gets `EBUSY` until the owner
-closes all GATT descriptors. Closing the last GATT descriptor clears `VALUE` and
-`QUEUE` read stores while preserving received central writes. A wapp holds at
-most three of `state`, `peer/state`, and `peer/bonds` open at once; a fourth
-open returns `EMFILE`. Each open file keeps the text rendered at open.
+and `/dev/ble/state` have no exclusive owner. At most one wapp owns each of
+`scan`, `gatt`, and `central` at a time. A second wapp that opens a held role
+receives `EBUSY` until the owner closes every descriptor of that role. A wapp
+holds at most three open snapshot text files at once; a fourth open returns
+`EMFILE`. Each open snapshot file keeps the text rendered at open.
+
+#### Observer (`scan`) role
+
+Opening `/dev/ble/ctl` or `/dev/ble/adv` claims the `scan` role and allocates a
+ring of `CONFIG_WANTED_BLE_ADV_QUEUE` entries (default 16). Closing the last
+`scan` descriptor stops scanning, frees the ring, and drops unread reports.
+
+- `/dev/ble/ctl` accepts `scan start [active] [addr=<12 hex digits>]` and
+  `scan stop`, with an optional trailing `\n`. Starting while scanning stops the
+  active scan first and leaves queued reports in `/dev/ble/adv`. Starting while
+  the controller is absent returns `EIO`.
+- Each read of `/dev/ble/adv` returns one queued report formatted as
+  `t=<ms> addr=<12 hex> type=public|random rssi=<dbm> kind=<kind> data=<hex>\n`,
+  where `kind` is `ind`, `nonconn`, `scan_ind`, `direct`, `rsp`, or `ext`.
+  Extended advertising reassembles up to 1650 bytes on targets with extended
+  scanning. Reading into a buffer smaller than the line returns `EINVAL` and
+  drops nothing. Queue overflow or truncated extended packets increment
+  `adv_dropped` in `/dev/ble/state`.
+
+#### Peripheral (`gatt`) role
 
 `peer/ctl` accepts one command per write (optional trailing `\n`):
 
@@ -1141,6 +1169,47 @@ properties:
   `CONFIG_WANTED_BLE_GATT_TX_QUEUE` bytes and at most one value per 8 bytes of
   it. Each central read removes one value; a long read (Read Blob) continues
   that value.
+
+#### Central (`central`) role
+
+Opening any node under `/dev/ble/central/` claims the `central` role. Closing the
+last descriptor disconnects any active central link. On builds with
+`CONFIG_WANTED_BLE_MAX_CONNECTIONS=1` (default), `connect` returns `EBUSY` while
+a peripheral connection is active, and peripheral advertising pauses while the
+central link is active. Set `CONFIG_WANTED_BLE_MAX_CONNECTIONS=2` to run central
+and peer roles concurrently.
+
+- `/dev/ble/central/ctl` accepts `connect <12 hex> public|random [<seconds>]`
+  (1 to 60 s, default 10 s), `disconnect`, `pair`, `pair confirm`, `pair reject`,
+  and `passkey <6 digits>`. `connect` blocks until MTU exchange and primary
+  service, characteristic, and CCCD discovery complete (`EAGAIN` on non-blocking
+  descriptors, `ETIMEDOUT` on connect timeout, `EIO` on discovery failure,
+  `EISCONN` while already connected).
+- `/dev/ble/central/state` reports `state` (`idle`, `connecting`, `discovering`,
+  or `ready`), `addr`, `addr_type`, `mtu` (when ready), `security` (`none`,
+  `encrypted`, `authenticated`, or `lesc`), active `pairing` prompt
+  (`compare <code>` or `passkey`), `pair_result`, `att_err`, `conn_err`, and
+  `notify_dropped`. Central pairings do not write to `/dev/ble/peer/bonds`.
+- Under `/dev/ble/central/gatt/`, services and characteristics use lowercase
+  4-hex (16-bit) or 36-char RFC 4122 (128-bit) UUID directory names, adding `.2`,
+  `.3`, ... in handle order on duplicates:
+  - `props` lists space-separated capability tokens (`broadcast`, `read`,
+    `write_nr`, `write`, `notify`, `indicate`, `auth_write`, `ext`).
+  - `value` issues blocking ATT reads and writes (long transfers up to 512
+    bytes). A read buffer smaller than the value returns `EINVAL` and discards
+    that response.
+  - `cmd` issues ATT Write Command payloads up to `mtu - 3` bytes (`EMSGSIZE`
+    over limit; `EAGAIN` when non-blocking and stack buffers are full).
+  - Opening `notify` enables CCCD indications if offered, else notifications, and
+    blocks until confirmed (`EBUSY` on second open). Closing disables the CCCD.
+    Reads return one queued payload (`EAGAIN` when non-blocking and empty). The
+    per-file ring holds `CONFIG_WANTED_BLE_CENTRAL_NOTIFY_QUEUE` values
+    (default 16); overflow drops the oldest item and increments
+    `notify_dropped`.
+  - ATT permission errors map to `EACCES`, invalid length to `EMSGSIZE`, other
+    ATT errors to `EIO` (saved in `att_err`), and a 30 s ATT timeout returns
+    `ETIMEDOUT` and drops the connection. On disconnect, the discovered tree
+    disappears and open handles under it return `ENOTCONN`.
 
 A board registers its GATT table, name prefix, and advertising interval before
 boot via `BleRegisterGatt()` (`src/include/vfs-ble.h`), and reads the current
