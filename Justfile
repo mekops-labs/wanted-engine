@@ -227,7 +227,18 @@ build:
                     echo '# CONFIG_BT_NIMBLE_ROLE_PERIPHERAL is not set'
                     echo '# CONFIG_BT_NIMBLE_GATT_SERVER is not set'
                 fi
-                echo '# CONFIG_BT_NIMBLE_ROLE_OBSERVER is not set'
+                if grep -qx 'CONFIG_WANTED_BLE_SCAN=y' "$ble_cfg"; then
+                    echo 'CONFIG_BT_NIMBLE_ROLE_OBSERVER=y'
+                    if [ "$chip" != "esp32" ]; then
+                        echo 'CONFIG_BT_NIMBLE_EXT_ADV=y'
+                        echo 'CONFIG_BT_NIMBLE_MAX_EXT_ADV_INSTANCES=1'
+                    else
+                        echo '# CONFIG_BT_NIMBLE_EXT_ADV is not set'
+                    fi
+                else
+                    echo '# CONFIG_BT_NIMBLE_ROLE_OBSERVER is not set'
+                    echo '# CONFIG_BT_NIMBLE_EXT_ADV is not set'
+                fi
                 echo '# CONFIG_BT_NIMBLE_ROLE_BROADCASTER is not set'
                 echo '# CONFIG_BT_NIMBLE_ROLE_CENTRAL is not set'
             } >sdkconfig.ble

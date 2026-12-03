@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* ESP-IDF NimBLE backing for the core /dev/ble driver (peripheral + GATT). */
+/* ESP-IDF NimBLE backing for /dev/ble. */
 
 #include <wanted-autoconf.h>
 
@@ -61,6 +61,27 @@ static bool pairingActive;
 #endif
 
 static uint8_t ownAddrType;
+
+#ifdef CONFIG_WANTED_BLE_SCAN
+static bool scanActive;
+static bool scanActiveMode;
+static ble_addr_filter_t scanFilter;
+
+#if MYNEWT_VAL(BLE_EXT_ADV)
+#define BLE_EXT_SLOTS 2U
+
+typedef struct ext_adv_slot_t {
+    bool used;
+    bool overflow;
+    uint8_t addr[BLE_ADDR_LEN];
+    uint8_t sid;
+    uint16_t len;
+    uint8_t buf[BLE_ADV_EXT_MAX];
+} ext_adv_slot_t;
+
+static ext_adv_slot_t extSlots[BLE_EXT_SLOTS];
+#endif
+#endif
 
 /* ── Address & UUID conversion ───────────────────────────────────────────── */
 
@@ -160,7 +181,7 @@ static int mapIndicateStatus(int status) {
     return -EIO;
 }
 
-static int onGapEvent(struct ble_gap_event *event, void *arg) {
+static int onPeerGapEvent(struct ble_gap_event *event, void *arg) {
     (void)arg;
     struct ble_gap_conn_desc desc;
     uint8_t addr[BLE_ADDR_LEN];
@@ -265,6 +286,139 @@ static int onGapEvent(struct ble_gap_event *event, void *arg) {
 
 #endif
 
+#ifdef CONFIG_WANTED_BLE_SCAN
+static int startScanGap(bool active);
+
+static ble_addr_type_t mapAddrType(uint8_t nimType) {
+    return (nimType == BLE_ADDR_RANDOM || nimType == BLE_ADDR_RANDOM_ID)
+               ? BLE_ADDR_RANDOM
+               : BLE_ADDR_PUBLIC;
+}
+
+static ble_adv_kind_t mapLegacyKind(uint8_t evType) {
+    switch (evType) {
+    case BLE_HCI_ADV_RPT_EVTYPE_NONCONN_IND:
+        return BLE_ADV_NONCONN;
+    case BLE_HCI_ADV_RPT_EVTYPE_SCAN_IND:
+        return BLE_ADV_SCAN_IND;
+    case BLE_HCI_ADV_RPT_EVTYPE_DIR_IND:
+        return BLE_ADV_DIRECT;
+    case BLE_HCI_ADV_RPT_EVTYPE_SCAN_RSP:
+        return BLE_ADV_RSP;
+    default:
+        return BLE_ADV_IND;
+    }
+}
+
+static bool filterMatches(const uint8_t coreAddr[BLE_ADDR_LEN]) {
+    return !scanFilter.enabled ||
+           memcmp(coreAddr, scanFilter.addr, BLE_ADDR_LEN) == 0;
+}
+
+#if MYNEWT_VAL(BLE_EXT_ADV)
+static ext_adv_slot_t *findExtSlot(const uint8_t addr[BLE_ADDR_LEN],
+                                   uint8_t sid) {
+    for (size_t i = 0; i < BLE_EXT_SLOTS; i++) {
+        if (extSlots[i].used && extSlots[i].sid == sid &&
+            memcmp(extSlots[i].addr, addr, BLE_ADDR_LEN) == 0)
+            return &extSlots[i];
+    }
+    return NULL;
+}
+
+static ext_adv_slot_t *allocExtSlot(const uint8_t addr[BLE_ADDR_LEN],
+                                    uint8_t sid) {
+    for (size_t i = 0; i < BLE_EXT_SLOTS; i++) {
+        if (!extSlots[i].used) {
+            ext_adv_slot_t *s = &extSlots[i];
+            memset(s, 0, sizeof(*s));
+            s->used = true;
+            s->sid = sid;
+            memcpy(s->addr, addr, BLE_ADDR_LEN);
+            return s;
+        }
+    }
+    BleOnAdvDropped();
+    ext_adv_slot_t *s = &extSlots[0];
+    memset(s, 0, sizeof(*s));
+    s->used = true;
+    s->sid = sid;
+    memcpy(s->addr, addr, BLE_ADDR_LEN);
+    return s;
+}
+
+static void handleExtFrag(const uint8_t addr[BLE_ADDR_LEN],
+                          ble_addr_type_t atype,
+                          const struct ble_gap_ext_disc_desc *ed) {
+    ext_adv_slot_t *s = findExtSlot(addr, ed->sid);
+    if (ed->data_status == BLE_GAP_EXT_ADV_DATA_STATUS_TRUNCATED) {
+        if (s != NULL)
+            s->used = false;
+        BleOnAdvDropped();
+        return;
+    }
+    if (s == NULL)
+        s = allocExtSlot(addr, ed->sid);
+    if (ed->length_data > 0 && ed->data != NULL) {
+        if ((size_t)s->len + ed->length_data <= BLE_ADV_EXT_MAX) {
+            memcpy(s->buf + s->len, ed->data, ed->length_data);
+            s->len += ed->length_data;
+        } else {
+            s->overflow = true;
+        }
+    }
+    if (ed->data_status == BLE_GAP_EXT_ADV_DATA_STATUS_COMPLETE) {
+        s->used = false;
+        if (s->overflow)
+            BleOnAdvDropped();
+        else
+            BleOnAdvReport(addr, atype, ed->rssi, BLE_ADV_EXT, s->buf, s->len);
+    }
+}
+#endif
+
+static int onScanGapEvent(struct ble_gap_event *event, void *arg) {
+    (void)arg;
+    switch (event->type) {
+#if MYNEWT_VAL(BLE_EXT_ADV)
+    case BLE_GAP_EVENT_EXT_DISC: {
+        const struct ble_gap_ext_disc_desc *ed = &event->ext_disc;
+        uint8_t addr[BLE_ADDR_LEN];
+        addrToCore(ed->addr.val, addr);
+        if (!filterMatches(addr))
+            return 0;
+        ble_addr_type_t atype = mapAddrType(ed->addr.type);
+        if (ed->props & BLE_HCI_ADV_LEGACY_MASK) {
+            BleOnAdvReport(addr, atype, ed->rssi,
+                           mapLegacyKind(ed->legacy_event_type), ed->data,
+                           ed->length_data);
+        } else {
+            handleExtFrag(addr, atype, ed);
+        }
+        return 0;
+    }
+#else
+    case BLE_GAP_EVENT_DISC: {
+        const struct ble_gap_disc_desc *d = &event->disc;
+        uint8_t addr[BLE_ADDR_LEN];
+        addrToCore(d->addr.val, addr);
+        if (!filterMatches(addr))
+            return 0;
+        BleOnAdvReport(addr, mapAddrType(d->addr.type), d->rssi,
+                       mapLegacyKind(d->event_type), d->data, d->length_data);
+        return 0;
+    }
+#endif
+    case BLE_GAP_EVENT_DISC_COMPLETE:
+        if (scanActive && event->disc_complete.reason == BLE_HS_EPREEMPTED)
+            (void)startScanGap(scanActiveMode);
+        return 0;
+    default:
+        return 0;
+    }
+}
+#endif
+
 static void onSync(void) {
     if (ble_hs_util_ensure_addr(0) != 0) {
         ESP_LOGE(TAG, "no BLE identity address");
@@ -284,7 +438,12 @@ static void onSync(void) {
         hasIdAddr = true;
     }
 #endif
+#if defined(CONFIG_WANTED_BLE_SCAN) && MYNEWT_VAL(BLE_EXT_ADV)
+    BleOnControllerReady(
+        true, (uint8_t)(MYNEWT_VAL(BLE_MULTI_ADV_INSTANCES) + 1), true);
+#else
     BleOnControllerReady(true, 1, false);
+#endif
 }
 
 static void onReset(int reason) {
@@ -293,6 +452,12 @@ static void onReset(int reason) {
     connHandle = BLE_HS_CONN_HANDLE_NONE;
     pairingActive = false;
     readChr = -1;
+#endif
+#ifdef CONFIG_WANTED_BLE_SCAN
+    scanActive = false;
+#if MYNEWT_VAL(BLE_EXT_ADV)
+    memset(extSlots, 0, sizeof(extSlots));
+#endif
 #endif
     BleOnControllerReady(false, 0, false);
 }
@@ -485,6 +650,48 @@ static int nimblePeerAdvStart(void *ctx, const ble_adv_cfg_t *cfg) {
         }
     }
 
+#if MYNEWT_VAL(BLE_EXT_ADV)
+    struct ble_gap_ext_adv_params extParams;
+    memset(&extParams, 0, sizeof(extParams));
+    extParams.legacy_pdu = 1;
+    extParams.connectable = 1;
+    extParams.scannable = 1;
+    extParams.own_addr_type = ownAddrType;
+    extParams.filter_policy = params.filter_policy;
+    extParams.primary_phy = BLE_HCI_LE_PHY_1M;
+    extParams.secondary_phy = BLE_HCI_LE_PHY_1M;
+    extParams.itvl_min = ((uint32_t)cfg->intervalMs * 8U) / 5U;
+    extParams.itvl_max = extParams.itvl_min;
+
+    if (ble_gap_ext_adv_active(0))
+        (void)ble_gap_ext_adv_stop(0);
+    if (ble_gap_ext_adv_configure(0, &extParams, NULL, onPeerGapEvent, NULL) !=
+        0)
+        return -EIO;
+
+    uint8_t advFlat[BLE_HS_ADV_MAX_SZ];
+    uint8_t rspFlat[BLE_HS_ADV_MAX_SZ];
+    uint8_t advLen = 0;
+    uint8_t rspLen = 0;
+    if (ble_hs_adv_set_fields(&fields, advFlat, &advLen, sizeof(advFlat)) !=
+            0 ||
+        ble_hs_adv_set_fields(&rsp, rspFlat, &rspLen, sizeof(rspFlat)) != 0)
+        return -EINVAL;
+
+    struct os_mbuf *advOm = ble_hs_mbuf_from_flat(advFlat, advLen);
+    if (advOm == NULL)
+        return -ENOMEM;
+    if (ble_gap_ext_adv_set_data(0, advOm) != 0)
+        return -EINVAL;
+    struct os_mbuf *rspOm = ble_hs_mbuf_from_flat(rspFlat, rspLen);
+    if (rspOm == NULL)
+        return -ENOMEM;
+    if (ble_gap_ext_adv_rsp_set_data(0, rspOm) != 0)
+        return -EINVAL;
+
+    int rc = ble_gap_ext_adv_start(0, 0, 0);
+    return rc == 0 ? 0 : -EIO;
+#else
     if (ble_gap_adv_set_fields(&fields) != 0 ||
         ble_gap_adv_rsp_set_fields(&rsp) != 0)
         return -EINVAL;
@@ -496,13 +703,18 @@ static int nimblePeerAdvStart(void *ctx, const ble_adv_cfg_t *cfg) {
     params.itvl_max = itvl;
 
     int rc = ble_gap_adv_start(ownAddrType, NULL, BLE_HS_FOREVER, &params,
-                               onGapEvent, NULL);
+                               onPeerGapEvent, NULL);
     return rc == 0 ? 0 : -EIO;
+#endif
 }
 
 static int nimblePeerAdvStop(void *ctx) {
     (void)ctx;
+#if MYNEWT_VAL(BLE_EXT_ADV)
+    int rc = ble_gap_ext_adv_stop(0);
+#else
     int rc = ble_gap_adv_stop();
+#endif
     return (rc == 0 || rc == BLE_HS_EALREADY) ? 0 : -EIO;
 }
 
@@ -608,6 +820,56 @@ static int nimbleBondDeleteAll(void *ctx) {
     return 0;
 }
 
+#ifdef CONFIG_WANTED_BLE_SCAN
+static int startScanGap(bool active) {
+#if MYNEWT_VAL(BLE_EXT_ADV)
+    struct ble_gap_ext_disc_params p;
+    memset(&p, 0, sizeof(p));
+    p.itvl = 0x50;
+    p.window = 0x30;
+    p.passive = active ? 0 : 1;
+    int rc = ble_gap_ext_disc(ownAddrType, 0, 0, 0, BLE_HCI_SCAN_FILT_NO_WL, 0,
+                              &p, &p, onScanGapEvent, NULL);
+#else
+    struct ble_gap_disc_params p;
+    memset(&p, 0, sizeof(p));
+    p.itvl = 0x50;
+    p.window = 0x30;
+    p.filter_policy = BLE_HCI_SCAN_FILT_NO_WL;
+    p.passive = active ? 0 : 1;
+    p.filter_duplicates = 0;
+    int rc =
+        ble_gap_disc(ownAddrType, BLE_HS_FOREVER, &p, onScanGapEvent, NULL);
+#endif
+    return rc == 0 ? 0 : -EIO;
+}
+
+static int nimbleScanStart(void *ctx, bool active,
+                           const ble_addr_filter_t *filter) {
+    (void)ctx;
+    scanActiveMode = active;
+    if (filter != NULL)
+        scanFilter = *filter;
+    else
+        memset(&scanFilter, 0, sizeof(scanFilter));
+#if MYNEWT_VAL(BLE_EXT_ADV)
+    memset(extSlots, 0, sizeof(extSlots));
+#endif
+    scanActive = true;
+    int rc = startScanGap(active);
+    if (rc < 0)
+        scanActive = false;
+    return rc;
+}
+
+static int nimbleScanStop(void *ctx) {
+    (void)ctx;
+    scanActive = false;
+    int rc = ble_gap_disc_cancel();
+    return (rc == 0 || rc == BLE_HS_EALREADY) ? 0 : -EIO;
+}
+#endif
+
 static const ble_backing_ops_t nimbleOps = {
     .init = nimbleInit,
 #ifdef CONFIG_WANTED_BLE_GATT
@@ -622,6 +884,10 @@ static const ble_backing_ops_t nimbleOps = {
     .bond_list = nimbleBondList,
     .bond_delete = nimbleBondDelete,
     .bond_delete_all = nimbleBondDeleteAll,
+#ifdef CONFIG_WANTED_BLE_SCAN
+    .scan_start = nimbleScanStart,
+    .scan_stop = nimbleScanStop,
+#endif
 };
 
 void EspBleRegister(void) { (void)BleRegisterBacking(&nimbleOps, NULL); }
