@@ -273,6 +273,14 @@ config WANTED_BLE_SCAN
 	help
 	  Exposes /dev/ble/ctl and /dev/ble/adv for advertising scans.
 
+config WANTED_BLE_CENTRAL
+	bool "ble central (GATT client)"
+	depends on WANTED_VFS_BLE
+	default n
+	help
+	  Exposes /dev/ble/central/ for outgoing BLE connections,
+	  discovery, pairing, and GATT client operations.
+
 config WANTED_BLE_HOST_PSRAM
 	bool "Place BLE host stack allocations in external RAM"
 	depends on WANTED_VFS_BLE
@@ -628,6 +636,14 @@ config WANTED_BLE_ADV_QUEUE
 	range 4 128
 	help
 	  Capacity of the advertising report ring buffer under /dev/ble/adv.
+
+config WANTED_BLE_CENTRAL_NOTIFY_QUEUE
+	int "Queued BLE central notifications per subscription"
+	depends on WANTED_VFS_BLE
+	default 16
+	range 4 128
+	help
+	  Maximum queued notifications or indications per open notify file.
 
 config WANTED_OTA_SLOT_ROOT
 	string "OTA slot directory (host backings)"
