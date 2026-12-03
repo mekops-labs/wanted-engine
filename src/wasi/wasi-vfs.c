@@ -70,6 +70,10 @@ __wasi_errno_t WasiErrno(int errnum) {
         CASE_RET(ECONNREFUSED, __WASI_ERRNO_CONNREFUSED);
         CASE_RET(ECONNABORTED, __WASI_ERRNO_CONNABORTED);
         CASE_RET(ECONNRESET, __WASI_ERRNO_CONNRESET);
+        CASE_RET(EISCONN, __WASI_ERRNO_ISCONN);
+        CASE_RET(EMSGSIZE, __WASI_ERRNO_MSGSIZE);
+        CASE_RET(ENOTCONN, __WASI_ERRNO_NOTCONN);
+        CASE_RET(ETIMEDOUT, __WASI_ERRNO_TIMEDOUT);
         /* Filesystem errnos a wapp's libc must see as themselves, so a
          * caller can tell ENOTEMPTY, ELOOP, EOVERFLOW and ENOLCK apart
          * from every other failure. */

@@ -53,10 +53,12 @@ typedef uint8_t __wasi_sdflags_t;
 #define __WASI_ERRNO_INTR 27
 #define __WASI_ERRNO_INVAL 28
 #define __WASI_ERRNO_IO 29
+#define __WASI_ERRNO_ISCONN 30
 #define __WASI_ERRNO_ISDIR 31
 #define __WASI_ERRNO_LOOP 32
 #define __WASI_ERRNO_MFILE 33
 #define __WASI_ERRNO_MLINK 34
+#define __WASI_ERRNO_MSGSIZE 35
 #define __WASI_ERRNO_NAMETOOLONG 37
 #define __WASI_ERRNO_NFILE 41
 #define __WASI_ERRNO_NODEV 43
@@ -66,6 +68,7 @@ typedef uint8_t __wasi_sdflags_t;
 #define __WASI_ERRNO_NOMEM 48
 #define __WASI_ERRNO_NOSPC 51
 #define __WASI_ERRNO_NOSYS 52
+#define __WASI_ERRNO_NOTCONN 53
 #define __WASI_ERRNO_NOTDIR 54
 #define __WASI_ERRNO_NOTEMPTY 55
 #define __WASI_ERRNO_NOTSUP 58
@@ -78,6 +81,7 @@ typedef uint8_t __wasi_sdflags_t;
 #define __WASI_ERRNO_ROFS 69
 #define __WASI_ERRNO_SPIPE 70
 #define __WASI_ERRNO_SRCH 71
+#define __WASI_ERRNO_TIMEDOUT 73
 #define __WASI_ERRNO_TXTBSY 74
 #define __WASI_ERRNO_XDEV 75
 #define __WASI_ERRNO_NOTCAPABLE 76
