@@ -2365,7 +2365,8 @@ static const char *advKindStr(ble_adv_kind_t k) {
 static size_t advFormatHdr(const ble_adv_entry_t *e, char *hdr, size_t cap) {
     char addrHex[13];
     formatHexAddr(e->addr, addrHex);
-    const char *atype = e->addrType == BLE_ADDR_RANDOM ? "random" : "public";
+    const char *atype =
+        e->addrType == WANTED_BLE_ADDR_RANDOM ? "random" : "public";
     int n = snprintf(hdr, cap, "t=%llu addr=%s type=%s rssi=%d kind=%s data=",
                      (unsigned long long)e->tMs, addrHex, atype, (int)e->rssi,
                      advKindStr(e->kind));
@@ -2832,8 +2833,8 @@ static size_t renderCentralState(char *out, size_t cap) {
         char addrHex[13];
         formatHexAddr(core.central.addr, addrHex);
         textAppend(&t, "addr=%s\naddr_type=%s\n", addrHex,
-                   core.central.addrType == BLE_ADDR_RANDOM ? "random"
-                                                            : "public");
+                   core.central.addrType == WANTED_BLE_ADDR_RANDOM ? "random"
+                                                                   : "public");
     }
     if (core.central.state == BLE_CENTRAL_READY)
         textAppend(&t, "mtu=%u\n", (unsigned)core.central.mtu);
@@ -2929,9 +2930,9 @@ static int parseConnectCmd(const char *buf, uint8_t addr[BLE_ADDR_LEN],
     const char *sp2 = strchr(p, ' ');
     size_t tlen = sp2 != NULL ? (size_t)(sp2 - p) : strlen(p);
     if (tlen == 6 && strncmp(p, "public", 6) == 0)
-        *addrType = BLE_ADDR_PUBLIC;
+        *addrType = WANTED_BLE_ADDR_PUBLIC;
     else if (tlen == 6 && strncmp(p, "random", 6) == 0)
-        *addrType = BLE_ADDR_RANDOM;
+        *addrType = WANTED_BLE_ADDR_RANDOM;
     else
         return -EINVAL;
 
@@ -2948,7 +2949,7 @@ static int parseConnectCmd(const char *buf, uint8_t addr[BLE_ADDR_LEN],
 static int centralConnectCmd(vfs_driver_ctx_t d, const struct ble_fd_t *f,
                              const char *buf, size_t nbyte) {
     uint8_t addr[BLE_ADDR_LEN];
-    ble_addr_type_t addrType = BLE_ADDR_PUBLIC;
+    ble_addr_type_t addrType = WANTED_BLE_ADDR_PUBLIC;
     uint32_t secs = 0;
     if (parseConnectCmd(buf, addr, &addrType, &secs) < 0)
         return -EINVAL;

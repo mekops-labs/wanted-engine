@@ -15,7 +15,9 @@
 
 #include "esp_err.h"
 #include "esp_log.h"
+#include "host/ble_att.h"
 #include "host/ble_hs.h"
+#include "host/ble_sm.h"
 #include "host/ble_store.h"
 #include "host/ble_uuid.h"
 #include "host/util/util.h"
@@ -66,6 +68,9 @@ static uint8_t ownAddrType;
 static bool scanActive;
 static bool scanActiveMode;
 static ble_addr_filter_t scanFilter;
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+static bool scanPausedForConn;
+#endif
 
 #if MYNEWT_VAL(BLE_EXT_ADV)
 #define BLE_EXT_SLOTS 2U
@@ -83,6 +88,36 @@ static ext_adv_slot_t extSlots[BLE_EXT_SLOTS];
 #endif
 #endif
 
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+#define CEN_MAX_SVCS 16U
+#define CEN_MAX_SVC_CHRS 64U
+
+typedef struct cen_disc_svc_t {
+    uint16_t startHandle;
+    uint16_t endHandle;
+} cen_disc_svc_t;
+
+typedef struct cen_disc_chr_t {
+    uint16_t valHandle;
+    uint16_t endHandle;
+    uint16_t cccdHandle;
+    uint8_t props;
+    wanted_ble_uuid_t uuid;
+} cen_disc_chr_t;
+
+static uint16_t centralConnHandle = BLE_HS_CONN_HANDLE_NONE;
+static bool centralPairing;
+static uint8_t centralPairAction;
+static cen_disc_svc_t cenSvcs[CEN_MAX_SVCS];
+static size_t cenSvcCount;
+static size_t cenSvcIdx;
+static cen_disc_chr_t cenChrs[CEN_MAX_SVC_CHRS];
+static size_t cenChrCount;
+static size_t cenChrIdx;
+static uint8_t cenReadBuf[BLE_GATT_MAX_LEN];
+static size_t cenReadLen;
+#endif
+
 /* ── Address & UUID conversion ───────────────────────────────────────────── */
 
 static void addrToCore(const uint8_t nim[BLE_ADDR_LEN],
@@ -90,6 +125,61 @@ static void addrToCore(const uint8_t nim[BLE_ADDR_LEN],
     for (size_t i = 0; i < BLE_ADDR_LEN; i++)
         core[i] = nim[BLE_ADDR_LEN - 1 - i];
 }
+
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+static void addrFromCore(const uint8_t core[BLE_ADDR_LEN],
+                         uint8_t nim[BLE_ADDR_LEN]) {
+    for (size_t i = 0; i < BLE_ADDR_LEN; i++)
+        nim[i] = core[BLE_ADDR_LEN - 1 - i];
+}
+
+static void fromNimbleUuid(const ble_uuid_any_t *src, wanted_ble_uuid_t *dst) {
+    memset(dst, 0, sizeof(*dst));
+    if (src->u.type == BLE_UUID_TYPE_16) {
+        dst->is128 = false;
+        dst->u16 = src->u16.value;
+    } else if (src->u.type == BLE_UUID_TYPE_32) {
+        dst->is128 = true;
+        static const uint8_t base[16] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                         0x10, 0x00, 0x80, 0x00, 0x00, 0x80,
+                                         0x5F, 0x9B, 0x34, 0xFB};
+        memcpy(dst->u128, base, sizeof(dst->u128));
+        uint32_t v = src->u32.value;
+        dst->u128[0] = (uint8_t)(v >> 24);
+        dst->u128[1] = (uint8_t)(v >> 16);
+        dst->u128[2] = (uint8_t)(v >> 8);
+        dst->u128[3] = (uint8_t)v;
+    } else {
+        dst->is128 = true;
+        for (size_t i = 0; i < 16; i++)
+            dst->u128[i] = src->u128.value[15 - i];
+    }
+}
+#endif
+
+static void setPeerSmCfg(void) {
+    ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_YESNO;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_mitm = 1;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_sc_only = 1;
+    ble_hs_cfg.sm_our_key_dist =
+        BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist =
+        BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+}
+
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+static void setCentralSmCfg(void) {
+    ble_hs_cfg.sm_io_cap = BLE_HS_IO_KEYBOARD_DISPLAY;
+    ble_hs_cfg.sm_bonding = 0;
+    ble_hs_cfg.sm_mitm = 1;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_sc_only = 0;
+    ble_hs_cfg.sm_our_key_dist = 0;
+    ble_hs_cfg.sm_their_key_dist = 0;
+}
+#endif
 
 #ifdef CONFIG_WANTED_BLE_GATT
 static const ble_uuid_t *toNimbleUuid(const wanted_ble_uuid_t *src,
@@ -291,8 +381,8 @@ static int startScanGap(bool active);
 
 static ble_addr_type_t mapAddrType(uint8_t nimType) {
     return (nimType == BLE_ADDR_RANDOM || nimType == BLE_ADDR_RANDOM_ID)
-               ? BLE_ADDR_RANDOM
-               : BLE_ADDR_PUBLIC;
+               ? WANTED_BLE_ADDR_RANDOM
+               : WANTED_BLE_ADDR_PUBLIC;
 }
 
 static ble_adv_kind_t mapLegacyKind(uint8_t evType) {
@@ -410,7 +500,12 @@ static int onScanGapEvent(struct ble_gap_event *event, void *arg) {
     }
 #endif
     case BLE_GAP_EVENT_DISC_COMPLETE:
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+        if (scanActive && !scanPausedForConn &&
+            event->disc_complete.reason == BLE_HS_EPREEMPTED)
+#else
         if (scanActive && event->disc_complete.reason == BLE_HS_EPREEMPTED)
+#endif
             (void)startScanGap(scanActiveMode);
         return 0;
     default:
@@ -455,9 +550,18 @@ static void onReset(int reason) {
 #endif
 #ifdef CONFIG_WANTED_BLE_SCAN
     scanActive = false;
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    scanPausedForConn = false;
+#endif
 #if MYNEWT_VAL(BLE_EXT_ADV)
     memset(extSlots, 0, sizeof(extSlots));
 #endif
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    centralConnHandle = BLE_HS_CONN_HANDLE_NONE;
+    centralPairing = false;
+    centralPairAction = 0;
+    setPeerSmCfg();
 #endif
     BleOnControllerReady(false, 0, false);
 }
@@ -556,19 +660,13 @@ static int nimbleInit(void *ctx) {
     ble_hs_cfg.reset_cb = onReset;
     ble_hs_cfg.sync_cb = onSync;
     ble_hs_cfg.store_status_cb = onStoreStatus;
-    ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_YESNO;
-    ble_hs_cfg.sm_bonding = 1;
-    ble_hs_cfg.sm_mitm = 1;
-    ble_hs_cfg.sm_sc = 1;
-    ble_hs_cfg.sm_sc_only = 1;
-    ble_hs_cfg.sm_our_key_dist =
-        BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
-    ble_hs_cfg.sm_their_key_dist =
-        BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    setPeerSmCfg();
     ble_store_config_init();
 
-#ifdef CONFIG_WANTED_BLE_GATT
+#if defined(CONFIG_WANTED_BLE_GATT) || defined(CONFIG_WANTED_BLE_CENTRAL)
     ble_att_set_preferred_mtu(CONFIG_WANTED_BLE_PREFERRED_MTU);
+#endif
+#ifdef CONFIG_WANTED_BLE_GATT
     ble_svc_gap_init();
     ble_svc_gatt_init();
 
@@ -865,8 +963,440 @@ static int nimbleScanStart(void *ctx, bool active,
 static int nimbleScanStop(void *ctx) {
     (void)ctx;
     scanActive = false;
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    scanPausedForConn = false;
+#endif
     int rc = ble_gap_disc_cancel();
     return (rc == 0 || rc == BLE_HS_EALREADY) ? 0 : -EIO;
+}
+#endif
+
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+static void resumeScanIfPaused(void) {
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if (scanPausedForConn) {
+        scanPausedForConn = false;
+        if (scanActive)
+            (void)startScanGap(scanActiveMode);
+    }
+#endif
+}
+
+static uint8_t extractAttErr(int status) {
+    if (status >= BLE_HS_ERR_ATT_BASE && status < BLE_HS_ERR_ATT_BASE + 0x100)
+        return (uint8_t)(status - BLE_HS_ERR_ATT_BASE);
+    return 0;
+}
+
+static void startDiscNextChrDsc(void);
+static void startDiscNextSvc(void);
+
+static int onCentralDscCb(uint16_t handle, const struct ble_gatt_error *error,
+                          uint16_t chrValHandle, const struct ble_gatt_dsc *dsc,
+                          void *arg) {
+    (void)handle;
+    (void)chrValHandle;
+    (void)arg;
+    if (cenChrIdx >= cenChrCount) {
+        BleOnCentralDiscDone(-EIO);
+        return BLE_HS_EDONE;
+    }
+    if (error->status == 0 && dsc != NULL) {
+        if (dsc->uuid.u.type == BLE_UUID_TYPE_16 &&
+            dsc->uuid.u16.value == 0x2902)
+            cenChrs[cenChrIdx].cccdHandle = dsc->handle;
+        return 0;
+    }
+    if (error->status == BLE_HS_EDONE) {
+        const cen_disc_chr_t *c = &cenChrs[cenChrIdx];
+        BleOnCentralDiscChr(cenSvcs[cenSvcIdx].startHandle, c->valHandle,
+                            c->cccdHandle, c->props, &c->uuid);
+        cenChrIdx++;
+        startDiscNextChrDsc();
+        return 0;
+    }
+    BleOnCentralDiscDone(-EIO);
+    return BLE_HS_EDONE;
+}
+
+static void startDiscNextChrDsc(void) {
+    while (cenChrIdx < cenChrCount) {
+        const cen_disc_chr_t *c = &cenChrs[cenChrIdx];
+        if ((c->props &
+             (BLE_CENTRAL_PROP_NOTIFY | BLE_CENTRAL_PROP_INDICATE)) &&
+            c->valHandle < c->endHandle) {
+            int rc =
+                ble_gattc_disc_all_dscs(centralConnHandle, c->valHandle,
+                                        c->endHandle, onCentralDscCb, NULL);
+            if (rc != 0)
+                BleOnCentralDiscDone(-EIO);
+            return;
+        }
+        BleOnCentralDiscChr(cenSvcs[cenSvcIdx].startHandle, c->valHandle, 0,
+                            c->props, &c->uuid);
+        cenChrIdx++;
+    }
+    cenSvcIdx++;
+    startDiscNextSvc();
+}
+
+static int onCentralChrCb(uint16_t handle, const struct ble_gatt_error *error,
+                          const struct ble_gatt_chr *chr, void *arg) {
+    (void)handle;
+    (void)arg;
+    if (error->status == 0 && chr != NULL) {
+        if (cenChrCount > 0)
+            cenChrs[cenChrCount - 1U].endHandle =
+                (uint16_t)(chr->def_handle - 1U);
+        if (cenChrCount < CEN_MAX_SVC_CHRS) {
+            cen_disc_chr_t *c = &cenChrs[cenChrCount++];
+            memset(c, 0, sizeof(*c));
+            c->valHandle = chr->val_handle;
+            c->props = chr->properties;
+            fromNimbleUuid(&chr->uuid, &c->uuid);
+        }
+        return 0;
+    }
+    if (error->status == BLE_HS_EDONE) {
+        if (cenChrCount > 0)
+            cenChrs[cenChrCount - 1U].endHandle = cenSvcs[cenSvcIdx].endHandle;
+        cenChrIdx = 0;
+        startDiscNextChrDsc();
+        return 0;
+    }
+    BleOnCentralDiscDone(-EIO);
+    return BLE_HS_EDONE;
+}
+
+static void startDiscNextSvc(void) {
+    if (cenSvcIdx < cenSvcCount) {
+        cenChrCount = 0;
+        cenChrIdx = 0;
+        int rc = ble_gattc_disc_all_chrs(
+            centralConnHandle, cenSvcs[cenSvcIdx].startHandle,
+            cenSvcs[cenSvcIdx].endHandle, onCentralChrCb, NULL);
+        if (rc != 0)
+            BleOnCentralDiscDone(-EIO);
+        return;
+    }
+    BleOnCentralDiscDone(0);
+}
+
+static int onCentralSvcCb(uint16_t handle, const struct ble_gatt_error *error,
+                          const struct ble_gatt_svc *svc, void *arg) {
+    (void)handle;
+    (void)arg;
+    if (error->status == 0 && svc != NULL) {
+        wanted_ble_uuid_t uuid;
+        fromNimbleUuid(&svc->uuid, &uuid);
+        BleOnCentralDiscSvc(svc->start_handle, svc->end_handle, &uuid);
+        if (cenSvcCount < CEN_MAX_SVCS) {
+            cenSvcs[cenSvcCount].startHandle = svc->start_handle;
+            cenSvcs[cenSvcCount].endHandle = svc->end_handle;
+            cenSvcCount++;
+        }
+        return 0;
+    }
+    if (error->status == BLE_HS_EDONE) {
+        cenSvcIdx = 0;
+        startDiscNextSvc();
+        return 0;
+    }
+    BleOnCentralDiscDone(-EIO);
+    return BLE_HS_EDONE;
+}
+
+static int onCentralMtuCb(uint16_t handle, const struct ble_gatt_error *error,
+                          uint16_t mtu, void *arg) {
+    (void)arg;
+    if (error->status == 0 && mtu > 0)
+        BleOnCentralMtu(mtu);
+    if (ble_gattc_disc_all_svcs(handle, onCentralSvcCb, NULL) != 0)
+        BleOnCentralDiscDone(-EIO);
+    return 0;
+}
+
+static int onCentralGapEvent(struct ble_gap_event *event, void *arg) {
+    (void)arg;
+    struct ble_gap_conn_desc desc;
+
+    switch (event->type) {
+    case BLE_GAP_EVENT_CONNECT:
+        resumeScanIfPaused();
+        if (event->connect.status == 0) {
+            centralConnHandle = event->connect.conn_handle;
+            centralPairing = false;
+            centralPairAction = 0;
+            BleOnCentralConnected(ble_att_mtu(centralConnHandle));
+        } else {
+            centralConnHandle = BLE_HS_CONN_HANDLE_NONE;
+            BleOnCentralConnectFailed("connect_failed");
+        }
+        return 0;
+
+    case BLE_GAP_EVENT_DISCONNECT:
+        centralConnHandle = BLE_HS_CONN_HANDLE_NONE;
+        centralPairing = false;
+        centralPairAction = 0;
+        setPeerSmCfg();
+        BleOnCentralDisconnected("remote_terminated");
+        return 0;
+
+    case BLE_GAP_EVENT_MTU:
+        BleOnCentralMtu(event->mtu.value);
+        return 0;
+
+    case BLE_GAP_EVENT_NOTIFY_RX: {
+        uint8_t buf[BLE_GATT_MAX_LEN];
+        uint16_t total = OS_MBUF_PKTLEN(event->notify_rx.om);
+        if (total > sizeof(buf))
+            return 0;
+        if (total > 0 &&
+            os_mbuf_copydata(event->notify_rx.om, 0, total, buf) != 0)
+            return 0;
+        BleOnCentralNotify(event->notify_rx.attr_handle, buf, total);
+        return 0;
+    }
+
+    case BLE_GAP_EVENT_PASSKEY_ACTION:
+        if (event->passkey.params.action == BLE_SM_IOACT_NUMCMP) {
+            centralPairAction = BLE_SM_IOACT_NUMCMP;
+            BleOnCentralPairCompare(event->passkey.params.numcmp);
+        } else if (event->passkey.params.action == BLE_SM_IOACT_INPUT) {
+            centralPairAction = BLE_SM_IOACT_INPUT;
+            BleOnCentralPairPasskey();
+        } else {
+            ble_gap_terminate(event->passkey.conn_handle,
+                              BLE_ERR_REM_USER_CONN_TERM);
+        }
+        return 0;
+
+    case BLE_GAP_EVENT_ENC_CHANGE: {
+        setPeerSmCfg();
+        bool ok =
+            event->enc_change.status == 0 &&
+            ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0 &&
+            desc.sec_state.encrypted;
+        if (ok) {
+            ble_central_sec_t sec = BLE_CENTRAL_SEC_ENCRYPTED;
+            if (desc.sec_state.authenticated) {
+                sec = (centralPairAction == BLE_SM_IOACT_NUMCMP)
+                          ? BLE_CENTRAL_SEC_LESC
+                          : BLE_CENTRAL_SEC_AUTHENTICATED;
+            }
+            BleOnCentralPairResult(true, sec, NULL);
+        } else if (centralPairing) {
+            BleOnCentralPairResult(false, BLE_CENTRAL_SEC_NONE, "auth_failed");
+        }
+        centralPairing = false;
+        centralPairAction = 0;
+        return 0;
+    }
+
+    default:
+        return 0;
+    }
+}
+
+static int nimbleCentralConnect(void *ctx, const uint8_t addr[BLE_ADDR_LEN],
+                                ble_addr_type_t addrType, uint16_t timeoutMs) {
+    (void)ctx;
+    if (centralConnHandle != BLE_HS_CONN_HANDLE_NONE)
+        return -EISCONN;
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if (ble_gap_disc_active()) {
+        scanPausedForConn = true;
+        (void)ble_gap_disc_cancel();
+    }
+#endif
+    ble_addr_t peer;
+    peer.type =
+        addrType == WANTED_BLE_ADDR_RANDOM ? BLE_ADDR_RANDOM : BLE_ADDR_PUBLIC;
+    addrFromCore(addr, peer.val);
+    int rc = ble_gap_connect(ownAddrType, &peer, timeoutMs, NULL,
+                             onCentralGapEvent, NULL);
+    if (rc != 0) {
+        resumeScanIfPaused();
+        return rc == BLE_HS_EBUSY ? -EBUSY : -EIO;
+    }
+    return 0;
+}
+
+static int nimbleCentralDisconnect(void *ctx) {
+    (void)ctx;
+    if (centralConnHandle != BLE_HS_CONN_HANDLE_NONE) {
+        int rc =
+            ble_gap_terminate(centralConnHandle, BLE_ERR_REM_USER_CONN_TERM);
+        return (rc == 0 || rc == BLE_HS_ENOTCONN) ? 0 : -EIO;
+    }
+    if (ble_gap_conn_active()) {
+        int rc = ble_gap_conn_cancel();
+        resumeScanIfPaused();
+        return (rc == 0 || rc == BLE_HS_EALREADY) ? 0 : -EIO;
+    }
+    resumeScanIfPaused();
+    return 0;
+}
+
+static int nimbleGattcDiscover(void *ctx) {
+    (void)ctx;
+    if (centralConnHandle == BLE_HS_CONN_HANDLE_NONE)
+        return -ENOTCONN;
+    cenSvcCount = 0;
+    cenSvcIdx = 0;
+    cenChrCount = 0;
+    cenChrIdx = 0;
+    int rc = ble_gattc_exchange_mtu(centralConnHandle, onCentralMtuCb, NULL);
+    if (rc == 0)
+        return 0;
+    return ble_gattc_disc_all_svcs(centralConnHandle, onCentralSvcCb, NULL) == 0
+               ? 0
+               : -EIO;
+}
+
+static int onCentralReadCb(uint16_t handle, const struct ble_gatt_error *error,
+                           struct ble_gatt_attr *attr, void *arg) {
+    (void)handle;
+    (void)arg;
+    if (error->status == 0) {
+        if (attr != NULL && attr->om != NULL) {
+            uint16_t chunk = OS_MBUF_PKTLEN(attr->om);
+            if (cenReadLen + chunk > sizeof(cenReadBuf)) {
+                BleOnCentralReadDone(-EMSGSIZE, 0, NULL, 0);
+                return BLE_HS_EDONE;
+            }
+            if (chunk > 0 && os_mbuf_copydata(attr->om, 0, chunk,
+                                              cenReadBuf + cenReadLen) != 0) {
+                BleOnCentralReadDone(-EIO, 0, NULL, 0);
+                return BLE_HS_EDONE;
+            }
+            cenReadLen += chunk;
+        }
+        return 0;
+    }
+    if (error->status == BLE_HS_EDONE) {
+        BleOnCentralReadDone(0, 0, cenReadBuf, cenReadLen);
+        return 0;
+    }
+    BleOnCentralReadDone(-EIO, extractAttErr(error->status), NULL, 0);
+    return 0;
+}
+
+static int nimbleGattcRead(void *ctx, uint16_t valHandle) {
+    (void)ctx;
+    if (centralConnHandle == BLE_HS_CONN_HANDLE_NONE)
+        return -ENOTCONN;
+    cenReadLen = 0;
+    int rc = ble_gattc_read_long(centralConnHandle, valHandle, 0,
+                                 onCentralReadCb, NULL);
+    return rc == 0 ? 0 : -EIO;
+}
+
+static int onCentralWriteCb(uint16_t handle, const struct ble_gatt_error *error,
+                            struct ble_gatt_attr *attr, void *arg) {
+    (void)handle;
+    (void)attr;
+    (void)arg;
+    BleOnCentralWriteDone(error->status == 0 ? 0 : -EIO,
+                          extractAttErr(error->status));
+    return 0;
+}
+
+static int nimbleGattcWrite(void *ctx, uint16_t valHandle, const uint8_t *data,
+                            size_t len) {
+    (void)ctx;
+    if (centralConnHandle == BLE_HS_CONN_HANDLE_NONE)
+        return -ENOTCONN;
+    uint16_t mtu = ble_att_mtu(centralConnHandle);
+    if (mtu > 3 && len <= (size_t)(mtu - 3U)) {
+        int rc = ble_gattc_write_flat(centralConnHandle, valHandle, data,
+                                      (uint16_t)len, onCentralWriteCb, NULL);
+        return rc == 0 ? 0 : -EIO;
+    }
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(data, (uint16_t)len);
+    if (om == NULL)
+        return -ENOMEM;
+    int rc = ble_gattc_write_long(centralConnHandle, valHandle, 0, om,
+                                  onCentralWriteCb, NULL);
+    return rc == 0 ? 0 : -EIO;
+}
+
+static int nimbleGattcWriteCmd(void *ctx, uint16_t valHandle,
+                               const uint8_t *data, size_t len) {
+    (void)ctx;
+    if (centralConnHandle == BLE_HS_CONN_HANDLE_NONE)
+        return -ENOTCONN;
+    int rc = ble_gattc_write_no_rsp_flat(centralConnHandle, valHandle, data,
+                                         (uint16_t)len);
+    if (rc == 0)
+        return 0;
+    if (rc == BLE_HS_ENOMEM)
+        return -EAGAIN;
+    return -EIO;
+}
+
+static int onCentralSubCb(uint16_t handle, const struct ble_gatt_error *error,
+                          struct ble_gatt_attr *attr, void *arg) {
+    (void)handle;
+    (void)attr;
+    (void)arg;
+    BleOnCentralSubscribeDone(error->status == 0 ? 0 : -EIO,
+                              extractAttErr(error->status));
+    return 0;
+}
+
+static int nimbleGattcSubscribe(void *ctx, uint16_t cccdHandle,
+                                ble_sub_mode_t mode) {
+    (void)ctx;
+    if (centralConnHandle == BLE_HS_CONN_HANDLE_NONE)
+        return -ENOTCONN;
+    uint8_t val[2] = {0, 0};
+    if (mode == BLE_SUB_NOTIFY)
+        val[0] = 1;
+    else if (mode == BLE_SUB_INDICATE)
+        val[0] = 2;
+    ble_gatt_attr_fn *cb = mode == BLE_SUB_NONE ? NULL : onCentralSubCb;
+    int rc = ble_gattc_write_flat(centralConnHandle, cccdHandle, val,
+                                  sizeof(val), cb, NULL);
+    return rc == 0 ? 0 : -EIO;
+}
+
+static int nimbleCentralPair(void *ctx) {
+    (void)ctx;
+    if (centralConnHandle == BLE_HS_CONN_HANDLE_NONE)
+        return -ENOTCONN;
+    setCentralSmCfg();
+    centralPairing = true;
+    centralPairAction = 0;
+    int rc = ble_gap_security_initiate(centralConnHandle);
+    if (rc != 0) {
+        centralPairing = false;
+        setPeerSmCfg();
+        return -EIO;
+    }
+    return 0;
+}
+
+static int nimbleCentralPairReply(void *ctx, bool confirm) {
+    (void)ctx;
+    if (centralConnHandle == BLE_HS_CONN_HANDLE_NONE)
+        return -ENOTCONN;
+    struct ble_sm_io pkey;
+    memset(&pkey, 0, sizeof(pkey));
+    pkey.action = BLE_SM_IOACT_NUMCMP;
+    pkey.numcmp_accept = confirm ? 1 : 0;
+    return ble_sm_inject_io(centralConnHandle, &pkey) == 0 ? 0 : -EIO;
+}
+
+static int nimbleCentralPasskey(void *ctx, uint32_t passkey) {
+    (void)ctx;
+    if (centralConnHandle == BLE_HS_CONN_HANDLE_NONE)
+        return -ENOTCONN;
+    struct ble_sm_io pkey;
+    memset(&pkey, 0, sizeof(pkey));
+    pkey.action = BLE_SM_IOACT_INPUT;
+    pkey.passkey = passkey;
+    return ble_sm_inject_io(centralConnHandle, &pkey) == 0 ? 0 : -EIO;
 }
 #endif
 
@@ -887,6 +1417,18 @@ static const ble_backing_ops_t nimbleOps = {
 #ifdef CONFIG_WANTED_BLE_SCAN
     .scan_start = nimbleScanStart,
     .scan_stop = nimbleScanStop,
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    .central_connect = nimbleCentralConnect,
+    .central_disconnect = nimbleCentralDisconnect,
+    .gattc_discover = nimbleGattcDiscover,
+    .gattc_read = nimbleGattcRead,
+    .gattc_write = nimbleGattcWrite,
+    .gattc_write_cmd = nimbleGattcWriteCmd,
+    .gattc_subscribe = nimbleGattcSubscribe,
+    .central_pair = nimbleCentralPair,
+    .central_pair_reply = nimbleCentralPairReply,
+    .central_passkey = nimbleCentralPasskey,
 #endif
 };
 

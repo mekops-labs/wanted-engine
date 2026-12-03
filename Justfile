@@ -218,8 +218,13 @@ build:
                     echo 'CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL=y'
                     echo '# CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL is not set'
                 fi
-                echo 'CONFIG_BT_NIMBLE_SM_SC_ONLY=1'
-                echo '# CONFIG_BT_NIMBLE_SM_LEGACY is not set'
+                if grep -qx 'CONFIG_WANTED_BLE_CENTRAL=y' "$ble_cfg"; then
+                    echo '# CONFIG_BT_NIMBLE_SM_SC_ONLY is not set'
+                    echo 'CONFIG_BT_NIMBLE_SM_LEGACY=y'
+                else
+                    echo 'CONFIG_BT_NIMBLE_SM_SC_ONLY=1'
+                    echo '# CONFIG_BT_NIMBLE_SM_LEGACY is not set'
+                fi
                 if grep -qx 'CONFIG_WANTED_BLE_GATT=y' "$ble_cfg"; then
                     echo 'CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=y'
                     echo 'CONFIG_BT_NIMBLE_GATT_SERVER=y'
@@ -240,7 +245,13 @@ build:
                     echo '# CONFIG_BT_NIMBLE_EXT_ADV is not set'
                 fi
                 echo '# CONFIG_BT_NIMBLE_ROLE_BROADCASTER is not set'
-                echo '# CONFIG_BT_NIMBLE_ROLE_CENTRAL is not set'
+                if grep -qx 'CONFIG_WANTED_BLE_CENTRAL=y' "$ble_cfg"; then
+                    echo 'CONFIG_BT_NIMBLE_ROLE_CENTRAL=y'
+                    echo 'CONFIG_BT_NIMBLE_GATT_CLIENT=y'
+                else
+                    echo '# CONFIG_BT_NIMBLE_ROLE_CENTRAL is not set'
+                    echo '# CONFIG_BT_NIMBLE_GATT_CLIENT is not set'
+                fi
             } >sdkconfig.ble
         else
             echo '# BLE disabled in engine config' >sdkconfig.ble

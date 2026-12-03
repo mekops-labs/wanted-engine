@@ -60,8 +60,8 @@ typedef enum {
 } ble_peer_state_t;
 
 typedef enum {
-    BLE_ADDR_PUBLIC = 0,
-    BLE_ADDR_RANDOM,
+    WANTED_BLE_ADDR_PUBLIC = 0,
+    WANTED_BLE_ADDR_RANDOM,
 } ble_addr_type_t;
 
 typedef enum {
