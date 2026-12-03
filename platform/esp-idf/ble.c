@@ -108,11 +108,13 @@ typedef struct cen_disc_chr_t {
 static uint16_t centralConnHandle = BLE_HS_CONN_HANDLE_NONE;
 static bool centralPairing;
 static uint8_t centralPairAction;
+static bool centralPeerBonded; /* a peer-role bond existed at connect */
 static cen_disc_svc_t cenSvcs[CEN_MAX_SVCS];
 static size_t cenSvcCount;
 static size_t cenSvcIdx;
 static cen_disc_chr_t cenChrs[CEN_MAX_SVC_CHRS];
 static size_t cenChrCount;
+static bool cenChrsClosed; /* the last stored entry's endHandle is final */
 static size_t cenChrIdx;
 static uint8_t cenReadBuf[BLE_GATT_MAX_LEN];
 static size_t cenReadLen;
@@ -220,6 +222,11 @@ static int gattAccessCb(uint16_t handle, uint16_t attrHandle,
     uint16_t chrIdx = (uint16_t)(uintptr_t)arg;
     if (chrIdx >= chrTotalCount)
         return BLE_ATT_ERR_UNLIKELY;
+    /* The table serves the peer-role link only, never the central link. */
+    if (handle != connHandle)
+        return ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR
+                   ? BLE_ATT_ERR_READ_NOT_PERMITTED
+                   : BLE_ATT_ERR_WRITE_NOT_PERMITTED;
     if (!bondCheckPassed(handle, chrIdx))
         return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
 
@@ -1045,7 +1052,7 @@ static int onCentralChrCb(uint16_t handle, const struct ble_gatt_error *error,
     (void)handle;
     (void)arg;
     if (error->status == 0 && chr != NULL) {
-        if (cenChrCount > 0)
+        if (cenChrCount > 0 && !cenChrsClosed)
             cenChrs[cenChrCount - 1U].endHandle =
                 (uint16_t)(chr->def_handle - 1U);
         if (cenChrCount < CEN_MAX_SVC_CHRS) {
@@ -1054,11 +1061,13 @@ static int onCentralChrCb(uint16_t handle, const struct ble_gatt_error *error,
             c->valHandle = chr->val_handle;
             c->props = chr->properties;
             fromNimbleUuid(&chr->uuid, &c->uuid);
+        } else {
+            cenChrsClosed = true;
         }
         return 0;
     }
     if (error->status == BLE_HS_EDONE) {
-        if (cenChrCount > 0)
+        if (cenChrCount > 0 && !cenChrsClosed)
             cenChrs[cenChrCount - 1U].endHandle = cenSvcs[cenSvcIdx].endHandle;
         cenChrIdx = 0;
         startDiscNextChrDsc();
@@ -1072,6 +1081,7 @@ static void startDiscNextSvc(void) {
     if (cenSvcIdx < cenSvcCount) {
         cenChrCount = 0;
         cenChrIdx = 0;
+        cenChrsClosed = false;
         int rc = ble_gattc_disc_all_chrs(
             centralConnHandle, cenSvcs[cenSvcIdx].startHandle,
             cenSvcs[cenSvcIdx].endHandle, onCentralChrCb, NULL);
@@ -1116,6 +1126,32 @@ static int onCentralMtuCb(uint16_t handle, const struct ble_gatt_error *error,
     return 0;
 }
 
+static const char *disconnectReason(int reason, char *buf, size_t cap) {
+    switch (reason) {
+    case BLE_HS_HCI_ERR(BLE_ERR_CONN_SPVN_TMO):
+        return "supervision_timeout";
+    case BLE_HS_HCI_ERR(BLE_ERR_REM_USER_CONN_TERM):
+    case BLE_HS_HCI_ERR(BLE_ERR_RD_CONN_TERM_RESRCS):
+    case BLE_HS_HCI_ERR(BLE_ERR_RD_CONN_TERM_PWROFF):
+        return "remote_terminated";
+    case BLE_HS_HCI_ERR(BLE_ERR_CONN_TERM_LOCAL):
+        return "local";
+    case BLE_HS_HCI_ERR(BLE_ERR_AUTH_FAIL):
+    case BLE_HS_HCI_ERR(BLE_ERR_CONN_TERM_MIC):
+        return "auth_failed";
+    case BLE_HS_HCI_ERR(BLE_ERR_CONN_ESTABLISHMENT):
+        return "connect_failed";
+    default:
+        break;
+    }
+    if (reason > BLE_HS_ERR_HCI_BASE && reason < BLE_HS_ERR_HCI_BASE + 0x100) {
+        snprintf(buf, cap, "hci_0x%02x",
+                 (unsigned)(reason - BLE_HS_ERR_HCI_BASE));
+        return buf;
+    }
+    return "disconnected";
+}
+
 static int onCentralGapEvent(struct ble_gap_event *event, void *arg) {
     (void)arg;
     struct ble_gap_conn_desc desc;
@@ -1127,6 +1163,14 @@ static int onCentralGapEvent(struct ble_gap_event *event, void *arg) {
             centralConnHandle = event->connect.conn_handle;
             centralPairing = false;
             centralPairAction = 0;
+            centralPeerBonded = false;
+            if (ble_gap_conn_find(centralConnHandle, &desc) == 0) {
+                struct ble_store_key_sec key;
+                struct ble_store_value_sec val;
+                memset(&key, 0, sizeof(key));
+                key.peer_addr = desc.peer_id_addr;
+                centralPeerBonded = ble_store_read_peer_sec(&key, &val) == 0;
+            }
             BleOnCentralConnected(ble_att_mtu(centralConnHandle));
         } else {
             centralConnHandle = BLE_HS_CONN_HANDLE_NONE;
@@ -1134,13 +1178,16 @@ static int onCentralGapEvent(struct ble_gap_event *event, void *arg) {
         }
         return 0;
 
-    case BLE_GAP_EVENT_DISCONNECT:
+    case BLE_GAP_EVENT_DISCONNECT: {
+        char reasonBuf[16];
         centralConnHandle = BLE_HS_CONN_HANDLE_NONE;
         centralPairing = false;
         centralPairAction = 0;
         setPeerSmCfg();
-        BleOnCentralDisconnected("remote_terminated");
+        BleOnCentralDisconnected(disconnectReason(
+            event->disconnect.reason, reasonBuf, sizeof(reasonBuf)));
         return 0;
+    }
 
     case BLE_GAP_EVENT_MTU:
         BleOnCentralMtu(event->mtu.value);
@@ -1159,6 +1206,9 @@ static int onCentralGapEvent(struct ble_gap_event *event, void *arg) {
     }
 
     case BLE_GAP_EVENT_PASSKEY_ACTION:
+        /* The pairing has read its configuration; a new peer pairing
+         * must not inherit it. */
+        setPeerSmCfg();
         if (event->passkey.params.action == BLE_SM_IOACT_NUMCMP) {
             centralPairAction = BLE_SM_IOACT_NUMCMP;
             BleOnCentralPairCompare(event->passkey.params.numcmp);
@@ -1177,6 +1227,10 @@ static int onCentralGapEvent(struct ble_gap_event *event, void *arg) {
             event->enc_change.status == 0 &&
             ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0 &&
             desc.sec_state.encrypted;
+        /* A peripheral's Security Request pairs with the peer-role
+         * configuration; the central link never keeps a new bond. */
+        if (ok && desc.sec_state.bonded && !centralPeerBonded)
+            (void)ble_store_util_delete_peer(&desc.peer_id_addr);
         if (ok) {
             ble_central_sec_t sec = BLE_CENTRAL_SEC_ENCRYPTED;
             if (desc.sec_state.authenticated) {
@@ -1185,7 +1239,7 @@ static int onCentralGapEvent(struct ble_gap_event *event, void *arg) {
                           : BLE_CENTRAL_SEC_AUTHENTICATED;
             }
             BleOnCentralPairResult(true, sec, NULL);
-        } else if (centralPairing) {
+        } else if (centralPairing || centralPairAction != 0) {
             BleOnCentralPairResult(false, BLE_CENTRAL_SEC_NONE, "auth_failed");
         }
         centralPairing = false;
@@ -1388,6 +1442,20 @@ static int nimbleCentralPairReply(void *ctx, bool confirm) {
     return ble_sm_inject_io(centralConnHandle, &pkey) == 0 ? 0 : -EIO;
 }
 
+static int nimbleCentralPairCancel(void *ctx) {
+    (void)ctx;
+    if (centralConnHandle == BLE_HS_CONN_HANDLE_NONE)
+        return -ENOTCONN;
+    if (centralPairAction == BLE_SM_IOACT_NUMCMP)
+        return nimbleCentralPairReply(ctx, false);
+    /* NimBLE cannot decline a passkey request; end the link instead. */
+    if (centralPairAction == BLE_SM_IOACT_INPUT)
+        return ble_gap_terminate(centralConnHandle, BLE_ERR_AUTH_FAIL) == 0
+                   ? 0
+                   : -EIO;
+    return 0;
+}
+
 static int nimbleCentralPasskey(void *ctx, uint32_t passkey) {
     (void)ctx;
     if (centralConnHandle == BLE_HS_CONN_HANDLE_NONE)
@@ -1429,6 +1497,7 @@ static const ble_backing_ops_t nimbleOps = {
     .central_pair = nimbleCentralPair,
     .central_pair_reply = nimbleCentralPairReply,
     .central_passkey = nimbleCentralPasskey,
+    .central_pair_cancel = nimbleCentralPairCancel,
 #endif
 };
 

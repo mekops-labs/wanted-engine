@@ -1157,6 +1157,10 @@ Pairing uses LE Secure Connections with numeric comparison only. A central that
 pairs without authentication (Just Works) is disconnected, and the keys it
 stored are deleted.
 
+The board's GATT table is served only on the link a central opens to the peer
+role. On the link the `central` role opens, a read of the table returns the ATT
+error Read Not Permitted and a write returns Write Not Permitted.
+
 Each characteristic file under `/dev/ble/gatt/<name>` maps directly to its
 properties:
 
@@ -1191,7 +1195,18 @@ and peer roles concurrently.
   or `ready`), `addr`, `addr_type`, `mtu` (when ready), `security` (`none`,
   `encrypted`, `authenticated`, or `lesc`), active `pairing` prompt
   (`compare <code>` or `passkey`), `pair_result`, `att_err`, `conn_err`, and
-  `notify_dropped`. Central pairings do not write to `/dev/ble/peer/bonds`.
+  `notify_dropped`. `conn_err` is one of `timeout`, `connect_failed`,
+  `discovery_failed`, `att_timeout`, `local`, `remote_terminated`,
+  `supervision_timeout`, `auth_failed`, `controller_reset`, or `hci_0xNN` for
+  another HCI reason.
+- A pairing prompt can appear while `state=discovering`, when the peripheral
+  requests security. Answer it with `pair confirm`, `pair reject`, or
+  `passkey`. An unanswered prompt fails the pairing after 30 s with
+  `pair_result=failed timeout`. An unanswered passkey prompt also ends the
+  connection.
+- Central pairings do not write to `/dev/ble/peer/bonds`. When a pairing on the
+  central link creates a new bond, the bond is deleted when encryption starts.
+  A bond that the peer role already holds for that device is kept.
 - Under `/dev/ble/central/gatt/`, services and characteristics use lowercase
   4-hex (16-bit) or 36-char RFC 4122 (128-bit) UUID directory names, adding `.2`,
   `.3`, ... in handle order on duplicates:
