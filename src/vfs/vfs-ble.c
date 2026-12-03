@@ -1682,8 +1682,11 @@ void BleOnCentralWriteDone(int status, uint8_t attErr) {
     PlatformMutexLock(core.lock);
     if (core.central.attPending && !core.central.attDone &&
         core.central.attOp == BLE_ATT_OP_WRITE) {
-        int st =
-            (status == 0 && attErr == 0) ? 0 : (status < 0 ? status : -EIO);
+        int st = 0;
+        if (status < 0)
+            st = status;
+        else if (status != 0 || attErr != 0)
+            st = -EIO;
         centralSetAttDoneLocked(st, attErr);
     }
     PlatformMutexUnlock(core.lock);
@@ -1700,8 +1703,11 @@ void BleOnCentralSubscribeDone(int status, uint8_t attErr) {
     PlatformMutexLock(core.lock);
     if (core.central.attPending && !core.central.attDone &&
         core.central.attOp == BLE_ATT_OP_SUB) {
-        int st =
-            (status == 0 && attErr == 0) ? 0 : (status < 0 ? status : -EIO);
+        int st = 0;
+        if (status < 0)
+            st = status;
+        else if (status != 0 || attErr != 0)
+            st = -EIO;
         centralSetAttDoneLocked(st, attErr);
     }
     PlatformMutexUnlock(core.lock);
@@ -3677,8 +3683,8 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
         if (core.scanOpenCount == 0 && core.advRing == NULL) {
             core.advRing = WantedMalloc(CONFIG_WANTED_BLE_ADV_QUEUE *
                                         sizeof(*core.advRing));
-            core.advData =
-                WantedMalloc(CONFIG_WANTED_BLE_ADV_QUEUE * BLE_ADV_SLOT_MAX);
+            core.advData = WantedMalloc((size_t)CONFIG_WANTED_BLE_ADV_QUEUE *
+                                        BLE_ADV_SLOT_MAX);
             if (core.advRing == NULL || core.advData == NULL) {
                 WantedFree(core.advRing);
                 WantedFree(core.advData);
