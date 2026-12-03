@@ -68,6 +68,13 @@ typedef struct fake_ble_t {
     int indicateRc;
     void (*indicateHook)(void);
 
+    int scanStartCalls;
+    int scanStopCalls;
+    bool lastScanActive;
+    ble_addr_filter_t lastScanFilter;
+    int scanStartRc;
+    int scanStopRc;
+
     ble_bond_t bonds[CONFIG_WANTED_BLE_MAX_BONDS];
     size_t bondCount;
 } fake_ble_t;
@@ -171,6 +178,23 @@ static int fBondDeleteAll(void *ctx) {
     return 0;
 }
 
+static int fScanStart(void *ctx, bool active, const ble_addr_filter_t *filter) {
+    (void)ctx;
+    fake.scanStartCalls++;
+    fake.lastScanActive = active;
+    if (filter != NULL)
+        fake.lastScanFilter = *filter;
+    else
+        memset(&fake.lastScanFilter, 0, sizeof(fake.lastScanFilter));
+    return fake.scanStartRc;
+}
+
+static int fScanStop(void *ctx) {
+    (void)ctx;
+    fake.scanStopCalls++;
+    return fake.scanStopRc;
+}
+
 static const ble_backing_ops_t fakeOps = {
     .init = fInit,
     .peer_adv_start = fPeerAdvStart,
@@ -183,6 +207,8 @@ static const ble_backing_ops_t fakeOps = {
     .bond_list = fBondList,
     .bond_delete = fBondDelete,
     .bond_delete_all = fBondDeleteAll,
+    .scan_start = fScanStart,
+    .scan_stop = fScanStop,
 };
 
 static const ble_gatt_chr_t stdChrs[] = {
@@ -331,7 +357,13 @@ TEST(ble_grant, EmptyGrantExposesOnlyState) {
     assertContains(buf, "adv_sets=0\n");
     assertContains(buf, "ext_scan=0\n");
     assertContains(buf, "adv_dropped=0\n");
-    assertContains(buf, "roles=gatt\n");
+    assertContains(buf, "roles=");
+#ifdef CONFIG_WANTED_BLE_SCAN
+    assertContains(buf, "scan");
+#endif
+#ifdef CONFIG_WANTED_BLE_GATT
+    assertContains(buf, "gatt");
+#endif
 
     TEST_ASSERT_EQUAL_INT(
         -ENOENT, VfsOpen(wappA.vfs, "/dev/ble/peer/state", VFS_O_RDONLY));
@@ -339,6 +371,8 @@ TEST(ble_grant, EmptyGrantExposesOnlyState) {
                           VfsOpen(wappA.vfs, "/dev/ble/gatt/rx", VFS_O_RDONLY));
     TEST_ASSERT_EQUAL_INT(-ENOENT,
                           VfsOpen(wappA.vfs, "/dev/ble/ctl", VFS_O_WRONLY));
+    TEST_ASSERT_EQUAL_INT(-ENOENT,
+                          VfsOpen(wappA.vfs, "/dev/ble/adv", VFS_O_RDONLY));
 }
 
 TEST(ble_grant, GattGrantExposesTreeAndRejectsBadClauses) {
@@ -354,8 +388,12 @@ TEST(ble_grant, GattGrantExposesTreeAndRejectsBadClauses) {
     TEST_ASSERT_EQUAL_INT(EINVAL, errno);
     detach(&wappA);
 
-    static const char *const unbuilt[] = {"scan", "beacon", "central", "l2cap",
-                                          "gatt,scan"};
+    static const char *const unbuilt[] = {
+#ifndef CONFIG_WANTED_BLE_SCAN
+        "scan",    "gatt,scan",
+#endif
+        "central", "beacon",    "l2cap",
+    };
     for (size_t i = 0; i < sizeof(unbuilt) / sizeof(unbuilt[0]); i++) {
         TEST_ASSERT_FALSE(attach(&wappA, unbuilt[i]));
         TEST_ASSERT_EQUAL_INT(ENOTSUP, errno);
@@ -989,4 +1027,173 @@ TEST_GROUP_RUNNER(ble_gatt) {
     RUN_TEST_CASE(ble_gatt, NotifySecurityMtuAndSubscribeChecks);
     RUN_TEST_CASE(ble_gatt, IndicateConfirmationTimeoutAndBothPreference);
     RUN_TEST_CASE(ble_gatt, ValueQueueAndReadWriteModes);
+}
+
+/* ── Advertising scan ────────────────────────────────────────────────────── */
+
+TEST_GROUP(ble_scan);
+
+TEST_SETUP(ble_scan) {
+    resetEnv(false);
+    TEST_ASSERT_EQUAL_INT(0, BleBoot());
+    BleOnControllerReady(true, 1, false);
+#ifdef CONFIG_WANTED_BLE_SCAN
+    TEST_ASSERT_TRUE(attach(&wappA, "scan"));
+    TEST_ASSERT_TRUE(attach(&wappB, "scan"));
+#endif
+}
+
+TEST_TEAR_DOWN(ble_scan) { resetEnv(false); }
+
+#ifdef CONFIG_WANTED_BLE_SCAN
+
+TEST(ble_scan, GrantOwnershipAndCloseCleanup) {
+    int dfd = VfsOpen(wappA.vfs, "/dev/ble", VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, dfd);
+    uint8_t dbuf[512];
+    uint64_t cookie = 0;
+    size_t used = 0;
+    TEST_ASSERT_EQUAL_INT(
+        0, VfsReadDir(wappA.vfs, dfd, dbuf, sizeof(dbuf), &cookie, &used));
+    TEST_ASSERT_GREATER_THAN(0, used);
+    VfsClose(wappA.vfs, dfd);
+
+    int ctlFd = VfsOpen(wappA.vfs, "/dev/ble/ctl", VFS_O_WRONLY);
+    int advFd = VfsOpen(wappA.vfs, "/dev/ble/adv", VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, ctlFd);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, advFd);
+    TEST_ASSERT_EQUAL_INT(-EACCES,
+                          VfsOpen(wappA.vfs, "/dev/ble/adv", VFS_O_WRONLY));
+    char tmp[8];
+    TEST_ASSERT_EQUAL_INT(-EPERM, VfsRead(wappA.vfs, ctlFd, tmp, sizeof(tmp)));
+
+    TEST_ASSERT_EQUAL_INT(-EBUSY,
+                          VfsOpen(wappB.vfs, "/dev/ble/ctl", VFS_O_WRONLY));
+    TEST_ASSERT_EQUAL_INT(-EBUSY,
+                          VfsOpen(wappB.vfs, "/dev/ble/adv", VFS_O_RDONLY));
+
+    TEST_ASSERT_EQUAL_INT(10, VfsWrite(wappA.vfs, ctlFd, "scan start", 10));
+    uint8_t payload[2] = {0x02, 0x01};
+    BleOnAdvReport(PEER_A, BLE_ADDR_PUBLIC, -60, BLE_ADV_IND, payload, 2);
+
+    VfsClose(wappA.vfs, ctlFd);
+    VfsClose(wappA.vfs, advFd);
+    TEST_ASSERT_EQUAL_INT(1, fake.scanStopCalls);
+
+    /* Next owner starts with an empty queue. */
+    int advB =
+        VfsOpen(wappB.vfs, "/dev/ble/adv", VFS_O_RDONLY | VFS_O_NONBLOCK);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, advB);
+    char line[128];
+    TEST_ASSERT_EQUAL_INT(-EAGAIN,
+                          VfsRead(wappB.vfs, advB, line, sizeof(line)));
+    VfsClose(wappB.vfs, advB);
+}
+
+TEST(ble_scan, CtlGrammarRestartAndControllerAbsent) {
+    int ctl = VfsOpen(wappA.vfs, "/dev/ble/ctl", VFS_O_WRONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, ctl);
+
+    TEST_ASSERT_EQUAL_INT(9, VfsWrite(wappA.vfs, ctl, "scan stop", 9));
+    TEST_ASSERT_EQUAL_INT(0, fake.scanStopCalls);
+
+    TEST_ASSERT_EQUAL_INT(11, VfsWrite(wappA.vfs, ctl, "scan start\n", 11));
+    TEST_ASSERT_EQUAL_INT(1, fake.scanStartCalls);
+    TEST_ASSERT_FALSE(fake.lastScanActive);
+    TEST_ASSERT_FALSE(fake.lastScanFilter.enabled);
+
+    const char *cmd2 = "scan start active addr=aabbccddee01\n";
+    TEST_ASSERT_EQUAL_INT((int)strlen(cmd2),
+                          VfsWrite(wappA.vfs, ctl, cmd2, strlen(cmd2)));
+    TEST_ASSERT_EQUAL_INT(1, fake.scanStopCalls);
+    TEST_ASSERT_EQUAL_INT(2, fake.scanStartCalls);
+    TEST_ASSERT_TRUE(fake.lastScanActive);
+    TEST_ASSERT_TRUE(fake.lastScanFilter.enabled);
+    TEST_ASSERT_EQUAL_MEMORY(PEER_A, fake.lastScanFilter.addr, BLE_ADDR_LEN);
+
+    const char *cmd3 = "scan start addr=aabbccddee02";
+    TEST_ASSERT_EQUAL_INT((int)strlen(cmd3),
+                          VfsWrite(wappA.vfs, ctl, cmd3, strlen(cmd3)));
+    TEST_ASSERT_FALSE(fake.lastScanActive);
+    TEST_ASSERT_EQUAL_MEMORY(PEER_B, fake.lastScanFilter.addr, BLE_ADDR_LEN);
+
+    static const char *const bad[] = {
+        "",
+        "\n",
+        "scan",
+        "scan start ",
+        "scan start bogus",
+        "scan start active ",
+        "scan start active extra",
+        "scan start addr=zzzzzzzzzzzz",
+        "scan start addr=aabbccddee01 extra",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        TEST_ASSERT_EQUAL_INT(-EINVAL,
+                              VfsWrite(wappA.vfs, ctl, bad[i], strlen(bad[i])));
+    }
+
+    BleOnControllerReady(false, 0, false);
+    TEST_ASSERT_EQUAL_INT(-EIO, VfsWrite(wappA.vfs, ctl, "scan start", 10));
+    VfsClose(wappA.vfs, ctl);
+}
+
+TEST(ble_scan, ReportFormatPollSmallBufferAndOverflow) {
+    int ctl = VfsOpen(wappA.vfs, "/dev/ble/ctl", VFS_O_WRONLY);
+    int adv = VfsOpen(wappA.vfs, "/dev/ble/adv", VFS_O_RDONLY | VFS_O_NONBLOCK);
+    TEST_ASSERT_EQUAL_INT(10, VfsWrite(wappA.vfs, ctl, "scan start", 10));
+
+    uint32_t avail = 99;
+    TEST_ASSERT_EQUAL_INT(0, VfsPoll(wappA.vfs, adv, &avail));
+    TEST_ASSERT_EQUAL_UINT32(0, avail);
+    char line[256];
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, VfsRead(wappA.vfs, adv, line, sizeof(line)));
+
+    DummyClockAdvance(1234 * MS_NS);
+    uint8_t p1[3] = {0x02, 0x01, 0x06};
+    BleOnAdvReport(PEER_A, BLE_ADDR_RANDOM, -58, BLE_ADV_RSP, p1, sizeof(p1));
+    BleOnAdvReport(PEER_B, BLE_ADDR_PUBLIC, -72, BLE_ADV_EXT, NULL, 0);
+
+    TEST_ASSERT_EQUAL_INT(VFS_POLL_IN, VfsPoll(wappA.vfs, adv, &avail));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, avail);
+    TEST_ASSERT_EQUAL_INT(-EINVAL, VfsRead(wappA.vfs, adv, line, avail - 1));
+    int n = VfsRead(wappA.vfs, adv, line, sizeof(line) - 1);
+    TEST_ASSERT_EQUAL_INT((int)avail, n);
+    line[n] = '\0';
+    TEST_ASSERT_EQUAL_STRING(
+        "t=1234 addr=aabbccddee01 type=random rssi=-58 kind=rsp data=020106\n",
+        line);
+
+    n = VfsRead(wappA.vfs, adv, line, sizeof(line) - 1);
+    TEST_ASSERT_GREATER_THAN_INT(0, n);
+    line[n] = '\0';
+    TEST_ASSERT_EQUAL_STRING(
+        "t=1235 addr=aabbccddee02 type=public rssi=-72 kind=ext data=\n", line);
+
+    /* Fill past CONFIG_WANTED_BLE_ADV_QUEUE: oldest items drop first. */
+    for (int i = 0; i < CONFIG_WANTED_BLE_ADV_QUEUE + 3; i++) {
+        uint8_t b = (uint8_t)i;
+        BleOnAdvReport(PEER_C, BLE_ADDR_PUBLIC, -50, BLE_ADV_IND, &b, 1);
+    }
+    BleOnAdvDropped();
+
+    n = VfsRead(wappA.vfs, adv, line, sizeof(line) - 1);
+    TEST_ASSERT_GREATER_THAN_INT(0, n);
+    line[n] = '\0';
+    assertContains(line, "kind=ind data=03\n");
+
+    readText(&wappB, "/dev/ble/state", line, sizeof(line));
+    assertContains(line, "adv_dropped=4\n");
+
+    VfsClose(wappA.vfs, adv);
+    VfsClose(wappA.vfs, ctl);
+}
+#endif
+
+TEST_GROUP_RUNNER(ble_scan) {
+#ifdef CONFIG_WANTED_BLE_SCAN
+    RUN_TEST_CASE(ble_scan, GrantOwnershipAndCloseCleanup);
+    RUN_TEST_CASE(ble_scan, CtlGrammarRestartAndControllerAbsent);
+    RUN_TEST_CASE(ble_scan, ReportFormatPollSmallBufferAndOverflow);
+#endif
 }

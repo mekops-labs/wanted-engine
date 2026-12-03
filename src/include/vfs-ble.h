@@ -12,6 +12,8 @@
 #define BLE_ADDR_LEN 6
 #define BLE_ADV_INTERVAL_MIN_MS 20
 #define BLE_ADV_INTERVAL_MAX_MS 10240
+#define BLE_ADV_LEGACY_MAX 31U
+#define BLE_ADV_EXT_MAX 1650U
 
 #define BLE_CHR_READ (1U << 0)
 #define BLE_CHR_WRITE (1U << 1)
@@ -47,6 +49,20 @@ typedef enum {
     BLE_PEER_CONNECTED,
     BLE_PEER_BONDED,
 } ble_peer_state_t;
+
+typedef enum {
+    BLE_ADDR_PUBLIC = 0,
+    BLE_ADDR_RANDOM,
+} ble_addr_type_t;
+
+typedef enum {
+    BLE_ADV_IND = 0,
+    BLE_ADV_NONCONN,
+    BLE_ADV_SCAN_IND,
+    BLE_ADV_DIRECT,
+    BLE_ADV_RSP,
+    BLE_ADV_EXT,
+} ble_adv_kind_t;
 
 typedef struct ble_gatt_chr_t {
     const char *name; /* [A-Za-z0-9_-], at most BLE_NAME_MAX */
@@ -150,3 +166,7 @@ void BleOnGattWrite(uint16_t chrIdx, const uint8_t *data, size_t len);
 int BleOnGattRead(uint16_t chrIdx, uint8_t *buf, size_t *len);
 void BleOnIndicateDone(uint16_t chrIdx, int status);
 void BleOnTxAvailable(void);
+void BleOnAdvReport(const uint8_t addr[BLE_ADDR_LEN], ble_addr_type_t addrType,
+                    int8_t rssi, ble_adv_kind_t kind, const uint8_t *data,
+                    size_t len);
+void BleOnAdvDropped(void);
