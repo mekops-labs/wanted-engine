@@ -1240,7 +1240,12 @@ static int onCentralGapEvent(struct ble_gap_event *event, void *arg) {
             }
             BleOnCentralPairResult(true, sec, NULL);
         } else if (centralPairing || centralPairAction != 0) {
-            BleOnCentralPairResult(false, BLE_CENTRAL_SEC_NONE, "auth_failed");
+            /* The stack's own 30 s pairing timeout reaches the wapp as the
+             * same timeout the core reports for an unanswered prompt. */
+            BleOnCentralPairResult(false, BLE_CENTRAL_SEC_NONE,
+                                   event->enc_change.status == BLE_HS_ETIMEOUT
+                                       ? "timeout"
+                                       : "auth_failed");
         }
         centralPairing = false;
         centralPairAction = 0;
