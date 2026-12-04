@@ -8,6 +8,9 @@
 #      REPO      — repository root
 #      STAGE_SSL — "1" to stage libopenssl into the SDK (once per SDK)
 #      STAGE_UCI — "1" to cross-build uci + jshn into the SDK (once per SDK)
+#      OPENWRT_SDK_AARCH64, OPENWRT_SDK_MIPSEL — an extracted SDK directory the
+#                  architecture keyword resolves to instead of the download,
+#                  as the CI image sets
 # Out: SDK, SDK_TARGET_ROOT, UCI_ROOT (empty unless STAGE_UCI populated one),
 #      PKG_ARCH, QEMU_ARCH, plus the OPENWRT_* and STAGING_DIR variables
 #      cmake/toolchain-openwrt.cmake reads.
@@ -26,8 +29,8 @@ openwrt_sdk_url() { # $1 = target path, $2 = target slug
         "$OPENWRT_RELEASE" "$1" "$OPENWRT_RELEASE" "$2" "$OPENWRT_GCC"
 }
 case "$SDK_ARG" in
-    aarch64) SDK_ARG="$(openwrt_sdk_url armsr/armv8 armsr-armv8)" ;;
-    mipsel)  SDK_ARG="$(openwrt_sdk_url malta/le malta-le)" ;;
+    aarch64) SDK_ARG="${OPENWRT_SDK_AARCH64:-$(openwrt_sdk_url armsr/armv8 armsr-armv8)}" ;;
+    mipsel)  SDK_ARG="${OPENWRT_SDK_MIPSEL:-$(openwrt_sdk_url malta/le malta-le)}" ;;
 esac
 
 # --- resolve the SDK (download+extract a URL, or use a directory) ---------
@@ -88,10 +91,22 @@ if [ -z "$SDK_TARGET_ROOT" ]; then
     log "no staged rootfs; using the toolchain sysroot as the loader root"
 fi
 
+# --- what still needs staging --------------------------------------------
+need_ssl=0
+if [ "${STAGE_SSL:-0}" = "1" ] &&
+    ! ls "$SDK"/staging_dir/target-*/usr/lib/libssl.so.* >/dev/null 2>&1; then
+    need_ssl=1
+fi
+need_uci=0
+if [ "${STAGE_UCI:-0}" = "1" ] &&
+    ! ls "$SDK"/staging_dir/target-*/root-*/sbin/uci >/dev/null 2>&1; then
+    need_uci=1
+fi
+
 # --- shared helpers for staging a feed package into the SDK ---------------
-# Both STAGE_SSL and STAGE_UCI below need these; defined once regardless of
-# whether either is requested.
-if [ "${STAGE_SSL:-0}" = "1" ] || [ "${STAGE_UCI:-0}" = "1" ]; then
+# Only when a stage below runs: taking ownership of an SDK baked into an image
+# would copy all of it into the container's writable layer.
+if [ "$need_ssl" = "1" ] || [ "$need_uci" = "1" ]; then
     if ! awk 'BEGIN { a[1] = 1; asort(a) }' >/dev/null 2>&1; then
         echo "sdk-env: gawk (asort) missing — build image lacks the" >&2
         echo "  OpenWRT SDK prerequisites; see docker/Dockerfile." >&2
@@ -125,7 +140,7 @@ sdk_step() {
 
 # --- stage libopenssl into the SDK (once) ---------------------------------
 if [ "${STAGE_SSL:-0}" = "1" ]; then
-    if ls "$SDK"/staging_dir/target-*/usr/lib/libssl.so.* >/dev/null 2>&1; then
+    if [ "$need_ssl" = "0" ]; then
         log "OpenSSL already staged in SDK"
     else
         log "staging OpenSSL into SDK (one-time per SDK)"
@@ -147,7 +162,7 @@ fi
 # staging convention) with sbin/uci, usr/bin/jshn, usr/share/libubox/jshn.sh
 # and lib/config/uci.sh — exported as UCI_ROOT once done.
 if [ "${STAGE_UCI:-0}" = "1" ]; then
-    if ls "$SDK"/staging_dir/target-*/root-*/sbin/uci >/dev/null 2>&1; then
+    if [ "$need_uci" = "0" ]; then
         log "uci already staged in SDK"
     else
         log "staging uci + jshn into SDK (one-time per SDK)"
