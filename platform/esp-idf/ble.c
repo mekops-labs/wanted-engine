@@ -15,6 +15,7 @@
 
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "host/ble_att.h"
 #include "host/ble_hs.h"
 #include "host/ble_sm.h"
@@ -85,11 +86,24 @@ typedef struct ext_adv_slot_t {
 } ext_adv_slot_t;
 
 static ext_adv_slot_t extSlots[BLE_EXT_SLOTS];
+
+/* Chains whose slot was taken; their remaining fragments are dropped. */
+#define BLE_EXT_EVICTED 4U
+
+typedef struct ext_evicted_t {
+    bool used;
+    uint8_t addr[BLE_ADDR_LEN];
+    uint8_t sid;
+} ext_evicted_t;
+
+static ext_evicted_t extEvicted[BLE_EXT_EVICTED];
+static uint8_t extEvictNext;
 #endif
 #endif
 
 #ifdef CONFIG_WANTED_BLE_CENTRAL
 #define CEN_MAX_SVCS 16U
+#define CEN_PASSKEY_MOD 1000000U
 #define CEN_MAX_SVC_CHRS 64U
 
 typedef struct cen_disc_svc_t {
@@ -216,6 +230,18 @@ static bool bondCheckPassed(uint16_t handle, uint16_t chrIdx) {
     return desc.sec_state.bonded != 0;
 }
 
+/* The peer role accepts only a bonded, MITM-protected LE Secure Connections
+ * link. The bond record says whether its pairing used Secure Connections. */
+static bool peerLinkSecure(const struct ble_gap_conn_desc *desc) {
+    if (!desc->sec_state.authenticated || !desc->sec_state.bonded)
+        return false;
+    struct ble_store_key_sec key;
+    struct ble_store_value_sec val;
+    memset(&key, 0, sizeof(key));
+    key.peer_addr = desc->peer_id_addr;
+    return ble_store_read_peer_sec(&key, &val) == 0 && val.sc != 0;
+}
+
 static int gattAccessCb(uint16_t handle, uint16_t attrHandle,
                         struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)attrHandle;
@@ -309,9 +335,10 @@ static int onPeerGapEvent(struct ble_gap_event *event, void *arg) {
         bool encrypted =
             ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0 &&
             event->enc_change.status == 0 && desc.sec_state.encrypted;
-        if (encrypted && desc.sec_state.authenticated == 0) {
-            /* Just Works; NimBLE stored its keys before this event. */
-            ESP_LOGW(TAG, "unauthenticated link refused");
+        if (encrypted && !peerLinkSecure(&desc)) {
+            /* Just Works, or a pairing that ran with the central role's
+             * settings; NimBLE stored any keys before this event. */
+            ESP_LOGW(TAG, "link without an LE Secure Connections bond refused");
             ble_store_util_delete_peer(&desc.peer_id_addr);
             ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_AUTH_FAIL);
             encrypted = false;
@@ -423,6 +450,41 @@ static ext_adv_slot_t *findExtSlot(const uint8_t addr[BLE_ADDR_LEN],
     return NULL;
 }
 
+static void markEvicted(const ext_adv_slot_t *s) {
+    ext_evicted_t *e = &extEvicted[extEvictNext];
+    extEvictNext = (uint8_t)((extEvictNext + 1U) % BLE_EXT_EVICTED);
+    e->used = true;
+    e->sid = s->sid;
+    memcpy(e->addr, s->addr, BLE_ADDR_LEN);
+}
+
+/* True when the fragment belongs to an evicted chain; its last fragment
+ * clears the mark. */
+static bool takeEvicted(const uint8_t addr[BLE_ADDR_LEN], uint8_t sid,
+                        bool last) {
+    for (size_t i = 0; i < BLE_EXT_EVICTED; i++) {
+        ext_evicted_t *e = &extEvicted[i];
+        if (e->used && e->sid == sid &&
+            memcmp(e->addr, addr, BLE_ADDR_LEN) == 0) {
+            if (last)
+                e->used = false;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Drops every chain in reassembly, as when the scan restarts. */
+static void evictAllExtSlots(void) {
+    for (size_t i = 0; i < BLE_EXT_SLOTS; i++) {
+        if (extSlots[i].used) {
+            markEvicted(&extSlots[i]);
+            BleOnAdvDropped();
+        }
+    }
+    memset(extSlots, 0, sizeof(extSlots));
+}
+
 static ext_adv_slot_t *allocExtSlot(const uint8_t addr[BLE_ADDR_LEN],
                                     uint8_t sid) {
     for (size_t i = 0; i < BLE_EXT_SLOTS; i++) {
@@ -437,6 +499,7 @@ static ext_adv_slot_t *allocExtSlot(const uint8_t addr[BLE_ADDR_LEN],
     }
     BleOnAdvDropped();
     ext_adv_slot_t *s = &extSlots[0];
+    markEvicted(s);
     memset(s, 0, sizeof(*s));
     s->used = true;
     s->sid = sid;
@@ -448,6 +511,9 @@ static void handleExtFrag(const uint8_t addr[BLE_ADDR_LEN],
                           ble_addr_type_t atype,
                           const struct ble_gap_ext_disc_desc *ed) {
     ext_adv_slot_t *s = findExtSlot(addr, ed->sid);
+    bool last = ed->data_status != BLE_GAP_EXT_ADV_DATA_STATUS_INCOMPLETE;
+    if (s == NULL && takeEvicted(addr, ed->sid, last))
+        return;
     if (ed->data_status == BLE_GAP_EXT_ADV_DATA_STATUS_TRUNCATED) {
         if (s != NULL)
             s->used = false;
@@ -562,6 +628,7 @@ static void onReset(int reason) {
 #endif
 #if MYNEWT_VAL(BLE_EXT_ADV)
     memset(extSlots, 0, sizeof(extSlots));
+    memset(extEvicted, 0, sizeof(extEvicted));
 #endif
 #endif
 #ifdef CONFIG_WANTED_BLE_CENTRAL
@@ -958,7 +1025,7 @@ static int nimbleScanStart(void *ctx, bool active,
     else
         memset(&scanFilter, 0, sizeof(scanFilter));
 #if MYNEWT_VAL(BLE_EXT_ADV)
-    memset(extSlots, 0, sizeof(extSlots));
+    evictAllExtSlots();
 #endif
     scanActive = true;
     int rc = startScanGap(active);
@@ -981,11 +1048,9 @@ static int nimbleScanStop(void *ctx) {
 #ifdef CONFIG_WANTED_BLE_CENTRAL
 static void resumeScanIfPaused(void) {
 #ifdef CONFIG_WANTED_BLE_SCAN
-    if (scanPausedForConn) {
+    /* Stay paused if the stack refuses, so the next event retries. */
+    if (scanPausedForConn && (!scanActive || startScanGap(scanActiveMode) == 0))
         scanPausedForConn = false;
-        if (scanActive)
-            (void)startScanGap(scanActiveMode);
-    }
 #endif
 }
 
@@ -1171,10 +1236,15 @@ static int onCentralGapEvent(struct ble_gap_event *event, void *arg) {
                 key.peer_addr = desc.peer_id_addr;
                 centralPeerBonded = ble_store_read_peer_sec(&key, &val) == 0;
             }
-            BleOnCentralConnected(ble_att_mtu(centralConnHandle));
+            /* The core gave up before the link formed; end it. */
+            if (!BleOnCentralConnected(ble_att_mtu(centralConnHandle)))
+                (void)ble_gap_terminate(centralConnHandle,
+                                        BLE_ERR_REM_USER_CONN_TERM);
         } else {
             centralConnHandle = BLE_HS_CONN_HANDLE_NONE;
-            BleOnCentralConnectFailed("connect_failed");
+            BleOnCentralConnectFailed(event->connect.status == BLE_HS_ETIMEOUT
+                                          ? "timeout"
+                                          : "connect_failed");
         }
         return 0;
 
@@ -1184,6 +1254,7 @@ static int onCentralGapEvent(struct ble_gap_event *event, void *arg) {
         centralPairing = false;
         centralPairAction = 0;
         setPeerSmCfg();
+        resumeScanIfPaused();
         BleOnCentralDisconnected(disconnectReason(
             event->disconnect.reason, reasonBuf, sizeof(reasonBuf)));
         return 0;
@@ -1215,6 +1286,17 @@ static int onCentralGapEvent(struct ble_gap_event *event, void *arg) {
         } else if (event->passkey.params.action == BLE_SM_IOACT_INPUT) {
             centralPairAction = BLE_SM_IOACT_INPUT;
             BleOnCentralPairPasskey();
+        } else if (event->passkey.params.action == BLE_SM_IOACT_DISP) {
+            struct ble_sm_io io;
+            memset(&io, 0, sizeof(io));
+            io.action = BLE_SM_IOACT_DISP;
+            io.passkey = esp_random() % CEN_PASSKEY_MOD;
+            centralPairAction = BLE_SM_IOACT_DISP;
+            if (ble_sm_inject_io(event->passkey.conn_handle, &io) == 0)
+                BleOnCentralPairDisplay(io.passkey);
+            else
+                ble_gap_terminate(event->passkey.conn_handle,
+                                  BLE_ERR_AUTH_FAIL);
         } else {
             ble_gap_terminate(event->passkey.conn_handle,
                               BLE_ERR_REM_USER_CONN_TERM);
@@ -1289,8 +1371,8 @@ static int nimbleCentralDisconnect(void *ctx) {
         return (rc == 0 || rc == BLE_HS_ENOTCONN) ? 0 : -EIO;
     }
     if (ble_gap_conn_active()) {
+        /* The CONNECT event that ends the attempt resumes a paused scan. */
         int rc = ble_gap_conn_cancel();
-        resumeScanIfPaused();
         return (rc == 0 || rc == BLE_HS_EALREADY) ? 0 : -EIO;
     }
     resumeScanIfPaused();
@@ -1414,9 +1496,8 @@ static int nimbleGattcSubscribe(void *ctx, uint16_t cccdHandle,
         val[0] = 1;
     else if (mode == BLE_SUB_INDICATE)
         val[0] = 2;
-    ble_gatt_attr_fn *cb = mode == BLE_SUB_NONE ? NULL : onCentralSubCb;
     int rc = ble_gattc_write_flat(centralConnHandle, cccdHandle, val,
-                                  sizeof(val), cb, NULL);
+                                  sizeof(val), onCentralSubCb, NULL);
     return rc == 0 ? 0 : -EIO;
 }
 
@@ -1453,8 +1534,9 @@ static int nimbleCentralPairCancel(void *ctx) {
         return -ENOTCONN;
     if (centralPairAction == BLE_SM_IOACT_NUMCMP)
         return nimbleCentralPairReply(ctx, false);
-    /* NimBLE cannot decline a passkey request; end the link instead. */
-    if (centralPairAction == BLE_SM_IOACT_INPUT)
+    /* NimBLE cannot decline a passkey; end the link instead. */
+    if (centralPairAction == BLE_SM_IOACT_INPUT ||
+        centralPairAction == BLE_SM_IOACT_DISP)
         return ble_gap_terminate(centralConnHandle, BLE_ERR_AUTH_FAIL) == 0
                    ? 0
                    : -EIO;
