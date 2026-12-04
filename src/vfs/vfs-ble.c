@@ -63,10 +63,25 @@ static const char id[] = {'B', 'l', 'E', 'd'};
     (BLE_TEXT_PEER_MAX > BLE_TEXT_BONDS_MAX ? BLE_TEXT_PEER_MAX                \
                                             : BLE_TEXT_BONDS_MAX)
 
-#ifdef CONFIG_WANTED_BLE_GATT
-#define BLE_ROLES "gatt"
-#else
-#define BLE_ROLES ""
+/* Every slot holds a reassembled extended advertisement. */
+#define BLE_ADV_SLOT_MAX BLE_ADV_EXT_MAX
+
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+#define BLE_CENTRAL_MAX_SVCS 16U
+#define BLE_CENTRAL_MAX_CHRS 64U
+#define BLE_CENTRAL_DIR_NAME 52U
+#define BLE_TEXT_CENTRAL_MAX 320U
+#define BLE_CENTRAL_CONN_DEFAULT_S 10U
+#define BLE_CENTRAL_CONN_MIN_S 1U
+#define BLE_CENTRAL_CONN_MAX_S 60U
+#define BLE_CENTRAL_PAIR_NONE 0U
+#define BLE_CENTRAL_PAIR_COMPARE 1U
+#define BLE_CENTRAL_PAIR_PASSKEY 2U
+#define BLE_CENTRAL_PAIR_DISPLAY 3U
+#define BLE_ATT_OP_READ 1U
+#define BLE_ATT_OP_WRITE 2U
+#define BLE_ATT_OP_SUB 3U
+#define BLE_REASON_MAX 32U
 #endif
 
 #define BLE_GRANT_SCAN (1U << 0)
@@ -83,6 +98,18 @@ static const char id[] = {'B', 'l', 'E', 'd'};
 #define BLE_NODE_PEER_BONDS 5
 #define BLE_NODE_GATT_DIR 6
 #define BLE_NODE_GATT_CHR 7
+#define BLE_NODE_SCAN_CTL 8
+#define BLE_NODE_SCAN_ADV 9
+#define BLE_NODE_CENTRAL_DIR 10
+#define BLE_NODE_CENTRAL_CTL 11
+#define BLE_NODE_CENTRAL_STATE 12
+#define BLE_NODE_CENTRAL_GATT_DIR 13
+#define BLE_NODE_CENTRAL_SVC_DIR 14
+#define BLE_NODE_CENTRAL_CHR_DIR 15
+#define BLE_NODE_CENTRAL_PROPS 16
+#define BLE_NODE_CENTRAL_VALUE 17
+#define BLE_NODE_CENTRAL_CMD 18
+#define BLE_NODE_CENTRAL_NOTIFY 19
 
 typedef struct ble_byte_queue_t {
     uint8_t *bytes;
@@ -121,7 +148,81 @@ typedef struct ble_actions_t {
     bool disconnect;
     bool pairReply;
     bool pairConfirm;
+    bool centralDisconnect;
+    bool centralPairCancel;
 } ble_actions_t;
+
+#ifdef CONFIG_WANTED_BLE_SCAN
+typedef struct ble_adv_entry_t {
+    uint64_t tMs;
+    uint8_t addr[BLE_ADDR_LEN];
+    ble_addr_type_t addrType;
+    int8_t rssi;
+    ble_adv_kind_t kind;
+    uint16_t len;
+} ble_adv_entry_t;
+#endif
+
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+typedef struct ble_csvc_t {
+    uint16_t startHandle;
+    uint16_t endHandle;
+    wanted_ble_uuid_t uuid;
+    char dirName[BLE_CENTRAL_DIR_NAME];
+} ble_csvc_t;
+
+typedef struct ble_cchr_t {
+    uint16_t valHandle;
+    uint16_t cccdHandle;
+    uint8_t svcIdx;
+    uint8_t props;
+    wanted_ble_uuid_t uuid;
+    char dirName[BLE_CENTRAL_DIR_NAME];
+    bool notifyOpen;
+    ble_byte_queue_t *notifyRx; /* pool entry while notifyOpen */
+} ble_cchr_t;
+
+typedef struct ble_central_t {
+    const struct vfs_driver_ctx_t *owner;
+    size_t openCount;
+    ble_central_state_t state;
+    uint32_t connGen;
+    uint8_t addr[BLE_ADDR_LEN];
+    ble_addr_type_t addrType;
+    uint16_t mtu;
+    ble_central_sec_t security;
+    uint64_t connDeadlineMs;
+    bool connTimedOut;
+    bool discFailed;
+
+    uint8_t pairWaitKind;
+    uint32_t pairCode;
+    uint64_t pairDeadlineMs;
+    bool hasPairResult;
+    bool pairOk;
+    bool pairTimedOut; /* drop the backing's late result for that pairing */
+    char pairFailReason[BLE_REASON_MAX];
+    uint8_t attErr;
+    char connErr[BLE_REASON_MAX];
+    uint32_t notifyDropped;
+
+    ble_csvc_t svcs[BLE_CENTRAL_MAX_SVCS];
+    size_t svcCount;
+    ble_cchr_t chrs[BLE_CENTRAL_MAX_CHRS];
+    size_t chrCount;
+
+    bool attPending;
+    bool attOrphan; /* no waiter: the slot frees itself on completion */
+    uint8_t attOp;
+    uint32_t attGen;
+    bool attDone;
+    int attStatus;
+    uint8_t attOpErr;
+    uint8_t readBuf[BLE_GATT_MAX_LEN];
+    size_t readLen;
+    uint64_t attDeadlineMs;
+} ble_central_t;
+#endif
 
 static struct {
     platform_mutex_t *lock;
@@ -132,6 +233,9 @@ static struct {
     bool controllerReady;
     uint8_t advSets;
     bool extScan;
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    uint8_t notifyPoolUsed; /* bit i: notifyPool[i] is taken */
+#endif
     uint32_t advDropped;
 
     bool tableValid;
@@ -173,6 +277,26 @@ static struct {
     ble_ind_wait_t *indWait; /* NULL once its writer has left */
     uint64_t indDeadlineMs;
 
+#ifdef CONFIG_WANTED_BLE_SCAN
+    const struct vfs_driver_ctx_t *scanOwner;
+    size_t scanGrants; /* drivers granted scan; the ring lives while >0 */
+    size_t scanOpenCount;
+    bool scanRunning;
+    bool scanWanted; /* owner's last scan start, restarted after a reset */
+    bool scanWantActive;
+    ble_addr_filter_t scanWantFilter;
+    ble_adv_entry_t *advRing;
+    uint8_t *advData;
+    size_t advHead;
+    size_t advCount;
+#endif
+
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    ble_central_t central;
+    size_t centralGrants; /* drivers granted central; the pool lives while >0 */
+    ble_byte_queue_t notifyPool[CONFIG_WANTED_BLE_CENTRAL_NOTIFY_FILES];
+#endif
+
     plat_ready_t *waiters[CONFIG_WANTED_MAX_WAPPS];
     size_t waiterCount;
 } core;
@@ -183,9 +307,13 @@ static volatile int peerWindowSnap = 0;
 struct ble_fd_t {
     bool used;
     uint8_t node;
+    uint8_t svcIdx;
     uint8_t chrIdx;
     bool nonblock;
     bool ownsGatt;
+    bool ownsScan;
+    bool ownsCentral;
+    uint32_t connGen;
     int textSlot; /* -1 when the node is not a text file */
     size_t textLen;
     size_t offset;
@@ -305,8 +433,7 @@ static int parseUint(const char *s, size_t len, uint32_t *out) {
 
 /* ── Byte-ring queues ────────────────────────────────────────────────────── */
 
-static int qInit(ble_byte_queue_t *q, size_t byteCap) {
-    size_t itemCap = byteCap / BLE_QUEUE_MIN_ITEM;
+static int qInitExact(ble_byte_queue_t *q, size_t byteCap, size_t itemCap) {
     if (itemCap == 0)
         itemCap = 1;
     memset(q, 0, sizeof(*q));
@@ -321,6 +448,10 @@ static int qInit(ble_byte_queue_t *q, size_t byteCap) {
     q->byteCap = byteCap;
     q->itemCap = itemCap;
     return 0;
+}
+
+static int qInit(ble_byte_queue_t *q, size_t byteCap) {
+    return qInitExact(q, byteCap, byteCap / BLE_QUEUE_MIN_ITEM);
 }
 
 static void qFree(ble_byte_queue_t *q) {
@@ -499,8 +630,13 @@ static void updateSnapshotsLocked(void) {
 
 /* Compute backing advertising changes under lock; executed after unlock. */
 static void reconcileAdvLocked(ble_actions_t *act) {
+    bool centralBusy = false;
+#if defined(CONFIG_WANTED_BLE_CENTRAL) &&                                      \
+    (CONFIG_WANTED_BLE_MAX_CONNECTIONS == 1)
+    centralBusy = core.central.state != BLE_CENTRAL_IDLE;
+#endif
     bool wantAdv = core.controllerReady && core.tableValid && !core.connected &&
-                   (core.bondCount > 0 || core.windowOpen);
+                   !centralBusy && (core.bondCount > 0 || core.windowOpen);
     bool wantWithName = core.windowOpen;
     bool wantFilterAccept = !core.windowOpen;
 
@@ -538,6 +674,10 @@ static void execActions(const ble_actions_t *act) {
         return;
     if (act->pairReply && core.ops.pair_reply != NULL)
         (void)core.ops.pair_reply(core.opsCtx, act->pairConfirm);
+    if (act->centralPairCancel && core.ops.central_pair_cancel != NULL)
+        (void)core.ops.central_pair_cancel(core.opsCtx);
+    if (act->centralDisconnect && core.ops.central_disconnect != NULL)
+        (void)core.ops.central_disconnect(core.opsCtx);
     if (act->disconnect && core.ops.disconnect != NULL)
         (void)core.ops.disconnect(core.opsCtx);
     if (act->stopAdv && core.ops.peer_adv_stop != NULL)
@@ -556,6 +696,84 @@ static void execActions(const ble_actions_t *act) {
         }
     }
 }
+
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+/* A link exists and pairing prompts can arrive. */
+static bool centralLinkUpLocked(void) {
+    return core.central.state == BLE_CENTRAL_DISCOVERING ||
+           core.central.state == BLE_CENTRAL_READY;
+}
+
+static ble_byte_queue_t *notifyQTakeLocked(void) {
+    for (size_t i = 0; i < CONFIG_WANTED_BLE_CENTRAL_NOTIFY_FILES; i++) {
+        uint8_t bit = (uint8_t)(1U << i);
+        if (!(core.notifyPoolUsed & bit) && core.notifyPool[i].bytes != NULL) {
+            core.notifyPoolUsed |= bit;
+            qClear(&core.notifyPool[i]);
+            return &core.notifyPool[i];
+        }
+    }
+    return NULL;
+}
+
+static void notifyQGiveLocked(ble_byte_queue_t *q) {
+    for (size_t i = 0; i < CONFIG_WANTED_BLE_CENTRAL_NOTIFY_FILES; i++) {
+        if (q == &core.notifyPool[i]) {
+            qClear(q);
+            core.notifyPoolUsed &= (uint8_t)~(1U << i);
+        }
+    }
+}
+
+static void copyReasonStr(char dst[BLE_REASON_MAX], const char *src) {
+    if (src == NULL || src[0] == '\0') {
+        dst[0] = '\0';
+        return;
+    }
+    snprintf(dst, BLE_REASON_MAX, "%s", src);
+}
+
+static void centralSetAttDoneLocked(int status, uint8_t attErr) {
+    if (!core.central.attPending || core.central.attDone)
+        return;
+    core.central.attDone = true;
+    core.central.attStatus = status;
+    core.central.attOpErr = attErr;
+    if (attErr != 0)
+        core.central.attErr = attErr;
+    if (core.central.attOrphan) {
+        core.central.attPending = false;
+        core.central.attOrphan = false;
+    }
+    notifyWaitersLocked();
+}
+
+static void centralClearDiscoveryLocked(void) {
+    for (size_t i = 0; i < core.central.chrCount; i++) {
+        if (core.central.chrs[i].notifyRx != NULL)
+            notifyQGiveLocked(core.central.chrs[i].notifyRx);
+        core.central.chrs[i].notifyRx = NULL;
+        core.central.chrs[i].notifyOpen = false;
+    }
+    core.central.svcCount = 0;
+    core.central.chrCount = 0;
+    core.central.pairWaitKind = BLE_CENTRAL_PAIR_NONE;
+    core.central.pairTimedOut = false;
+    core.central.security = BLE_CENTRAL_SEC_NONE;
+    core.central.mtu = 0;
+}
+
+static void centralEnterIdleLocked(const char *reason, ble_actions_t *act) {
+    core.central.state = BLE_CENTRAL_IDLE;
+    core.central.connGen++;
+    centralClearDiscoveryLocked();
+    centralSetAttDoneLocked(-ENOTCONN, 0);
+    if (reason != NULL)
+        copyReasonStr(core.central.connErr, reason);
+    reconcileAdvLocked(act);
+    notifyWaitersLocked();
+}
+#endif
 
 /* Advance pairing window, comparison, and ATT indication deadlines. */
 static void checkTimersLocked(uint64_t now, ble_actions_t *act) {
@@ -592,6 +810,38 @@ static void checkTimersLocked(uint64_t now, ble_actions_t *act) {
 
     if (core.indPending && now >= core.indDeadlineMs)
         finishIndicationLocked(-ETIMEDOUT);
+
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.central.state == BLE_CENTRAL_CONNECTING &&
+        now >= core.central.connDeadlineMs) {
+        core.central.connTimedOut = true;
+        act->centralDisconnect = true;
+        centralEnterIdleLocked("timeout", act);
+    }
+    if (core.central.pairWaitKind != BLE_CENTRAL_PAIR_NONE &&
+        now >= core.central.pairDeadlineMs) {
+        core.central.pairWaitKind = BLE_CENTRAL_PAIR_NONE;
+        core.central.hasPairResult = true;
+        core.central.pairOk = false;
+        core.central.pairTimedOut = true;
+        copyReasonStr(core.central.pairFailReason, "timeout");
+        act->centralPairCancel = true;
+        notifyWaitersLocked();
+    }
+    if (core.central.attPending && !core.central.attDone &&
+        now >= core.central.attDeadlineMs) {
+        centralSetAttDoneLocked(-ETIMEDOUT, 0);
+        if (core.central.state != BLE_CENTRAL_IDLE) {
+            act->centralDisconnect = true;
+            core.central.state = BLE_CENTRAL_IDLE;
+            core.central.connGen++;
+            centralClearDiscoveryLocked();
+            copyReasonStr(core.central.connErr, "att_timeout");
+            reconcileAdvLocked(act);
+        }
+        notifyWaitersLocked();
+    }
+#endif
 }
 
 static int findBondLocked(const uint8_t addr[BLE_ADDR_LEN]) {
@@ -857,6 +1107,15 @@ void BleReset(void) {
     if (core.lock != NULL) {
         PlatformMutexLock(core.lock);
         freeAllChrBuffersLocked();
+#ifdef CONFIG_WANTED_BLE_SCAN
+        WantedFree(core.advRing);
+        WantedFree(core.advData);
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+        centralClearDiscoveryLocked();
+        for (size_t i = 0; i < CONFIG_WANTED_BLE_CENTRAL_NOTIFY_FILES; i++)
+            qFree(&core.notifyPool[i]);
+#endif
         PlatformMutexUnlock(core.lock);
         PlatformMutexFree(core.lock);
     }
@@ -884,6 +1143,19 @@ void BleOnControllerReady(bool ready, uint8_t advSets, bool extScan) {
         core.connNeedsPair = false;
         core.pairWaiting = false;
         core.mtu = 0;
+#ifdef CONFIG_WANTED_BLE_SCAN
+        core.scanRunning = false;
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+        if (core.central.state != BLE_CENTRAL_IDLE || core.central.attPending ||
+            core.central.chrCount > 0) {
+            core.central.state = BLE_CENTRAL_IDLE;
+            core.central.connGen++;
+            centralClearDiscoveryLocked();
+            centralSetAttDoneLocked(-ENOTCONN, 0);
+            copyReasonStr(core.central.connErr, "controller_reset");
+        }
+#endif
         for (uint8_t i = 0; i < core.chrCount; i++) {
             core.chrRt[i].subNotify = false;
             core.chrRt[i].subIndicate = false;
@@ -928,9 +1200,26 @@ void BleOnControllerReady(bool ready, uint8_t advSets, bool extScan) {
         core.bondCount = listedCnt;
     }
     reconcileAdvLocked(&act);
+#ifdef CONFIG_WANTED_BLE_SCAN
+    bool rescan = core.scanWanted && core.scanOwner != NULL &&
+                  core.hasBacking && core.ops.scan_start != NULL;
+    int (*startFn)(void *, bool, const ble_addr_filter_t *) =
+        core.ops.scan_start;
+    bool scanMode = core.scanWantActive;
+    ble_addr_filter_t scanFilt = core.scanWantFilter;
+#endif
     notifyWaitersLocked();
     PlatformMutexUnlock(core.lock);
     execActions(&act);
+#ifdef CONFIG_WANTED_BLE_SCAN
+    /* The owner's scan stopped with the controller; resume it as it was. */
+    if (rescan) {
+        int rc = startFn(ctx, scanMode, &scanFilt);
+        PlatformMutexLock(core.lock);
+        core.scanRunning = rc == 0 && core.scanWanted && core.controllerReady;
+        PlatformMutexUnlock(core.lock);
+    }
+#endif
 }
 
 void BleOnConnected(const uint8_t peerAddr[BLE_ADDR_LEN]) {
@@ -1140,6 +1429,466 @@ void BleOnTxAvailable(void) {
     PlatformMutexUnlock(core.lock);
 }
 
+void BleOnAdvReport(const uint8_t addr[BLE_ADDR_LEN], ble_addr_type_t addrType,
+                    int8_t rssi, ble_adv_kind_t kind, const uint8_t *data,
+                    size_t len) {
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if (core.lock == NULL || addr == NULL || (len > 0 && data == NULL))
+        return;
+    PlatformMutexLock(core.lock);
+    if (!core.scanRunning || core.advRing == NULL || core.advData == NULL) {
+        PlatformMutexUnlock(core.lock);
+        return;
+    }
+    if (len > BLE_ADV_SLOT_MAX) {
+        core.advDropped++;
+        PlatformMutexUnlock(core.lock);
+        return;
+    }
+    if (core.advCount >= CONFIG_WANTED_BLE_ADV_QUEUE) {
+        core.advHead = (core.advHead + 1U) % CONFIG_WANTED_BLE_ADV_QUEUE;
+        core.advCount--;
+        core.advDropped++;
+    }
+    size_t slot = (core.advHead + core.advCount) % CONFIG_WANTED_BLE_ADV_QUEUE;
+    ble_adv_entry_t *e = &core.advRing[slot];
+    e->tMs = nowMs();
+    memcpy(e->addr, addr, BLE_ADDR_LEN);
+    e->addrType = addrType;
+    e->rssi = rssi;
+    e->kind = kind;
+    e->len = (uint16_t)len;
+    if (len > 0)
+        memcpy(core.advData + (slot * BLE_ADV_SLOT_MAX), data, len);
+    core.advCount++;
+    notifyWaitersLocked();
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)addr;
+    (void)addrType;
+    (void)rssi;
+    (void)kind;
+    (void)data;
+    (void)len;
+#endif
+}
+
+void BleOnAdvDropped(void) {
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if (core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (core.scanRunning)
+        core.advDropped++;
+    PlatformMutexUnlock(core.lock);
+#endif
+}
+
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+static bool centralUuidEqual(const wanted_ble_uuid_t *a,
+                             const wanted_ble_uuid_t *b) {
+    if (a->is128 != b->is128)
+        return false;
+    return a->is128 ? memcmp(a->u128, b->u128, sizeof(a->u128)) == 0
+                    : a->u16 == b->u16;
+}
+
+static void centralFormatUuid(const wanted_ble_uuid_t *u, char *out,
+                              size_t cap) {
+    if (!u->is128) {
+        snprintf(out, cap, "%04x", (unsigned)u->u16);
+        return;
+    }
+    const uint8_t *b = u->u128;
+    snprintf(out, cap,
+             "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%"
+             "02x",
+             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10],
+             b[11], b[12], b[13], b[14], b[15]);
+}
+
+#endif
+
+bool BleOnCentralConnected(uint16_t mtu) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return false;
+    bool expected = false;
+    bool runDisc = false;
+    int (*discFn)(void *) = NULL;
+    void *ctx = NULL;
+    PlatformMutexLock(core.lock);
+    if (core.central.state == BLE_CENTRAL_CONNECTING) {
+        expected = true;
+        core.central.state = BLE_CENTRAL_DISCOVERING;
+        core.central.mtu = mtu >= BLE_DEFAULT_MTU ? mtu : BLE_DEFAULT_MTU;
+        runDisc = core.hasBacking && core.ops.gattc_discover != NULL;
+        discFn = core.ops.gattc_discover;
+        ctx = core.opsCtx;
+        notifyWaitersLocked();
+    }
+    PlatformMutexUnlock(core.lock);
+    if (runDisc) {
+        int rc = discFn(ctx);
+        if (rc < 0) {
+            ble_actions_t act;
+            memset(&act, 0, sizeof(act));
+            PlatformMutexLock(core.lock);
+            if (core.central.state == BLE_CENTRAL_DISCOVERING) {
+                core.central.discFailed = true;
+                act.centralDisconnect = true;
+                centralEnterIdleLocked("discovery_failed", &act);
+            }
+            PlatformMutexUnlock(core.lock);
+            execActions(&act);
+        }
+    }
+    return expected;
+#else
+    (void)mtu;
+    return false;
+#endif
+}
+
+void BleOnCentralConnectFailed(const char *reason) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    ble_actions_t act;
+    memset(&act, 0, sizeof(act));
+    PlatformMutexLock(core.lock);
+    if (core.central.state != BLE_CENTRAL_IDLE) {
+        /* The stack's own connect timeout ends the wait as the core's does. */
+        if (reason != NULL && strcmp(reason, "timeout") == 0)
+            core.central.connTimedOut = true;
+        centralEnterIdleLocked(
+            (reason != NULL && reason[0] != '\0') ? reason : "connect_failed",
+            &act);
+    }
+    PlatformMutexUnlock(core.lock);
+    execActions(&act);
+#else
+    (void)reason;
+#endif
+}
+
+void BleOnCentralDisconnected(const char *reason) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    ble_actions_t act;
+    memset(&act, 0, sizeof(act));
+    PlatformMutexLock(core.lock);
+    if (core.central.state != BLE_CENTRAL_IDLE) {
+        centralEnterIdleLocked(
+            (reason != NULL && reason[0] != '\0') ? reason : "disconnected",
+            &act);
+    } else {
+        /* Peer advertising may have waited for the ACL teardown to finish. */
+        reconcileAdvLocked(&act);
+    }
+    PlatformMutexUnlock(core.lock);
+    execActions(&act);
+#else
+    (void)reason;
+#endif
+}
+
+void BleOnCentralMtu(uint16_t mtu) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (core.central.state != BLE_CENTRAL_IDLE && mtu >= BLE_DEFAULT_MTU)
+        core.central.mtu = mtu;
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)mtu;
+#endif
+}
+
+void BleOnCentralDiscSvc(uint16_t startHandle, uint16_t endHandle,
+                         const wanted_ble_uuid_t *uuid) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL || uuid == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (core.central.state == BLE_CENTRAL_DISCOVERING &&
+        core.central.svcCount < BLE_CENTRAL_MAX_SVCS) {
+        unsigned dup = 1;
+        for (size_t i = 0; i < core.central.svcCount; i++) {
+            if (centralUuidEqual(&core.central.svcs[i].uuid, uuid))
+                dup++;
+        }
+        ble_csvc_t *s = &core.central.svcs[core.central.svcCount++];
+        s->startHandle = startHandle;
+        s->endHandle = endHandle;
+        s->uuid = *uuid;
+        char base[38];
+        centralFormatUuid(uuid, base, sizeof(base));
+        if (dup == 1)
+            snprintf(s->dirName, sizeof(s->dirName), "%s", base);
+        else
+            snprintf(s->dirName, sizeof(s->dirName), "%s.%u", base, dup);
+    }
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)startHandle;
+    (void)endHandle;
+    (void)uuid;
+#endif
+}
+
+void BleOnCentralDiscChr(uint16_t svcStartHandle, uint16_t valHandle,
+                         uint16_t cccdHandle, uint8_t props,
+                         const wanted_ble_uuid_t *uuid) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL || uuid == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (core.central.state == BLE_CENTRAL_DISCOVERING &&
+        core.central.chrCount < BLE_CENTRAL_MAX_CHRS) {
+        int svcIdx = -1;
+        for (size_t i = 0; i < core.central.svcCount; i++) {
+            if (core.central.svcs[i].startHandle == svcStartHandle) {
+                svcIdx = (int)i;
+                break;
+            }
+        }
+        if (svcIdx >= 0) {
+            unsigned dup = 1;
+            for (size_t i = 0; i < core.central.chrCount; i++) {
+                if (core.central.chrs[i].svcIdx == (uint8_t)svcIdx &&
+                    centralUuidEqual(&core.central.chrs[i].uuid, uuid))
+                    dup++;
+            }
+            ble_cchr_t *c = &core.central.chrs[core.central.chrCount++];
+            memset(c, 0, sizeof(*c));
+            c->valHandle = valHandle;
+            c->cccdHandle = cccdHandle;
+            c->svcIdx = (uint8_t)svcIdx;
+            c->props = props;
+            c->uuid = *uuid;
+            char base[38];
+            centralFormatUuid(uuid, base, sizeof(base));
+            if (dup == 1)
+                snprintf(c->dirName, sizeof(c->dirName), "%s", base);
+            else
+                snprintf(c->dirName, sizeof(c->dirName), "%s.%u", base, dup);
+        }
+    }
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)svcStartHandle;
+    (void)valHandle;
+    (void)cccdHandle;
+    (void)props;
+    (void)uuid;
+#endif
+}
+
+void BleOnCentralDiscDone(int status) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    ble_actions_t act;
+    memset(&act, 0, sizeof(act));
+    PlatformMutexLock(core.lock);
+    if (core.central.state == BLE_CENTRAL_DISCOVERING) {
+        if (status == 0) {
+            core.central.state = BLE_CENTRAL_READY;
+            notifyWaitersLocked();
+        } else {
+            core.central.discFailed = true;
+            act.centralDisconnect = true;
+            centralEnterIdleLocked("discovery_failed", &act);
+        }
+    }
+    PlatformMutexUnlock(core.lock);
+    execActions(&act);
+#else
+    (void)status;
+#endif
+}
+
+void BleOnCentralReadDone(int status, uint8_t attErr, const uint8_t *data,
+                          size_t len) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (core.central.attPending && !core.central.attDone &&
+        core.central.attOp == BLE_ATT_OP_READ) {
+        if (status == 0 && attErr == 0) {
+            if (len > BLE_GATT_MAX_LEN) {
+                centralSetAttDoneLocked(-EMSGSIZE, 0);
+            } else {
+                if (len > 0 && data != NULL)
+                    memcpy(core.central.readBuf, data, len);
+                core.central.readLen = len;
+                centralSetAttDoneLocked(0, 0);
+            }
+        } else {
+            centralSetAttDoneLocked(status < 0 ? status : -EIO, attErr);
+        }
+    }
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)status;
+    (void)attErr;
+    (void)data;
+    (void)len;
+#endif
+}
+
+void BleOnCentralWriteDone(int status, uint8_t attErr) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (core.central.attPending && !core.central.attDone &&
+        core.central.attOp == BLE_ATT_OP_WRITE) {
+        int st = 0;
+        if (status < 0)
+            st = status;
+        else if (status != 0 || attErr != 0)
+            st = -EIO;
+        centralSetAttDoneLocked(st, attErr);
+    }
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)status;
+    (void)attErr;
+#endif
+}
+
+void BleOnCentralSubscribeDone(int status, uint8_t attErr) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (core.central.attPending && !core.central.attDone &&
+        core.central.attOp == BLE_ATT_OP_SUB) {
+        int st = 0;
+        if (status < 0)
+            st = status;
+        else if (status != 0 || attErr != 0)
+            st = -EIO;
+        centralSetAttDoneLocked(st, attErr);
+    }
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)status;
+    (void)attErr;
+#endif
+}
+
+void BleOnCentralNotify(uint16_t valHandle, const uint8_t *data, size_t len) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL || (len > 0 && data == NULL))
+        return;
+    PlatformMutexLock(core.lock);
+    if (core.central.state == BLE_CENTRAL_READY && len <= BLE_GATT_MAX_LEN) {
+        for (size_t i = 0; i < core.central.chrCount; i++) {
+            ble_cchr_t *c = &core.central.chrs[i];
+            if (c->valHandle == valHandle && c->notifyOpen) {
+                core.central.notifyDropped += qPushDrop(c->notifyRx, data, len);
+                notifyWaitersLocked();
+                break;
+            }
+        }
+    }
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)valHandle;
+    (void)data;
+    (void)len;
+#endif
+}
+
+void BleOnCentralPairCompare(uint32_t passkey) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (centralLinkUpLocked()) {
+        core.central.pairWaitKind = BLE_CENTRAL_PAIR_COMPARE;
+        core.central.pairTimedOut = false;
+        core.central.pairCode = passkey;
+        core.central.pairDeadlineMs = nowMs() + BLE_PAIR_TIMEOUT_MS;
+        notifyWaitersLocked();
+    }
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)passkey;
+#endif
+}
+
+void BleOnCentralPairDisplay(uint32_t passkey) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (centralLinkUpLocked()) {
+        core.central.pairWaitKind = BLE_CENTRAL_PAIR_DISPLAY;
+        core.central.pairTimedOut = false;
+        core.central.pairCode = passkey;
+        core.central.pairDeadlineMs = nowMs() + BLE_PAIR_TIMEOUT_MS;
+        notifyWaitersLocked();
+    }
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)passkey;
+#endif
+}
+
+void BleOnCentralPairPasskey(void) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (centralLinkUpLocked()) {
+        core.central.pairWaitKind = BLE_CENTRAL_PAIR_PASSKEY;
+        core.central.pairTimedOut = false;
+        core.central.pairCode = 0;
+        core.central.pairDeadlineMs = nowMs() + BLE_PAIR_TIMEOUT_MS;
+        notifyWaitersLocked();
+    }
+    PlatformMutexUnlock(core.lock);
+#endif
+}
+
+void BleOnCentralPairResult(bool ok, ble_central_sec_t sec,
+                            const char *reason) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (core.central.pairTimedOut) {
+        core.central.pairTimedOut = false;
+        PlatformMutexUnlock(core.lock);
+        return;
+    }
+    core.central.pairWaitKind = BLE_CENTRAL_PAIR_NONE;
+    core.central.hasPairResult = true;
+    core.central.pairOk = ok;
+    if (ok) {
+        core.central.security = sec;
+        core.central.pairFailReason[0] = '\0';
+    } else {
+        copyReasonStr(core.central.pairFailReason,
+                      (reason != NULL && reason[0] != '\0') ? reason
+                                                            : "failed");
+    }
+    notifyWaitersLocked();
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)ok;
+    (void)sec;
+    (void)reason;
+#endif
+}
+
 /* ── Grant & path parsing ────────────────────────────────────────────────── */
 
 static int parseGrant(const char *options, uint8_t *outGrants) {
@@ -1154,12 +1903,14 @@ static int parseGrant(const char *options, uint8_t *outGrants) {
         if (len == 0)
             return -EINVAL;
 
-        /* Only the GATT role has nodes; the other clauses are not built. */
         uint8_t flag = 0;
         bool built = false;
         bool tableMissing = false;
         if (len == 4 && strncmp(p, "scan", 4) == 0) {
             flag = BLE_GRANT_SCAN;
+#ifdef CONFIG_WANTED_BLE_SCAN
+            built = true;
+#endif
         } else if (len == 4 && strncmp(p, "gatt", 4) == 0) {
             flag = BLE_GRANT_GATT;
 #ifdef CONFIG_WANTED_BLE_GATT
@@ -1170,6 +1921,9 @@ static int parseGrant(const char *options, uint8_t *outGrants) {
             flag = BLE_GRANT_BEACON;
         } else if (len == 7 && strncmp(p, "central", 7) == 0) {
             flag = BLE_GRANT_CENTRAL;
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+            built = true;
+#endif
         } else if (len == 5 && strncmp(p, "l2cap", 5) == 0) {
             flag = BLE_GRANT_L2CAP;
         } else {
@@ -1196,11 +1950,124 @@ static bool hasPeerGrant(const struct vfs_driver_ctx_t *d) {
     return (d->grants & (BLE_GRANT_GATT | BLE_GRANT_L2CAP)) != 0;
 }
 
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+static int resolveCentral(const char *sub, uint8_t *node, uint8_t *svcIdx,
+                          uint8_t *chrIdx) {
+    if (*sub == '\0') {
+        *node = BLE_NODE_CENTRAL_DIR;
+        return 0;
+    }
+    if (strcmp(sub, "ctl") == 0) {
+        *node = BLE_NODE_CENTRAL_CTL;
+        return 0;
+    }
+    if (strcmp(sub, "state") == 0) {
+        *node = BLE_NODE_CENTRAL_STATE;
+        return 0;
+    }
+    if (strncmp(sub, "gatt", 4) != 0 || (sub[4] != '\0' && sub[4] != '/'))
+        return -ENOENT;
+
+    const char *p = sub + 4;
+    while (*p == '/')
+        p++;
+
+    int rc = -ENOENT;
+    PlatformMutexLock(core.lock);
+    if (core.central.state != BLE_CENTRAL_READY)
+        goto out;
+    if (*p == '\0') {
+        *node = BLE_NODE_CENTRAL_GATT_DIR;
+        rc = 0;
+        goto out;
+    }
+
+    const char *slash = strchr(p, '/');
+    size_t slen = slash != NULL ? (size_t)(slash - p) : strlen(p);
+    int si = -1;
+    for (size_t i = 0; i < core.central.svcCount; i++) {
+        if (strlen(core.central.svcs[i].dirName) == slen &&
+            strncmp(core.central.svcs[i].dirName, p, slen) == 0) {
+            si = (int)i;
+            break;
+        }
+    }
+    if (si < 0)
+        goto out;
+    *svcIdx = (uint8_t)si;
+
+    if (slash == NULL) {
+        *node = BLE_NODE_CENTRAL_SVC_DIR;
+        rc = 0;
+        goto out;
+    }
+    p = slash + 1;
+    while (*p == '/')
+        p++;
+    if (*p == '\0') {
+        *node = BLE_NODE_CENTRAL_SVC_DIR;
+        rc = 0;
+        goto out;
+    }
+
+    const char *cslash = strchr(p, '/');
+    size_t clen = cslash != NULL ? (size_t)(cslash - p) : strlen(p);
+    int ci = -1;
+    for (size_t i = 0; i < core.central.chrCount; i++) {
+        if (core.central.chrs[i].svcIdx == (uint8_t)si &&
+            strlen(core.central.chrs[i].dirName) == clen &&
+            strncmp(core.central.chrs[i].dirName, p, clen) == 0) {
+            ci = (int)i;
+            break;
+        }
+    }
+    if (ci < 0)
+        goto out;
+    *chrIdx = (uint8_t)ci;
+
+    if (cslash == NULL) {
+        *node = BLE_NODE_CENTRAL_CHR_DIR;
+        rc = 0;
+        goto out;
+    }
+    p = cslash + 1;
+    while (*p == '/')
+        p++;
+    if (*p == '\0') {
+        *node = BLE_NODE_CENTRAL_CHR_DIR;
+        rc = 0;
+        goto out;
+    }
+
+    uint8_t props = core.central.chrs[ci].props;
+    if (strcmp(p, "props") == 0) {
+        *node = BLE_NODE_CENTRAL_PROPS;
+        rc = 0;
+    } else if (strcmp(p, "value") == 0 &&
+               (props & (BLE_CENTRAL_PROP_READ | BLE_CENTRAL_PROP_WRITE))) {
+        *node = BLE_NODE_CENTRAL_VALUE;
+        rc = 0;
+    } else if (strcmp(p, "cmd") == 0 && (props & BLE_CENTRAL_PROP_WRITE_NR)) {
+        *node = BLE_NODE_CENTRAL_CMD;
+        rc = 0;
+    } else if (strcmp(p, "notify") == 0 &&
+               (props &
+                (BLE_CENTRAL_PROP_NOTIFY | BLE_CENTRAL_PROP_INDICATE))) {
+        *node = BLE_NODE_CENTRAL_NOTIFY;
+        rc = 0;
+    }
+out:
+    PlatformMutexUnlock(core.lock);
+    return rc;
+}
+#endif
+
 static int resolve(const struct vfs_driver_ctx_t *d, const char *path,
-                   uint8_t *node, uint8_t *chrIdx) {
+                   uint8_t *node, uint8_t *svcIdx, uint8_t *chrIdx) {
     const char *p = path != NULL ? path : "";
     while (*p == '/')
         p++;
+    *svcIdx = 0;
     *chrIdx = 0;
 
     if (*p == '\0') {
@@ -1209,6 +2076,18 @@ static int resolve(const struct vfs_driver_ctx_t *d, const char *path,
     }
     if (strcmp(p, "state") == 0) {
         *node = BLE_NODE_STATE;
+        return 0;
+    }
+    if (strcmp(p, "ctl") == 0) {
+        if (!(d->grants & BLE_GRANT_SCAN))
+            return -ENOENT;
+        *node = BLE_NODE_SCAN_CTL;
+        return 0;
+    }
+    if (strcmp(p, "adv") == 0) {
+        if (!(d->grants & BLE_GRANT_SCAN))
+            return -ENOENT;
+        *node = BLE_NODE_SCAN_ADV;
         return 0;
     }
     if (strncmp(p, "peer", 4) == 0 && (p[4] == '\0' || p[4] == '/')) {
@@ -1256,6 +2135,16 @@ static int resolve(const struct vfs_driver_ctx_t *d, const char *path,
         }
         return -ENOENT;
     }
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (strncmp(p, "central", 7) == 0 && (p[7] == '\0' || p[7] == '/')) {
+        if (!(d->grants & BLE_GRANT_CENTRAL))
+            return -ENOENT;
+        const char *sub = p + 7;
+        while (*sub == '/')
+            sub++;
+        return resolveCentral(sub, node, svcIdx, chrIdx);
+    }
+#endif
     return -ENOENT;
 }
 
@@ -1299,15 +2188,41 @@ static void textAppend(ble_text_t *t, const char *fmt, ...) {
     t->len += (size_t)n;
 }
 
+static void formatRoles(char *out, size_t cap) {
+    static const char *const names[] = {
+#ifdef CONFIG_WANTED_BLE_SCAN
+        "scan",
+#endif
+#ifdef CONFIG_WANTED_BLE_GATT
+        "gatt",
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+        "central",
+#endif
+        NULL,
+    };
+    size_t pos = 0;
+    out[0] = '\0';
+    for (size_t i = 0; names[i] != NULL; i++) {
+        int n =
+            snprintf(out + pos, cap - pos, "%s%s", i > 0 ? "," : "", names[i]);
+        if (n < 0 || (size_t)n >= cap - pos)
+            break;
+        pos += (size_t)n;
+    }
+}
+
 static size_t renderBleState(char *out, size_t cap) {
+    char roles[48];
+    formatRoles(roles, sizeof(roles));
     ble_text_t t = {out, cap, 0, false};
     PlatformMutexLock(core.lock);
     textAppend(&t,
                "controller=%s\nadv_sets=%u\next_scan=%d\n"
-               "adv_dropped=%lu\nroles=" BLE_ROLES "\n",
+               "adv_dropped=%lu\nroles=%s\n",
                core.controllerReady ? "ready" : "absent",
                (unsigned)core.advSets, core.extScan ? 1 : 0,
-               (unsigned long)core.advDropped);
+               (unsigned long)core.advDropped, roles);
     PlatformMutexUnlock(core.lock);
     return t.len;
 }
@@ -1520,6 +2435,170 @@ static int writePeerCtl(const void *raw, size_t nbyte) {
     }
     return -EINVAL;
 }
+
+/* ── Scan control & report I/O ───────────────────────────────────────────── */
+
+#ifdef CONFIG_WANTED_BLE_SCAN
+static const char *advKindStr(ble_adv_kind_t k) {
+    switch (k) {
+    case BLE_ADV_IND:
+        return "ind";
+    case BLE_ADV_NONCONN:
+        return "nonconn";
+    case BLE_ADV_SCAN_IND:
+        return "scan_ind";
+    case BLE_ADV_DIRECT:
+        return "direct";
+    case BLE_ADV_RSP:
+        return "rsp";
+    case BLE_ADV_EXT:
+        return "ext";
+    default:
+        return "ind";
+    }
+}
+
+static size_t advFormatHdr(const ble_adv_entry_t *e, char *hdr, size_t cap) {
+    char addrHex[13];
+    formatHexAddr(e->addr, addrHex);
+    const char *atype =
+        e->addrType == WANTED_BLE_ADDR_RANDOM ? "random" : "public";
+    int n = snprintf(hdr, cap, "t=%llu addr=%s type=%s rssi=%d kind=%s data=",
+                     (unsigned long long)e->tMs, addrHex, atype, (int)e->rssi,
+                     advKindStr(e->kind));
+    return n > 0 ? (size_t)n : 0;
+}
+
+static int parseScanStart(const char *buf, bool *active,
+                          ble_addr_filter_t *filter) {
+    *active = false;
+    memset(filter, 0, sizeof(*filter));
+    if (strcmp(buf, "scan start") == 0)
+        return 0;
+    if (strncmp(buf, "scan start ", 11) != 0)
+        return -EINVAL;
+    const char *p = buf + 11;
+    if (strcmp(p, "active") == 0) {
+        *active = true;
+        return 0;
+    }
+    if (strncmp(p, "active ", 7) == 0) {
+        *active = true;
+        p += 7;
+    }
+    if (strncmp(p, "addr=", 5) != 0)
+        return -EINVAL;
+    if (parseHexAddr(p + 5, strlen(p + 5), filter->addr) < 0)
+        return -EINVAL;
+    filter->enabled = true;
+    return 0;
+}
+
+static int writeScanCtl(const void *raw, size_t nbyte) {
+    if (raw == NULL || nbyte == 0 || nbyte >= BLE_CTL_MAX)
+        return -EINVAL;
+    char buf[BLE_CTL_MAX];
+    memcpy(buf, raw, nbyte);
+    size_t len = nbyte;
+    if (buf[len - 1] == '\n')
+        len--;
+    if (len == 0)
+        return -EINVAL;
+    buf[len] = '\0';
+
+    if (strcmp(buf, "scan stop") == 0) {
+        PlatformMutexLock(core.lock);
+        bool running = core.scanRunning;
+        bool hasStop = core.hasBacking && core.ops.scan_stop != NULL;
+        int (*stopFn)(void *) = core.ops.scan_stop;
+        void *ctx = core.opsCtx;
+        core.scanRunning = false;
+        core.scanWanted = false;
+        PlatformMutexUnlock(core.lock);
+        if (running && hasStop) {
+            int rc = stopFn(ctx);
+            if (rc < 0)
+                return rc;
+        }
+        return (int)nbyte;
+    }
+
+    bool active = false;
+    ble_addr_filter_t filter;
+    if (parseScanStart(buf, &active, &filter) < 0)
+        return -EINVAL;
+
+    PlatformMutexLock(core.lock);
+    if (!core.controllerReady) {
+        PlatformMutexUnlock(core.lock);
+        return -EIO;
+    }
+    bool wasRunning = core.scanRunning;
+    bool hasStop = core.hasBacking && core.ops.scan_stop != NULL;
+    int (*stopFn)(void *) = core.ops.scan_stop;
+    bool hasStart = core.hasBacking && core.ops.scan_start != NULL;
+    int (*startFn)(void *, bool, const ble_addr_filter_t *) =
+        core.ops.scan_start;
+    void *ctx = core.opsCtx;
+    PlatformMutexUnlock(core.lock);
+
+    if (!hasStart)
+        return -ENOSYS;
+    if (wasRunning && hasStop)
+        (void)stopFn(ctx);
+    int rc = startFn(ctx, active, &filter);
+
+    PlatformMutexLock(core.lock);
+    core.scanRunning =
+        (rc == 0) && core.controllerReady && core.scanOwner != NULL;
+    core.scanWanted = core.scanRunning;
+    core.scanWantActive = active;
+    core.scanWantFilter = filter;
+    PlatformMutexUnlock(core.lock);
+    return rc < 0 ? rc : (int)nbyte;
+}
+
+static int readScanAdv(vfs_driver_ctx_t d, const struct ble_fd_t *f, void *buf,
+                       size_t nbyte) {
+    static const char hex[] = "0123456789abcdef";
+    for (;;) {
+        PlatformMutexLock(core.lock);
+        if (core.advCount > 0 && core.advRing != NULL && core.advData != NULL) {
+            const ble_adv_entry_t *e = &core.advRing[core.advHead];
+            char hdr[96];
+            size_t hdrLen = advFormatHdr(e, hdr, sizeof(hdr));
+            size_t total = hdrLen + ((size_t)e->len * 2U) + 1U;
+            if (nbyte < total) {
+                PlatformMutexUnlock(core.lock);
+                return -EINVAL;
+            }
+            uint8_t *dst = buf;
+            memcpy(dst, hdr, hdrLen);
+            const uint8_t *src =
+                core.advData + (core.advHead * BLE_ADV_SLOT_MAX);
+            for (size_t i = 0; i < e->len; i++) {
+                dst[hdrLen + (i * 2U)] = hex[(src[i] >> 4) & 0x0FU];
+                dst[hdrLen + (i * 2U) + 1U] = hex[src[i] & 0x0FU];
+            }
+            dst[total - 1U] = '\n';
+            core.advHead = (core.advHead + 1U) % CONFIG_WANTED_BLE_ADV_QUEUE;
+            core.advCount--;
+            PlatformMutexUnlock(core.lock);
+            return (int)total;
+        }
+        if (f->nonblock) {
+            PlatformMutexUnlock(core.lock);
+            return -EAGAIN;
+        }
+        waitAddLocked(d->ready);
+        PlatformMutexUnlock(core.lock);
+
+        int wrc = waitEvent(d->ready, d->wakeFd, 0);
+        if (wrc < 0)
+            return wrc;
+    }
+}
+#endif
 
 /* ── GATT characteristic I/O ─────────────────────────────────────────────── */
 
@@ -1812,6 +2891,658 @@ static int writeGattChr(vfs_driver_ctx_t d, const struct ble_fd_t *f,
                   : sendNotify(d, f, chrIdx, buf, nbyte);
 }
 
+/* ── Central role state, control, and GATT client I/O ───────────────────────
+ */
+
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+static const char *centralStateStr(ble_central_state_t s) {
+    switch (s) {
+    case BLE_CENTRAL_CONNECTING:
+        return "connecting";
+    case BLE_CENTRAL_DISCOVERING:
+        return "discovering";
+    case BLE_CENTRAL_READY:
+        return "ready";
+    default:
+        return "idle";
+    }
+}
+
+static const char *centralSecStr(ble_central_sec_t s) {
+    switch (s) {
+    case BLE_CENTRAL_SEC_ENCRYPTED:
+        return "encrypted";
+    case BLE_CENTRAL_SEC_AUTHENTICATED:
+        return "authenticated";
+    case BLE_CENTRAL_SEC_LESC:
+        return "lesc";
+    default:
+        return "none";
+    }
+}
+
+static size_t renderCentralState(char *out, size_t cap) {
+    ble_text_t t = {out, cap, 0, false};
+    ble_actions_t act;
+    memset(&act, 0, sizeof(act));
+
+    PlatformMutexLock(core.lock);
+    checkTimersLocked(nowMs(), &act);
+    textAppend(&t, "state=%s\n", centralStateStr(core.central.state));
+    if (core.central.state != BLE_CENTRAL_IDLE) {
+        char addrHex[13];
+        formatHexAddr(core.central.addr, addrHex);
+        textAppend(&t, "addr=%s\naddr_type=%s\n", addrHex,
+                   core.central.addrType == WANTED_BLE_ADDR_RANDOM ? "random"
+                                                                   : "public");
+    }
+    if (core.central.state == BLE_CENTRAL_READY)
+        textAppend(&t, "mtu=%u\n", (unsigned)core.central.mtu);
+    textAppend(&t, "security=%s\n", centralSecStr(core.central.security));
+    if (core.central.pairWaitKind == BLE_CENTRAL_PAIR_COMPARE)
+        textAppend(&t, "pairing=compare %06lu\n",
+                   (unsigned long)core.central.pairCode);
+    else if (core.central.pairWaitKind == BLE_CENTRAL_PAIR_PASSKEY)
+        textAppend(&t, "pairing=passkey\n");
+    else if (core.central.pairWaitKind == BLE_CENTRAL_PAIR_DISPLAY)
+        textAppend(&t, "pairing=display %06lu\n",
+                   (unsigned long)core.central.pairCode);
+    if (core.central.hasPairResult) {
+        if (core.central.pairOk)
+            textAppend(&t, "pair_result=ok\n");
+        else
+            textAppend(&t, "pair_result=failed %s\n",
+                       core.central.pairFailReason);
+    }
+    if (core.central.attErr != 0)
+        textAppend(&t, "att_err=0x%02x\n", (unsigned)core.central.attErr);
+    else
+        textAppend(&t, "att_err=0\n");
+    if (core.central.connErr[0] != '\0')
+        textAppend(&t, "conn_err=%s\n", core.central.connErr);
+    textAppend(&t, "notify_dropped=%lu\n",
+               (unsigned long)core.central.notifyDropped);
+    PlatformMutexUnlock(core.lock);
+    execActions(&act);
+    return t.len;
+}
+
+static size_t renderCentralProps(uint8_t chrIdx, char *out, size_t cap) {
+    static const struct {
+        uint8_t bit;
+        const char *word;
+    } map[] = {
+        {BLE_CENTRAL_PROP_BROADCAST, "broadcast"},
+        {BLE_CENTRAL_PROP_READ, "read"},
+        {BLE_CENTRAL_PROP_WRITE_NR, "write_nr"},
+        {BLE_CENTRAL_PROP_WRITE, "write"},
+        {BLE_CENTRAL_PROP_NOTIFY, "notify"},
+        {BLE_CENTRAL_PROP_INDICATE, "indicate"},
+        {BLE_CENTRAL_PROP_AUTH_WRITE, "auth_write"},
+        {BLE_CENTRAL_PROP_EXT, "ext"},
+    };
+    PlatformMutexLock(core.lock);
+    uint8_t props =
+        chrIdx < core.central.chrCount ? core.central.chrs[chrIdx].props : 0;
+    PlatformMutexUnlock(core.lock);
+
+    size_t pos = 0;
+    out[0] = '\0';
+    bool first = true;
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+        if (!(props & map[i].bit))
+            continue;
+        int n = snprintf(out + pos, cap - pos, "%s%s", first ? "" : " ",
+                         map[i].word);
+        if (n < 0 || (size_t)n >= cap - pos)
+            break;
+        pos += (size_t)n;
+        first = false;
+    }
+    if (pos + 1U < cap) {
+        out[pos++] = '\n';
+        out[pos] = '\0';
+    }
+    return pos;
+}
+
+static int mapAttErr(uint8_t attErr) {
+    switch (attErr) {
+    case 0x02:
+    case 0x03:
+    case 0x05:
+    case 0x08:
+    case 0x0F:
+        return -EACCES;
+    case 0x0D:
+        return -EMSGSIZE;
+    default:
+        return -EIO;
+    }
+}
+
+static int parseConnectCmd(const char *buf, uint8_t addr[BLE_ADDR_LEN],
+                           ble_addr_type_t *addrType, uint32_t *secs) {
+    if (strncmp(buf, "connect ", 8) != 0)
+        return -EINVAL;
+    const char *p = buf + 8;
+    const char *sp = strchr(p, ' ');
+    if (sp == NULL || parseHexAddr(p, (size_t)(sp - p), addr) < 0)
+        return -EINVAL;
+    p = sp + 1;
+    const char *sp2 = strchr(p, ' ');
+    size_t tlen = sp2 != NULL ? (size_t)(sp2 - p) : strlen(p);
+    if (tlen == 6 && strncmp(p, "public", 6) == 0)
+        *addrType = WANTED_BLE_ADDR_PUBLIC;
+    else if (tlen == 6 && strncmp(p, "random", 6) == 0)
+        *addrType = WANTED_BLE_ADDR_RANDOM;
+    else
+        return -EINVAL;
+
+    *secs = BLE_CENTRAL_CONN_DEFAULT_S;
+    if (sp2 != NULL) {
+        const char *num = sp2 + 1;
+        if (parseUint(num, strlen(num), secs) < 0 ||
+            *secs < BLE_CENTRAL_CONN_MIN_S || *secs > BLE_CENTRAL_CONN_MAX_S)
+            return -EINVAL;
+    }
+    return 0;
+}
+
+static int centralConnectCmd(vfs_driver_ctx_t d, const struct ble_fd_t *f,
+                             const char *buf, size_t nbyte) {
+    uint8_t addr[BLE_ADDR_LEN];
+    ble_addr_type_t addrType = WANTED_BLE_ADDR_PUBLIC;
+    uint32_t secs = 0;
+    if (parseConnectCmd(buf, addr, &addrType, &secs) < 0)
+        return -EINVAL;
+    if (f->nonblock)
+        return -EAGAIN;
+
+    ble_actions_t act;
+    memset(&act, 0, sizeof(act));
+    PlatformMutexLock(core.lock);
+    checkTimersLocked(nowMs(), &act);
+    if (!core.controllerReady) {
+        PlatformMutexUnlock(core.lock);
+        execActions(&act);
+        return -EIO;
+    }
+    if (core.central.state != BLE_CENTRAL_IDLE) {
+        PlatformMutexUnlock(core.lock);
+        execActions(&act);
+        return -EISCONN;
+    }
+#if CONFIG_WANTED_BLE_MAX_CONNECTIONS == 1
+    if (core.connected) {
+        PlatformMutexUnlock(core.lock);
+        execActions(&act);
+        return -EBUSY;
+    }
+#endif
+    if (!core.hasBacking || core.ops.central_connect == NULL) {
+        PlatformMutexUnlock(core.lock);
+        execActions(&act);
+        return -ENOSYS;
+    }
+
+    int (*connFn)(void *, const uint8_t[BLE_ADDR_LEN], ble_addr_type_t,
+                  uint16_t) = core.ops.central_connect;
+    void *ctx = core.opsCtx;
+    centralClearDiscoveryLocked();
+    core.central.hasPairResult = false;
+    core.central.pairFailReason[0] = '\0';
+    core.central.attErr = 0;
+    core.central.connErr[0] = '\0';
+    core.central.connTimedOut = false;
+    core.central.discFailed = false;
+    core.central.notifyDropped = 0;
+    memcpy(core.central.addr, addr, BLE_ADDR_LEN);
+    core.central.addrType = addrType;
+    core.central.state = BLE_CENTRAL_CONNECTING;
+    uint32_t myGen = ++core.central.connGen;
+    core.central.connDeadlineMs = nowMs() + ((uint64_t)secs * BLE_MS_PER_S);
+    reconcileAdvLocked(&act);
+    PlatformMutexUnlock(core.lock);
+    execActions(&act);
+
+    int rc = connFn(ctx, addr, addrType, (uint16_t)(secs * BLE_MS_PER_S));
+    if (rc < 0) {
+        memset(&act, 0, sizeof(act));
+        PlatformMutexLock(core.lock);
+        if (core.central.state == BLE_CENTRAL_CONNECTING &&
+            core.central.connGen == myGen)
+            centralEnterIdleLocked("connect_failed", &act);
+        PlatformMutexUnlock(core.lock);
+        execActions(&act);
+        return rc;
+    }
+
+    for (;;) {
+        memset(&act, 0, sizeof(act));
+        PlatformMutexLock(core.lock);
+        uint64_t now = nowMs();
+        checkTimersLocked(now, &act);
+        bool done = core.central.connGen != myGen ||
+                    core.central.state == BLE_CENTRAL_READY ||
+                    core.central.state == BLE_CENTRAL_IDLE;
+        int outRc = 0;
+        uint64_t remMs = 1;
+        if (done) {
+            if (core.central.state == BLE_CENTRAL_READY &&
+                core.central.connGen == myGen)
+                outRc = (int)nbyte;
+            else if (core.central.connTimedOut)
+                outRc = -ETIMEDOUT;
+            else
+                outRc = -EIO;
+            PlatformMutexUnlock(core.lock);
+            execActions(&act);
+            return outRc;
+        }
+        if (core.central.state == BLE_CENTRAL_CONNECTING &&
+            core.central.connDeadlineMs > now)
+            remMs = core.central.connDeadlineMs - now;
+        else if (core.central.state == BLE_CENTRAL_DISCOVERING)
+            remMs = BLE_ATT_TIMEOUT_MS;
+        waitAddLocked(d->ready);
+        PlatformMutexUnlock(core.lock);
+        execActions(&act);
+
+        int wrc = waitEvent(d->ready, d->wakeFd, remMs);
+        if (wrc < 0)
+            return wrc;
+    }
+}
+
+static int writeCentralCtl(vfs_driver_ctx_t d, const struct ble_fd_t *f,
+                           const void *raw, size_t nbyte) {
+    if (raw == NULL || nbyte == 0 || nbyte >= BLE_CTL_MAX)
+        return -EINVAL;
+    char buf[BLE_CTL_MAX];
+    memcpy(buf, raw, nbyte);
+    size_t len = nbyte;
+    if (buf[len - 1] == '\n')
+        len--;
+    if (len == 0)
+        return -EINVAL;
+    buf[len] = '\0';
+
+    if (strncmp(buf, "connect ", 8) == 0 || strcmp(buf, "connect") == 0)
+        return centralConnectCmd(d, f, buf, nbyte);
+
+    if (strcmp(buf, "disconnect") == 0) {
+        ble_actions_t act;
+        memset(&act, 0, sizeof(act));
+        PlatformMutexLock(core.lock);
+        bool active = core.central.state != BLE_CENTRAL_IDLE;
+        bool hasFn = core.hasBacking && core.ops.central_disconnect != NULL;
+        int (*discFn)(void *) = core.ops.central_disconnect;
+        void *ctx = core.opsCtx;
+        if (active)
+            centralEnterIdleLocked("local", &act);
+        PlatformMutexUnlock(core.lock);
+        if (active && hasFn)
+            (void)discFn(ctx);
+        execActions(&act);
+        return (int)nbyte;
+    }
+
+    if (strcmp(buf, "pair") == 0) {
+        PlatformMutexLock(core.lock);
+        if (core.central.state != BLE_CENTRAL_READY ||
+            core.central.pairWaitKind != BLE_CENTRAL_PAIR_NONE) {
+            PlatformMutexUnlock(core.lock);
+            return -EINVAL;
+        }
+        bool hasFn = core.hasBacking && core.ops.central_pair != NULL;
+        int (*pairFn)(void *) = core.ops.central_pair;
+        void *ctx = core.opsCtx;
+        core.central.hasPairResult = false;
+        core.central.pairTimedOut = false;
+        core.central.pairFailReason[0] = '\0';
+        PlatformMutexUnlock(core.lock);
+        if (!hasFn)
+            return -ENOSYS;
+        int rc = pairFn(ctx);
+        return rc < 0 ? rc : (int)nbyte;
+    }
+
+    if (strcmp(buf, "pair confirm") == 0 || strcmp(buf, "pair reject") == 0) {
+        bool confirm = strcmp(buf, "pair confirm") == 0;
+        PlatformMutexLock(core.lock);
+        if (!centralLinkUpLocked() ||
+            core.central.pairWaitKind != BLE_CENTRAL_PAIR_COMPARE) {
+            PlatformMutexUnlock(core.lock);
+            return -EINVAL;
+        }
+        bool hasFn = core.hasBacking && core.ops.central_pair_reply != NULL;
+        int (*replyFn)(void *, bool) = core.ops.central_pair_reply;
+        void *ctx = core.opsCtx;
+        core.central.pairWaitKind = BLE_CENTRAL_PAIR_NONE;
+        notifyWaitersLocked();
+        PlatformMutexUnlock(core.lock);
+        if (!hasFn)
+            return -ENOSYS;
+        int rc = replyFn(ctx, confirm);
+        return rc < 0 ? rc : (int)nbyte;
+    }
+
+    if (strncmp(buf, "passkey ", 8) == 0) {
+        const char *digits = buf + 8;
+        uint32_t code = 0;
+        if (strlen(digits) != 6 || parseUint(digits, 6, &code) < 0)
+            return -EINVAL;
+        PlatformMutexLock(core.lock);
+        if (!centralLinkUpLocked() ||
+            core.central.pairWaitKind != BLE_CENTRAL_PAIR_PASSKEY) {
+            PlatformMutexUnlock(core.lock);
+            return -EINVAL;
+        }
+        bool hasFn = core.hasBacking && core.ops.central_passkey != NULL;
+        int (*pkFn)(void *, uint32_t) = core.ops.central_passkey;
+        void *ctx = core.opsCtx;
+        core.central.pairWaitKind = BLE_CENTRAL_PAIR_NONE;
+        notifyWaitersLocked();
+        PlatformMutexUnlock(core.lock);
+        if (!hasFn)
+            return -ENOSYS;
+        int rc = pkFn(ctx, code);
+        return rc < 0 ? rc : (int)nbyte;
+    }
+
+    return -EINVAL;
+}
+
+/* The waiter leaves a request it started. One the stack still holds keeps the
+ * slot until it completes, so its late answer cannot reach the next request. */
+static void centralAttLeaveLocked(uint32_t attGen) {
+    if (!core.central.attPending || core.central.attGen != attGen)
+        return;
+    if (core.central.attDone)
+        core.central.attPending = false;
+    else
+        core.central.attOrphan = true;
+    notifyWaitersLocked();
+}
+
+/* Runs one ATT request, waiting for the slot first. With detach, returns once
+ * the request is sent; the slot frees itself when the stack completes it. */
+static int centralRunAtt(vfs_driver_ctx_t d, uint32_t connGen, uint8_t op,
+                         uint16_t handle, const uint8_t *wbuf, size_t wlen,
+                         ble_sub_mode_t subMode, uint8_t *rbuf, size_t rcap,
+                         size_t *rlen, bool detach) {
+    int (*readFn)(void *, uint16_t) = NULL;
+    int (*writeFn)(void *, uint16_t, const uint8_t *, size_t) = NULL;
+    int (*subFn)(void *, uint16_t, ble_sub_mode_t) = NULL;
+    void *ctx = NULL;
+    uint32_t myAttGen = 0;
+
+    for (;;) {
+        ble_actions_t act;
+        memset(&act, 0, sizeof(act));
+        PlatformMutexLock(core.lock);
+        uint64_t now = nowMs();
+        checkTimersLocked(now, &act);
+        if (core.central.state != BLE_CENTRAL_READY ||
+            core.central.connGen != connGen) {
+            PlatformMutexUnlock(core.lock);
+            execActions(&act);
+            return -ENOTCONN;
+        }
+        if (!core.central.attPending) {
+            if (!core.hasBacking) {
+                PlatformMutexUnlock(core.lock);
+                execActions(&act);
+                return -ENOSYS;
+            }
+            readFn = core.ops.gattc_read;
+            writeFn = core.ops.gattc_write;
+            subFn = core.ops.gattc_subscribe;
+            ctx = core.opsCtx;
+            if ((op == BLE_ATT_OP_READ && readFn == NULL) ||
+                (op == BLE_ATT_OP_WRITE && writeFn == NULL) ||
+                (op == BLE_ATT_OP_SUB && subFn == NULL)) {
+                PlatformMutexUnlock(core.lock);
+                execActions(&act);
+                return -ENOSYS;
+            }
+            core.central.attPending = true;
+            core.central.attOrphan = false;
+            core.central.attOp = op;
+            myAttGen = ++core.central.attGen;
+            core.central.attDone = false;
+            core.central.attStatus = 0;
+            core.central.attOpErr = 0;
+            core.central.readLen = 0;
+            core.central.attDeadlineMs = now + BLE_ATT_TIMEOUT_MS;
+            PlatformMutexUnlock(core.lock);
+            execActions(&act);
+            break;
+        }
+        waitAddLocked(d->ready);
+        PlatformMutexUnlock(core.lock);
+        execActions(&act);
+
+        int wrc = waitEvent(d->ready, d->wakeFd, 0);
+        if (wrc < 0)
+            return wrc;
+    }
+
+    int rc = 0;
+    if (op == BLE_ATT_OP_READ)
+        rc = readFn(ctx, handle);
+    else if (op == BLE_ATT_OP_WRITE)
+        rc = writeFn(ctx, handle, wbuf, wlen);
+    else
+        rc = subFn(ctx, handle, subMode);
+
+    if (rc < 0) {
+        PlatformMutexLock(core.lock);
+        /* A disconnect may already have completed this request. */
+        if (core.central.attPending && core.central.attGen == myAttGen) {
+            core.central.attPending = false;
+            notifyWaitersLocked();
+        }
+        PlatformMutexUnlock(core.lock);
+        return rc;
+    }
+    if (detach) {
+        PlatformMutexLock(core.lock);
+        centralAttLeaveLocked(myAttGen);
+        PlatformMutexUnlock(core.lock);
+        return 0;
+    }
+
+    for (;;) {
+        ble_actions_t act;
+        memset(&act, 0, sizeof(act));
+        PlatformMutexLock(core.lock);
+        uint64_t now = nowMs();
+        checkTimersLocked(now, &act);
+        if (core.central.attGen == myAttGen && core.central.attDone) {
+            int st = core.central.attStatus;
+            uint8_t attErr = core.central.attOpErr;
+            size_t got = core.central.readLen;
+            int outRc = 0;
+            if (attErr != 0) {
+                outRc = mapAttErr(attErr);
+            } else if (st < 0) {
+                outRc = st;
+            } else if (op == BLE_ATT_OP_READ) {
+                if (rcap < got) {
+                    outRc = -EINVAL;
+                } else {
+                    if (got > 0 && rbuf != NULL)
+                        memcpy(rbuf, core.central.readBuf, got);
+                    if (rlen != NULL)
+                        *rlen = got;
+                }
+            }
+            core.central.attPending = false;
+            notifyWaitersLocked();
+            PlatformMutexUnlock(core.lock);
+            execActions(&act);
+            return outRc;
+        }
+        if (core.central.state != BLE_CENTRAL_READY ||
+            core.central.connGen != connGen) {
+            if (core.central.attGen == myAttGen)
+                core.central.attPending = false;
+            notifyWaitersLocked();
+            PlatformMutexUnlock(core.lock);
+            execActions(&act);
+            return -ENOTCONN;
+        }
+        uint64_t remMs = core.central.attDeadlineMs > now
+                             ? core.central.attDeadlineMs - now
+                             : 1;
+        waitAddLocked(d->ready);
+        PlatformMutexUnlock(core.lock);
+        execActions(&act);
+
+        int wrc = waitEvent(d->ready, d->wakeFd, remMs);
+        if (wrc < 0) {
+            PlatformMutexLock(core.lock);
+            centralAttLeaveLocked(myAttGen);
+            PlatformMutexUnlock(core.lock);
+            return wrc;
+        }
+    }
+}
+
+static int readCentralValue(vfs_driver_ctx_t d, const struct ble_fd_t *f,
+                            void *buf, size_t nbyte) {
+    PlatformMutexLock(core.lock);
+    if (core.central.state != BLE_CENTRAL_READY ||
+        f->connGen != core.central.connGen ||
+        f->chrIdx >= core.central.chrCount) {
+        PlatformMutexUnlock(core.lock);
+        return -ENOTCONN;
+    }
+    const ble_cchr_t *c = &core.central.chrs[f->chrIdx];
+    if (!(c->props & BLE_CENTRAL_PROP_READ)) {
+        PlatformMutexUnlock(core.lock);
+        return -EPERM;
+    }
+    uint16_t valHandle = c->valHandle;
+    PlatformMutexUnlock(core.lock);
+
+    size_t got = 0;
+    int rc = centralRunAtt(d, f->connGen, BLE_ATT_OP_READ, valHandle, NULL, 0,
+                           BLE_SUB_NONE, buf, nbyte, &got, false);
+    return rc < 0 ? rc : (int)got;
+}
+
+static int writeCentralValue(vfs_driver_ctx_t d, const struct ble_fd_t *f,
+                             const void *buf, size_t nbyte) {
+    if (nbyte > 0 && buf == NULL)
+        return -EINVAL;
+    if (nbyte > BLE_GATT_MAX_LEN)
+        return -EMSGSIZE;
+
+    PlatformMutexLock(core.lock);
+    if (core.central.state != BLE_CENTRAL_READY ||
+        f->connGen != core.central.connGen ||
+        f->chrIdx >= core.central.chrCount) {
+        PlatformMutexUnlock(core.lock);
+        return -ENOTCONN;
+    }
+    const ble_cchr_t *c = &core.central.chrs[f->chrIdx];
+    if (!(c->props & BLE_CENTRAL_PROP_WRITE)) {
+        PlatformMutexUnlock(core.lock);
+        return -EACCES;
+    }
+    uint16_t valHandle = c->valHandle;
+    PlatformMutexUnlock(core.lock);
+
+    int rc = centralRunAtt(d, f->connGen, BLE_ATT_OP_WRITE, valHandle, buf,
+                           nbyte, BLE_SUB_NONE, NULL, 0, NULL, false);
+    return rc < 0 ? rc : (int)nbyte;
+}
+
+static int writeCentralCmd(vfs_driver_ctx_t d, const struct ble_fd_t *f,
+                           const void *buf, size_t nbyte) {
+    if (nbyte > 0 && buf == NULL)
+        return -EINVAL;
+    for (;;) {
+        PlatformMutexLock(core.lock);
+        if (core.central.state != BLE_CENTRAL_READY ||
+            f->connGen != core.central.connGen ||
+            f->chrIdx >= core.central.chrCount) {
+            PlatformMutexUnlock(core.lock);
+            return -ENOTCONN;
+        }
+        const ble_cchr_t *c = &core.central.chrs[f->chrIdx];
+        if (!(c->props & BLE_CENTRAL_PROP_WRITE_NR)) {
+            PlatformMutexUnlock(core.lock);
+            return -EACCES;
+        }
+        if (core.central.mtu <= BLE_ATT_HDR_LEN ||
+            nbyte > (size_t)(core.central.mtu - BLE_ATT_HDR_LEN)) {
+            PlatformMutexUnlock(core.lock);
+            return -EMSGSIZE;
+        }
+        bool hasFn = core.hasBacking && core.ops.gattc_write_cmd != NULL;
+        int (*cmdFn)(void *, uint16_t, const uint8_t *, size_t) =
+            core.ops.gattc_write_cmd;
+        void *ctx = core.opsCtx;
+        uint16_t valHandle = c->valHandle;
+        PlatformMutexUnlock(core.lock);
+
+        if (!hasFn)
+            return -ENOSYS;
+        int rc = cmdFn(ctx, valHandle, buf, nbyte);
+        if (rc != -EAGAIN)
+            return rc < 0 ? rc : (int)nbyte;
+        if (f->nonblock)
+            return -EAGAIN;
+
+        PlatformMutexLock(core.lock);
+        waitAddLocked(d->ready);
+        PlatformMutexUnlock(core.lock);
+
+        int wrc = waitEvent(d->ready, d->wakeFd, BLE_TX_RETRY_MS);
+        if (wrc < 0)
+            return wrc;
+    }
+}
+
+static int readCentralNotify(vfs_driver_ctx_t d, const struct ble_fd_t *f,
+                             void *buf, size_t nbyte) {
+    for (;;) {
+        PlatformMutexLock(core.lock);
+        if (core.central.state != BLE_CENTRAL_READY ||
+            f->connGen != core.central.connGen ||
+            f->chrIdx >= core.central.chrCount) {
+            PlatformMutexUnlock(core.lock);
+            return -ENOTCONN;
+        }
+        ble_cchr_t *c = &core.central.chrs[f->chrIdx];
+        size_t len = 0;
+        int popRc = qPop(c->notifyRx, buf, nbyte, &len);
+        if (popRc < 0) {
+            PlatformMutexUnlock(core.lock);
+            return popRc;
+        }
+        if (popRc > 0) {
+            PlatformMutexUnlock(core.lock);
+            return (int)len;
+        }
+        if (f->nonblock) {
+            PlatformMutexUnlock(core.lock);
+            return -EAGAIN;
+        }
+        waitAddLocked(d->ready);
+        PlatformMutexUnlock(core.lock);
+
+        int wrc = waitEvent(d->ready, d->wakeFd, 0);
+        if (wrc < 0)
+            return wrc;
+    }
+}
+#endif
+
 /* ── VFS operations ──────────────────────────────────────────────────────── */
 
 static int _Destroy(struct vfs_driver_t *drv);
@@ -1828,6 +3559,76 @@ static int _Poll(vfs_driver_ctx_t d, int fd, uint32_t *avail);
 static int _SetFlags(vfs_driver_ctx_t d, int fd, vfs_oflags_t flags);
 static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
                     uint64_t *cookie, size_t *bufUsed);
+
+/* Role buffers are allocated at launch, never from a wapp's own call. */
+static void detachRoleBuffers(uint8_t grants) {
+    PlatformMutexLock(core.lock);
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if ((grants & BLE_GRANT_SCAN) && core.scanGrants > 0)
+        core.scanGrants--;
+    if ((grants & BLE_GRANT_SCAN) && core.scanGrants == 0) {
+        WantedFree(core.advRing);
+        WantedFree(core.advData);
+        core.advRing = NULL;
+        core.advData = NULL;
+        core.advHead = 0;
+        core.advCount = 0;
+    }
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if ((grants & BLE_GRANT_CENTRAL) && core.centralGrants > 0)
+        core.centralGrants--;
+    if ((grants & BLE_GRANT_CENTRAL) && core.centralGrants == 0) {
+        for (size_t i = 0; i < CONFIG_WANTED_BLE_CENTRAL_NOTIFY_FILES; i++)
+            qFree(&core.notifyPool[i]);
+        core.notifyPoolUsed = 0;
+    }
+#endif
+    (void)grants;
+    PlatformMutexUnlock(core.lock);
+}
+
+static int attachRoleBuffers(uint8_t grants) {
+    int rc = 0;
+    PlatformMutexLock(core.lock);
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if (grants & BLE_GRANT_SCAN) {
+        if (core.scanGrants == 0) {
+            core.advRing = WantedMalloc(CONFIG_WANTED_BLE_ADV_QUEUE *
+                                        sizeof(*core.advRing));
+            core.advData = WantedMalloc((size_t)CONFIG_WANTED_BLE_ADV_QUEUE *
+                                        BLE_ADV_SLOT_MAX);
+            core.advHead = 0;
+            core.advCount = 0;
+        }
+        core.scanGrants++;
+        if (core.advRing == NULL || core.advData == NULL)
+            rc = -ENOMEM;
+    }
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (grants & BLE_GRANT_CENTRAL) {
+        if (core.centralGrants == 0) {
+            core.notifyPoolUsed = 0;
+            for (size_t i = 0; i < CONFIG_WANTED_BLE_CENTRAL_NOTIFY_FILES;
+                 i++) {
+                if (qInitExact(&core.notifyPool[i],
+                               (size_t)CONFIG_WANTED_BLE_CENTRAL_NOTIFY_QUEUE *
+                                   BLE_GATT_MAX_LEN,
+                               CONFIG_WANTED_BLE_CENTRAL_NOTIFY_QUEUE) < 0)
+                    rc = -ENOMEM;
+            }
+        }
+        core.centralGrants++;
+    }
+#endif
+    PlatformMutexUnlock(core.lock);
+    /* cppcheck-suppress knownConditionTrueFalse ; fails only with scan/central
+     */
+    if (rc < 0)
+        detachRoleBuffers(grants);
+    return rc;
+}
 
 vfs_driver_t *VfsBleInit(const wapp_t *wapp, const char *options) {
     (void)wapp;
@@ -1851,9 +3652,19 @@ vfs_driver_t *VfsBleInit(const wapp_t *wapp, const char *options) {
     memset(ctx, 0, sizeof(*ctx));
     ctx->grants = grants;
     ctx->wakeFd = -1;
-    ctx->textCap = hasPeerGrant(ctx) ? BLE_TEXT_MAX : BLE_TEXT_HDR_MAX;
+    size_t textCap = BLE_TEXT_HDR_MAX;
+    if (hasPeerGrant(ctx) && BLE_TEXT_MAX > textCap)
+        textCap = BLE_TEXT_MAX;
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if ((grants & BLE_GRANT_CENTRAL) && BLE_TEXT_CENTRAL_MAX > textCap)
+        textCap = BLE_TEXT_CENTRAL_MAX;
+#endif
+    ctx->textCap = textCap;
     ctx->textPool = WantedMalloc(BLE_TEXT_SLOTS * ctx->textCap);
-    if (ctx->textPool == NULL) {
+    /* cppcheck-suppress knownConditionTrueFalse ; fails only with scan/central
+     */
+    if (ctx->textPool == NULL || attachRoleBuffers(grants) < 0) {
+        WantedFree(ctx->textPool);
         WantedFree(driver);
         WantedFree(ctx);
         errno = ENOMEM;
@@ -1899,22 +3710,92 @@ static void releaseGattOwner(const struct vfs_driver_ctx_t *d) {
     PlatformMutexUnlock(core.lock);
 }
 
+#ifdef CONFIG_WANTED_BLE_SCAN
+static void releaseScanOwner(const struct vfs_driver_ctx_t *d) {
+    PlatformMutexLock(core.lock);
+    if (core.scanOwner != d) {
+        PlatformMutexUnlock(core.lock);
+        return;
+    }
+    bool running = core.scanRunning;
+    bool hasStop = core.hasBacking && core.ops.scan_stop != NULL;
+    int (*stopFn)(void *) = core.ops.scan_stop;
+    void *ctx = core.opsCtx;
+    core.scanRunning = false;
+    core.scanWanted = false;
+    core.scanOwner = NULL;
+    core.scanOpenCount = 0;
+    core.advHead = 0;
+    core.advCount = 0;
+    notifyWaitersLocked();
+    PlatformMutexUnlock(core.lock);
+    if (running && hasStop)
+        (void)stopFn(ctx);
+}
+#endif
+
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+static void releaseCentralOwner(const struct vfs_driver_ctx_t *d) {
+    ble_actions_t act;
+    memset(&act, 0, sizeof(act));
+    PlatformMutexLock(core.lock);
+    if (core.central.owner != d) {
+        PlatformMutexUnlock(core.lock);
+        return;
+    }
+    bool active = core.central.state != BLE_CENTRAL_IDLE;
+    bool hasDisc = core.hasBacking && core.ops.central_disconnect != NULL;
+    int (*discFn)(void *) = core.ops.central_disconnect;
+    void *ctx = core.opsCtx;
+    core.central.owner = NULL;
+    core.central.openCount = 0;
+    if (active)
+        centralEnterIdleLocked("local", &act);
+    else
+        notifyWaitersLocked();
+    PlatformMutexUnlock(core.lock);
+    if (active && hasDisc)
+        (void)discFn(ctx);
+    execActions(&act);
+}
+#endif
+
 static int _Destroy(struct vfs_driver_t *drv) {
     struct vfs_driver_ctx_t *ctx = drv->ctx;
     if (ctx != NULL) {
         bool hadGatt = false;
+        bool hadScan = false;
+        bool hadCentral = false;
         for (int i = 0; i < BLE_MAX_FDS; i++) {
             if (ctx->fds[i].used && ctx->fds[i].ownsGatt)
                 hadGatt = true;
+            if (ctx->fds[i].used && ctx->fds[i].ownsScan)
+                hadScan = true;
+            if (ctx->fds[i].used && ctx->fds[i].ownsCentral)
+                hadCentral = true;
             ctx->fds[i].used = false;
         }
         if (hadGatt)
             releaseGattOwner(ctx);
+#ifdef CONFIG_WANTED_BLE_SCAN
+        if (hadScan)
+            releaseScanOwner(ctx);
+#else
+        (void)hadScan;
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+        if (hadCentral)
+            releaseCentralOwner(ctx);
+#else
+        (void)hadCentral;
+#endif
         if (ctx->ready != NULL && core.lock != NULL) {
             PlatformMutexLock(core.lock);
             waitDelLocked(ctx->ready);
             PlatformMutexUnlock(core.lock);
         }
+        if (core.lock != NULL)
+            detachRoleBuffers(ctx->grants);
         WantedFree(ctx->textPool);
     }
     WantedFree(ctx);
@@ -1932,20 +3813,29 @@ static char *textAt(vfs_driver_ctx_t d, int textSlot) {
     return d->textPool + ((size_t)textSlot * d->textCap);
 }
 
-static bool isReadOnlyNode(uint8_t node) {
+static bool isTextNode(uint8_t node) {
     return node == BLE_NODE_STATE || node == BLE_NODE_PEER_STATE ||
-           node == BLE_NODE_PEER_BONDS;
+           node == BLE_NODE_PEER_BONDS || node == BLE_NODE_CENTRAL_STATE ||
+           node == BLE_NODE_CENTRAL_PROPS;
+}
+
+static bool isReadOnlyNode(uint8_t node) {
+    return isTextNode(node) || node == BLE_NODE_SCAN_ADV ||
+           node == BLE_NODE_CENTRAL_NOTIFY;
 }
 
 static bool isDirNode(uint8_t node) {
     return node == BLE_NODE_ROOT || node == BLE_NODE_PEER_DIR ||
-           node == BLE_NODE_GATT_DIR;
+           node == BLE_NODE_GATT_DIR || node == BLE_NODE_CENTRAL_DIR ||
+           node == BLE_NODE_CENTRAL_GATT_DIR ||
+           node == BLE_NODE_CENTRAL_SVC_DIR || node == BLE_NODE_CENTRAL_CHR_DIR;
 }
 
 static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
     uint8_t node = 0;
+    uint8_t svcIdx = 0;
     uint8_t chrIdx = 0;
-    int rc = resolve(d, path, &node, &chrIdx);
+    int rc = resolve(d, path, &node, &svcIdx, &chrIdx);
     if (rc < 0)
         return rc;
     if (isReadOnlyNode(node) && VFS_O_IS_WRITE(flags))
@@ -1971,32 +3861,174 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
         PlatformMutexUnlock(core.lock);
     }
 
+    bool ownsScan = node == BLE_NODE_SCAN_CTL || node == BLE_NODE_SCAN_ADV;
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if (ownsScan) {
+        PlatformMutexLock(core.lock);
+        if (core.scanOwner != NULL && core.scanOwner != d) {
+            PlatformMutexUnlock(core.lock);
+            return -EBUSY;
+        }
+        if (core.advRing == NULL) {
+            PlatformMutexUnlock(core.lock);
+            return -ENOMEM;
+        }
+        core.scanOwner = d;
+        core.scanOpenCount++;
+        PlatformMutexUnlock(core.lock);
+    }
+#endif
+
+    bool ownsCentral =
+        node >= BLE_NODE_CENTRAL_DIR && node <= BLE_NODE_CENTRAL_NOTIFY;
+    uint32_t connGen = 0;
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (ownsCentral) {
+        PlatformMutexLock(core.lock);
+        if (core.central.owner != NULL && core.central.owner != d) {
+            PlatformMutexUnlock(core.lock);
+            return -EBUSY;
+        }
+        if (node >= BLE_NODE_CENTRAL_GATT_DIR &&
+            node <= BLE_NODE_CENTRAL_NOTIFY) {
+            bool stale = core.central.state != BLE_CENTRAL_READY;
+            if (node == BLE_NODE_CENTRAL_SVC_DIR &&
+                svcIdx >= core.central.svcCount)
+                stale = true;
+            if (node >= BLE_NODE_CENTRAL_CHR_DIR &&
+                chrIdx >= core.central.chrCount)
+                stale = true;
+            if (stale) {
+                PlatformMutexUnlock(core.lock);
+                return -ENOTCONN;
+            }
+        }
+        if (node == BLE_NODE_CENTRAL_VALUE) {
+            uint8_t props = core.central.chrs[chrIdx].props;
+            if (VFS_O_IS_WRITE(flags) && !(props & BLE_CENTRAL_PROP_WRITE)) {
+                PlatformMutexUnlock(core.lock);
+                return -EACCES;
+            }
+            if ((flags & 3) == VFS_O_RDONLY &&
+                !(props & BLE_CENTRAL_PROP_READ)) {
+                PlatformMutexUnlock(core.lock);
+                return -EACCES;
+            }
+        }
+        if (node == BLE_NODE_CENTRAL_NOTIFY) {
+            ble_cchr_t *c = &core.central.chrs[chrIdx];
+            if (c->notifyOpen) {
+                PlatformMutexUnlock(core.lock);
+                return -EBUSY;
+            }
+            if (c->cccdHandle == 0) {
+                PlatformMutexUnlock(core.lock);
+                return -EIO;
+            }
+            c->notifyRx = notifyQTakeLocked();
+            if (c->notifyRx == NULL) {
+                PlatformMutexUnlock(core.lock);
+                return -EMFILE;
+            }
+            c->notifyOpen = true;
+            uint16_t cccdHandle = c->cccdHandle;
+            ble_sub_mode_t mode = (c->props & BLE_CENTRAL_PROP_INDICATE)
+                                      ? BLE_SUB_INDICATE
+                                      : BLE_SUB_NOTIFY;
+            connGen = core.central.connGen;
+            core.central.owner = d;
+            core.central.openCount++;
+            PlatformMutexUnlock(core.lock);
+
+            int subRc = centralRunAtt(d, connGen, BLE_ATT_OP_SUB, cccdHandle,
+                                      NULL, 0, mode, NULL, 0, NULL, false);
+            if (subRc < 0) {
+                PlatformMutexLock(core.lock);
+                if (chrIdx < core.central.chrCount &&
+                    core.central.connGen == connGen) {
+                    ble_cchr_t *fc = &core.central.chrs[chrIdx];
+                    fc->notifyOpen = false;
+                    notifyQGiveLocked(fc->notifyRx);
+                    fc->notifyRx = NULL;
+                }
+                bool dropOwner = false;
+                if (core.central.owner == d && core.central.openCount > 0) {
+                    core.central.openCount--;
+                    dropOwner = core.central.openCount == 0;
+                }
+                PlatformMutexUnlock(core.lock);
+                if (dropOwner)
+                    releaseCentralOwner(d);
+                return subRc;
+            }
+        } else {
+            connGen = core.central.connGen;
+            core.central.owner = d;
+            core.central.openCount++;
+            PlatformMutexUnlock(core.lock);
+        }
+    }
+#endif
+
     int textSlot = -1;
     size_t textLen = 0;
-    if (isReadOnlyNode(node)) {
+    if (isTextNode(node)) {
         for (int i = 0; i < BLE_TEXT_SLOTS && textSlot < 0; i++) {
             if (!d->textUsed[i])
                 textSlot = i;
         }
-        if (textSlot < 0)
+        if (textSlot < 0) {
+            if (ownsGatt) {
+                PlatformMutexLock(core.lock);
+                if (core.gattOwner == d && core.gattOpenCount > 0) {
+                    core.gattOpenCount--;
+                    if (core.gattOpenCount == 0)
+                        core.gattOwner = NULL;
+                }
+                PlatformMutexUnlock(core.lock);
+            }
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+            if (ownsCentral) {
+                bool dropOwner = false;
+                PlatformMutexLock(core.lock);
+                if (core.central.owner == d && core.central.openCount > 0) {
+                    core.central.openCount--;
+                    dropOwner = core.central.openCount == 0;
+                }
+                PlatformMutexUnlock(core.lock);
+                if (dropOwner)
+                    releaseCentralOwner(d);
+            }
+#endif
             return -EMFILE;
+        }
         d->textUsed[textSlot] = true;
         char *text = textAt(d, textSlot);
         if (node == BLE_NODE_STATE)
             textLen = renderBleState(text, d->textCap);
         else if (node == BLE_NODE_PEER_STATE)
             textLen = renderPeerState(text, d->textCap);
-        else
+        else if (node == BLE_NODE_PEER_BONDS)
             textLen = renderPeerBonds(text, d->textCap);
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+        else if (node == BLE_NODE_CENTRAL_STATE)
+            textLen = renderCentralState(text, d->textCap);
+        else
+            textLen = renderCentralProps(chrIdx, text, d->textCap);
+#endif
     }
 
     struct ble_fd_t *f = &d->fds[slot];
     memset(f, 0, sizeof(*f));
     f->used = true;
     f->node = node;
+    f->svcIdx = svcIdx;
     f->chrIdx = chrIdx;
     f->nonblock = (flags & VFS_O_NONBLOCK) != 0;
     f->ownsGatt = ownsGatt;
+    f->ownsScan = ownsScan;
+    f->ownsCentral = ownsCentral;
+    f->connGen = connGen;
     f->textSlot = textSlot;
     f->textLen = textLen;
     return slot;
@@ -2007,6 +4039,8 @@ static int _Close(vfs_driver_ctx_t d, int fd) {
     if (f == NULL)
         return -EBADF;
     bool releaseGatt = false;
+    bool releaseScan = false;
+    bool releaseCentral = false;
     if (f->ownsGatt) {
         PlatformMutexLock(core.lock);
         if (core.gattOwner == d && core.gattOpenCount > 0) {
@@ -2015,11 +4049,63 @@ static int _Close(vfs_driver_ctx_t d, int fd) {
         }
         PlatformMutexUnlock(core.lock);
     }
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if (f->ownsScan) {
+        PlatformMutexLock(core.lock);
+        if (core.scanOwner == d && core.scanOpenCount > 0) {
+            core.scanOpenCount--;
+            releaseScan = core.scanOpenCount == 0;
+        }
+        PlatformMutexUnlock(core.lock);
+    }
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    uint16_t unsubHandle = 0;
+    if (f->node == BLE_NODE_CENTRAL_NOTIFY) {
+        PlatformMutexLock(core.lock);
+        if (core.central.state == BLE_CENTRAL_READY &&
+            f->connGen == core.central.connGen &&
+            f->chrIdx < core.central.chrCount) {
+            ble_cchr_t *c = &core.central.chrs[f->chrIdx];
+            if (c->notifyOpen) {
+                c->notifyOpen = false;
+                notifyQGiveLocked(c->notifyRx);
+                c->notifyRx = NULL;
+                unsubHandle = c->cccdHandle;
+            }
+        }
+        PlatformMutexUnlock(core.lock);
+        /* Tracked like any request, so the next one waits for its answer. */
+        if (unsubHandle != 0)
+            (void)centralRunAtt(d, f->connGen, BLE_ATT_OP_SUB, unsubHandle,
+                                NULL, 0, BLE_SUB_NONE, NULL, 0, NULL, true);
+    }
+    if (f->ownsCentral) {
+        PlatformMutexLock(core.lock);
+        if (core.central.owner == d && core.central.openCount > 0) {
+            core.central.openCount--;
+            releaseCentral = core.central.openCount == 0;
+        }
+        PlatformMutexUnlock(core.lock);
+    }
+#endif
     if (f->textSlot >= 0)
         d->textUsed[f->textSlot] = false;
     memset(f, 0, sizeof(*f));
     if (releaseGatt)
         releaseGattOwner(d);
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if (releaseScan)
+        releaseScanOwner(d);
+#else
+    (void)releaseScan;
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (releaseCentral)
+        releaseCentralOwner(d);
+#else
+    (void)releaseCentral;
+#endif
     return 0;
 }
 
@@ -2040,10 +4126,29 @@ static int _Read(vfs_driver_ctx_t d, int fd, void *buf, size_t nbyte) {
         return -EBADF;
     if (isDirNode(f->node))
         return -EISDIR;
-    if (f->node == BLE_NODE_PEER_CTL)
+    if (f->node == BLE_NODE_PEER_CTL || f->node == BLE_NODE_SCAN_CTL ||
+        f->node == BLE_NODE_CENTRAL_CTL || f->node == BLE_NODE_CENTRAL_CMD)
         return -EPERM;
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if (f->node == BLE_NODE_SCAN_ADV)
+        return readScanAdv(d, f, buf, nbyte);
+#endif
     if (f->node == BLE_NODE_GATT_CHR)
         return readGattChr(d, f, buf, nbyte);
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (f->node == BLE_NODE_CENTRAL_PROPS) {
+        PlatformMutexLock(core.lock);
+        bool dead = core.central.state != BLE_CENTRAL_READY ||
+                    f->connGen != core.central.connGen;
+        PlatformMutexUnlock(core.lock);
+        if (dead)
+            return -ENOTCONN;
+    }
+    if (f->node == BLE_NODE_CENTRAL_VALUE)
+        return readCentralValue(d, f, buf, nbyte);
+    if (f->node == BLE_NODE_CENTRAL_NOTIFY)
+        return readCentralNotify(d, f, buf, nbyte);
+#endif
 
     if (f->offset >= f->textLen)
         return 0;
@@ -2066,6 +4171,18 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
         return -EACCES;
     if (f->node == BLE_NODE_PEER_CTL)
         return writePeerCtl(buf, nbyte);
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if (f->node == BLE_NODE_SCAN_CTL)
+        return writeScanCtl(buf, nbyte);
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (f->node == BLE_NODE_CENTRAL_CTL)
+        return writeCentralCtl(d, f, buf, nbyte);
+    if (f->node == BLE_NODE_CENTRAL_VALUE)
+        return writeCentralValue(d, f, buf, nbyte);
+    if (f->node == BLE_NODE_CENTRAL_CMD)
+        return writeCentralCmd(d, f, buf, nbyte);
+#endif
     if (f->node == BLE_NODE_GATT_CHR)
         return writeGattChr(d, f, buf, nbyte);
     return -EACCES;
@@ -2080,7 +4197,9 @@ static void _SetReady(vfs_driver_ctx_t d, struct plat_ready_t *ready) {
 static void _PollWatch(vfs_driver_ctx_t d, int fd, struct plat_ready_t *ready,
                        bool arm) {
     const struct ble_fd_t *f = fdAt(d, fd);
-    if (f == NULL || ready == NULL || f->node != BLE_NODE_GATT_CHR)
+    if (f == NULL || ready == NULL ||
+        (f->node != BLE_NODE_GATT_CHR && f->node != BLE_NODE_SCAN_ADV &&
+         f->node != BLE_NODE_CENTRAL_NOTIFY && f->node != BLE_NODE_CENTRAL_CMD))
         return;
     PlatformMutexLock(core.lock);
     if (arm)
@@ -2095,6 +4214,52 @@ static int _Poll(vfs_driver_ctx_t d, int fd, uint32_t *avail) {
     if (f == NULL)
         return -EBADF;
     *avail = 0;
+#ifdef CONFIG_WANTED_BLE_SCAN
+    if (f->node == BLE_NODE_SCAN_ADV) {
+        int mask = 0;
+        PlatformMutexLock(core.lock);
+        if (core.advCount > 0 && core.advRing != NULL) {
+            const ble_adv_entry_t *e = &core.advRing[core.advHead];
+            char hdr[96];
+            size_t hdrLen = advFormatHdr(e, hdr, sizeof(hdr));
+            *avail = (uint32_t)(hdrLen + ((size_t)e->len * 2U) + 1U);
+            mask |= VFS_POLL_IN;
+        }
+        PlatformMutexUnlock(core.lock);
+        return mask;
+    }
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (f->node >= BLE_NODE_CENTRAL_GATT_DIR &&
+        f->node <= BLE_NODE_CENTRAL_NOTIFY) {
+        PlatformMutexLock(core.lock);
+        if (core.central.state != BLE_CENTRAL_READY ||
+            f->connGen != core.central.connGen) {
+            PlatformMutexUnlock(core.lock);
+            return -ENOTCONN;
+        }
+        int mask = 0;
+        if (f->node == BLE_NODE_CENTRAL_NOTIFY) {
+            const ble_cchr_t *c = &core.central.chrs[f->chrIdx];
+            if (c->notifyRx != NULL && c->notifyRx->count > 0) {
+                *avail = c->notifyRx->lens[c->notifyRx->headItem];
+                mask |= VFS_POLL_IN;
+            }
+        } else if (f->node == BLE_NODE_CENTRAL_CMD) {
+            mask = VFS_POLL_OUT;
+        } else if (f->node == BLE_NODE_CENTRAL_VALUE) {
+            uint8_t props = core.central.chrs[f->chrIdx].props;
+            if (props & BLE_CENTRAL_PROP_READ)
+                mask |= VFS_POLL_IN;
+            if (props & BLE_CENTRAL_PROP_WRITE)
+                mask |= VFS_POLL_OUT;
+        } else {
+            mask = VFS_POLL_IN | VFS_POLL_OUT;
+        }
+        PlatformMutexUnlock(core.lock);
+        return mask;
+    }
+#endif
     if (f->node != BLE_NODE_GATT_CHR)
         return VFS_POLL_IN | VFS_POLL_OUT;
 
@@ -2137,16 +4302,26 @@ static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
         return -EBADF;
 
     if (f->node == BLE_NODE_ROOT) {
-        vfs_dir_entry_t entries[4];
+        vfs_dir_entry_t entries[6];
         size_t count = 0;
         entries[count].name = "state";
         entries[count++].type = VFS_FILETYPE_CHARACTER_DEVICE;
+        if (d->grants & BLE_GRANT_SCAN) {
+            entries[count].name = "ctl";
+            entries[count++].type = VFS_FILETYPE_CHARACTER_DEVICE;
+            entries[count].name = "adv";
+            entries[count++].type = VFS_FILETYPE_CHARACTER_DEVICE;
+        }
         if (hasPeerGrant(d)) {
             entries[count].name = "peer";
             entries[count++].type = VFS_FILETYPE_DIRECTORY;
         }
         if (d->grants & BLE_GRANT_GATT) {
             entries[count].name = "gatt";
+            entries[count++].type = VFS_FILETYPE_DIRECTORY;
+        }
+        if (d->grants & BLE_GRANT_CENTRAL) {
+            entries[count].name = "central";
             entries[count++].type = VFS_FILETYPE_DIRECTORY;
         }
         return VfsFlatDirReadDir(entries, count, buf, bufLen, cookie, bufUsed);
@@ -2172,5 +4347,88 @@ static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
         PlatformMutexUnlock(core.lock);
         return rc;
     }
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (f->node == BLE_NODE_CENTRAL_DIR) {
+        vfs_dir_entry_t entries[3];
+        size_t count = 0;
+        entries[count].name = "ctl";
+        entries[count++].type = VFS_FILETYPE_CHARACTER_DEVICE;
+        entries[count].name = "state";
+        entries[count++].type = VFS_FILETYPE_CHARACTER_DEVICE;
+        PlatformMutexLock(core.lock);
+        if (core.central.state == BLE_CENTRAL_READY) {
+            entries[count].name = "gatt";
+            entries[count++].type = VFS_FILETYPE_DIRECTORY;
+        }
+        PlatformMutexUnlock(core.lock);
+        return VfsFlatDirReadDir(entries, count, buf, bufLen, cookie, bufUsed);
+    }
+    if (f->node == BLE_NODE_CENTRAL_GATT_DIR) {
+        vfs_dir_entry_t entries[BLE_CENTRAL_MAX_SVCS];
+        PlatformMutexLock(core.lock);
+        if (core.central.state != BLE_CENTRAL_READY ||
+            f->connGen != core.central.connGen) {
+            PlatformMutexUnlock(core.lock);
+            return -ENOTCONN;
+        }
+        size_t count = core.central.svcCount;
+        for (size_t i = 0; i < count; i++) {
+            entries[i].name = core.central.svcs[i].dirName;
+            entries[i].type = VFS_FILETYPE_DIRECTORY;
+        }
+        int rc =
+            VfsFlatDirReadDir(entries, count, buf, bufLen, cookie, bufUsed);
+        PlatformMutexUnlock(core.lock);
+        return rc;
+    }
+    if (f->node == BLE_NODE_CENTRAL_SVC_DIR) {
+        vfs_dir_entry_t entries[BLE_CENTRAL_MAX_CHRS];
+        PlatformMutexLock(core.lock);
+        if (core.central.state != BLE_CENTRAL_READY ||
+            f->connGen != core.central.connGen) {
+            PlatformMutexUnlock(core.lock);
+            return -ENOTCONN;
+        }
+        size_t count = 0;
+        for (size_t i = 0; i < core.central.chrCount; i++) {
+            if (core.central.chrs[i].svcIdx == f->svcIdx) {
+                entries[count].name = core.central.chrs[i].dirName;
+                entries[count++].type = VFS_FILETYPE_DIRECTORY;
+            }
+        }
+        int rc =
+            VfsFlatDirReadDir(entries, count, buf, bufLen, cookie, bufUsed);
+        PlatformMutexUnlock(core.lock);
+        return rc;
+    }
+    if (f->node == BLE_NODE_CENTRAL_CHR_DIR) {
+        vfs_dir_entry_t entries[4];
+        size_t count = 0;
+        PlatformMutexLock(core.lock);
+        if (core.central.state != BLE_CENTRAL_READY ||
+            f->connGen != core.central.connGen ||
+            f->chrIdx >= core.central.chrCount) {
+            PlatformMutexUnlock(core.lock);
+            return -ENOTCONN;
+        }
+        uint8_t props = core.central.chrs[f->chrIdx].props;
+        entries[count].name = "props";
+        entries[count++].type = VFS_FILETYPE_CHARACTER_DEVICE;
+        if (props & (BLE_CENTRAL_PROP_READ | BLE_CENTRAL_PROP_WRITE)) {
+            entries[count].name = "value";
+            entries[count++].type = VFS_FILETYPE_CHARACTER_DEVICE;
+        }
+        if (props & BLE_CENTRAL_PROP_WRITE_NR) {
+            entries[count].name = "cmd";
+            entries[count++].type = VFS_FILETYPE_CHARACTER_DEVICE;
+        }
+        if (props & (BLE_CENTRAL_PROP_NOTIFY | BLE_CENTRAL_PROP_INDICATE)) {
+            entries[count].name = "notify";
+            entries[count++].type = VFS_FILETYPE_CHARACTER_DEVICE;
+        }
+        PlatformMutexUnlock(core.lock);
+        return VfsFlatDirReadDir(entries, count, buf, bufLen, cookie, bufUsed);
+    }
+#endif
     return -ENOTDIR;
 }

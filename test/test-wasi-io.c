@@ -522,7 +522,15 @@ TEST(wasi_registry, UnknownNamesAreNotRegistered) {
     TEST_ASSERT_FALSE(WasiHasNative("wasi_snapshot_preview1", "fd_nope"));
 }
 
+TEST(wasi_registry, ConnectionAndMessageErrnosMapCleanly) {
+    TEST_ASSERT_EQUAL_UINT16(__WASI_ERRNO_ISCONN, WasiErrno(-EISCONN));
+    TEST_ASSERT_EQUAL_UINT16(__WASI_ERRNO_MSGSIZE, WasiErrno(-EMSGSIZE));
+    TEST_ASSERT_EQUAL_UINT16(__WASI_ERRNO_NOTCONN, WasiErrno(-ENOTCONN));
+    TEST_ASSERT_EQUAL_UINT16(__WASI_ERRNO_TIMEDOUT, WasiErrno(-ETIMEDOUT));
+}
+
 TEST_GROUP_RUNNER(wasi_registry) {
     RUN_TEST_CASE(wasi_registry, EveryPreview1FunctionIsRegistered);
     RUN_TEST_CASE(wasi_registry, UnknownNamesAreNotRegistered);
+    RUN_TEST_CASE(wasi_registry, ConnectionAndMessageErrnosMapCleanly);
 }

@@ -12,6 +12,8 @@
 #define BLE_ADDR_LEN 6
 #define BLE_ADV_INTERVAL_MIN_MS 20
 #define BLE_ADV_INTERVAL_MAX_MS 10240
+#define BLE_ADV_LEGACY_MAX 31U
+#define BLE_ADV_EXT_MAX 1650U
 
 #define BLE_CHR_READ (1U << 0)
 #define BLE_CHR_WRITE (1U << 1)
@@ -21,6 +23,15 @@
 #define BLE_CHR_ALL_PROPS                                                      \
     (BLE_CHR_READ | BLE_CHR_WRITE | BLE_CHR_WRITE_NR | BLE_CHR_NOTIFY |        \
      BLE_CHR_INDICATE)
+
+#define BLE_CENTRAL_PROP_BROADCAST (1U << 0)
+#define BLE_CENTRAL_PROP_READ (1U << 1)
+#define BLE_CENTRAL_PROP_WRITE_NR (1U << 2)
+#define BLE_CENTRAL_PROP_WRITE (1U << 3)
+#define BLE_CENTRAL_PROP_NOTIFY (1U << 4)
+#define BLE_CENTRAL_PROP_INDICATE (1U << 5)
+#define BLE_CENTRAL_PROP_AUTH_WRITE (1U << 6)
+#define BLE_CENTRAL_PROP_EXT (1U << 7)
 
 /* 16-bit UUID or 128-bit UUID in canonical RFC 4122 big-endian byte order. */
 typedef struct wanted_ble_uuid_t {
@@ -47,6 +58,40 @@ typedef enum {
     BLE_PEER_CONNECTED,
     BLE_PEER_BONDED,
 } ble_peer_state_t;
+
+typedef enum {
+    WANTED_BLE_ADDR_PUBLIC = 0,
+    WANTED_BLE_ADDR_RANDOM,
+} ble_addr_type_t;
+
+typedef enum {
+    BLE_ADV_IND = 0,
+    BLE_ADV_NONCONN,
+    BLE_ADV_SCAN_IND,
+    BLE_ADV_DIRECT,
+    BLE_ADV_RSP,
+    BLE_ADV_EXT,
+} ble_adv_kind_t;
+
+typedef enum {
+    BLE_CENTRAL_IDLE = 0,
+    BLE_CENTRAL_CONNECTING,
+    BLE_CENTRAL_DISCOVERING,
+    BLE_CENTRAL_READY,
+} ble_central_state_t;
+
+typedef enum {
+    BLE_CENTRAL_SEC_NONE = 0,
+    BLE_CENTRAL_SEC_ENCRYPTED,
+    BLE_CENTRAL_SEC_AUTHENTICATED,
+    BLE_CENTRAL_SEC_LESC,
+} ble_central_sec_t;
+
+typedef enum {
+    BLE_SUB_NONE = 0,
+    BLE_SUB_NOTIFY,
+    BLE_SUB_INDICATE,
+} ble_sub_mode_t;
 
 typedef struct ble_gatt_chr_t {
     const char *name; /* [A-Za-z0-9_-], at most BLE_NAME_MAX */
@@ -114,6 +159,21 @@ typedef struct ble_backing_ops_t {
     int (*beacon_stop)(void *ctx);
     uint8_t (*adv_sets)(void *ctx);
     bool (*ext_scan)(void *ctx);
+
+    int (*central_connect)(void *ctx, const uint8_t addr[BLE_ADDR_LEN],
+                           ble_addr_type_t addrType, uint16_t timeoutMs);
+    int (*central_disconnect)(void *ctx);
+    int (*gattc_discover)(void *ctx);
+    int (*gattc_read)(void *ctx, uint16_t valHandle);
+    int (*gattc_write)(void *ctx, uint16_t valHandle, const uint8_t *data,
+                       size_t len);
+    int (*gattc_write_cmd)(void *ctx, uint16_t valHandle, const uint8_t *data,
+                           size_t len);
+    int (*gattc_subscribe)(void *ctx, uint16_t cccdHandle, ble_sub_mode_t mode);
+    int (*central_pair)(void *ctx);
+    int (*central_pair_reply)(void *ctx, bool confirm);
+    int (*central_passkey)(void *ctx, uint32_t passkey);
+    int (*central_pair_cancel)(void *ctx); /* abandon the waiting prompt */
 } ble_backing_ops_t;
 
 /* Register the board's GATT table before BleBoot(). Logs fault on error. */
@@ -150,3 +210,30 @@ void BleOnGattWrite(uint16_t chrIdx, const uint8_t *data, size_t len);
 int BleOnGattRead(uint16_t chrIdx, uint8_t *buf, size_t *len);
 void BleOnIndicateDone(uint16_t chrIdx, int status);
 void BleOnTxAvailable(void);
+void BleOnAdvReport(const uint8_t addr[BLE_ADDR_LEN], ble_addr_type_t addrType,
+                    int8_t rssi, ble_adv_kind_t kind, const uint8_t *data,
+                    size_t len);
+void BleOnAdvDropped(void);
+
+/* Returns false for a connection the core did not wait for (it timed out or
+ * was cancelled first); the backing then ends that link. */
+bool BleOnCentralConnected(uint16_t mtu);
+void BleOnCentralConnectFailed(const char *reason);
+void BleOnCentralDisconnected(const char *reason);
+void BleOnCentralMtu(uint16_t mtu);
+void BleOnCentralDiscSvc(uint16_t startHandle, uint16_t endHandle,
+                         const wanted_ble_uuid_t *uuid);
+void BleOnCentralDiscChr(uint16_t svcStartHandle, uint16_t valHandle,
+                         uint16_t cccdHandle, uint8_t props,
+                         const wanted_ble_uuid_t *uuid);
+void BleOnCentralDiscDone(int status);
+void BleOnCentralReadDone(int status, uint8_t attErr, const uint8_t *data,
+                          size_t len);
+void BleOnCentralWriteDone(int status, uint8_t attErr);
+void BleOnCentralSubscribeDone(int status, uint8_t attErr);
+void BleOnCentralNotify(uint16_t valHandle, const uint8_t *data, size_t len);
+void BleOnCentralPairCompare(uint32_t passkey);
+void BleOnCentralPairPasskey(void);
+/* The remote device enters this passkey; the wapp only shows it. */
+void BleOnCentralPairDisplay(uint32_t passkey);
+void BleOnCentralPairResult(bool ok, ble_central_sec_t sec, const char *reason);
