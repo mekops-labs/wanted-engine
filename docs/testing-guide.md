@@ -137,6 +137,7 @@ GitLab CI (`.gitlab-ci.yml`) runs the same `just` recipes you run locally:
 - **`integration-tests`** — `just integration` runs `smoke-engine` + `selftest` + `syscontrol` + `live-update` on Linux as one suite and emits a JUnit report (`$BUILD_DIR/integration-junit.xml`), so pass/fail per check shows in the merge-request widget and pipeline Tests tab, not just the raw job log.
 - **`selftest-fast`** — `just selftest-fast` builds the engine with the fast WAMR interpreter in `build-fast` and runs the selftest suite against it. It emits a single-case JUnit report (`build-fast/selftest-fast-junit.xml`). The other jobs build the classic interpreter.
 - **`nuttx-selftest` / `nuttx-syscontrol`** — the same selftest and system-control suites on the NuttX sim, built in-job from a clean tree; each also emits its own single-case JUnit report (`build-nuttx/{selftest,syscontrol}-junit.xml`).
+- **`selftest-openwrt-qemu`** — `just selftest-openwrt-qemu aarch64` runs the selftest suite and the packaging check against the aarch64 OpenWRT build under qemu; the mipsel lane runs locally only.
 - **Static analysis** — `format-check`, `shell-check`, `clang-tidy`, `cppcheck`, `semgrep`, `trivy`.
 
 ## See also

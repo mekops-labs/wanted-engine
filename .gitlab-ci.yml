@@ -243,7 +243,7 @@ selftest-openwrt-qemu:
     WAPPS_PREBUILT: "1"
   parallel:
     matrix:
-      - ARCH: [aarch64, mipsel]
+      - ARCH: [aarch64]
   script:
     - just selftest-openwrt-qemu $ARCH build-openwrt-qemu-$ARCH-junit.xml
   artifacts:
