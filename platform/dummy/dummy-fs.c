@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <errno.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -58,7 +59,8 @@ struct vfs_driver_ctx_t {
 
 #define DUMMY_CLOCK_STEP_NS 1000000ULL /* 1 ms per GetTime call */
 
-static uint64_t g_clock_ns;
+/* Read and advanced from several test threads at once. */
+static _Atomic uint64_t g_clock_ns;
 static uint64_t g_realtime_delta_ns; /* wraps; added to the shared counter */
 static int g_clock_set_rc;
 static bool g_clock_hosted;
@@ -574,10 +576,9 @@ int PlatformClockGetTime(plat_clk_id_t clk_id, plat_timestamp_t *ts) {
         return -EINVAL;
     if (clk_id != PLAT_CLOCKID_REALTIME && clk_id != PLAT_CLOCKID_MONOTONIC)
         return -EINVAL;
-    *ts = g_clock_ns;
+    *ts = atomic_fetch_add(&g_clock_ns, DUMMY_CLOCK_STEP_NS);
     if (clk_id == PLAT_CLOCKID_REALTIME)
         *ts += g_realtime_delta_ns;
-    g_clock_ns += DUMMY_CLOCK_STEP_NS;
     return 0;
 }
 
@@ -586,7 +587,7 @@ int PlatformClockSetTime(plat_clk_id_t clk_id, plat_timestamp_t ts) {
         return -EINVAL;
     if (g_clock_set_rc != 0)
         return g_clock_set_rc;
-    g_realtime_delta_ns = ts - g_clock_ns;
+    g_realtime_delta_ns = ts - atomic_load(&g_clock_ns);
     return 0;
 }
 
@@ -594,10 +595,12 @@ int PlatformClockNanoSleep(plat_clk_id_t clk_id, plat_timestamp_t duration,
                            plat_clk_flags_t flags) {
     (void)clk_id;
     if (flags & PLAT_CLOCK_FLAGS_ABSTIME) {
-        if (duration > g_clock_ns)
-            g_clock_ns = duration;
+        uint64_t cur = atomic_load(&g_clock_ns);
+        while (duration > cur &&
+               !atomic_compare_exchange_weak(&g_clock_ns, &cur, duration)) {
+        }
     } else {
-        g_clock_ns += duration;
+        atomic_fetch_add(&g_clock_ns, duration);
     }
     return 0;
 }
@@ -605,14 +608,14 @@ int PlatformClockNanoSleep(plat_clk_id_t clk_id, plat_timestamp_t duration,
 int PlatformYield(void) { return 0; }
 
 void DummyClockReset(void) {
-    g_clock_ns = 0;
+    atomic_store(&g_clock_ns, 0);
     g_realtime_delta_ns = 0;
     g_clock_set_rc = 0;
     g_clock_hosted = false;
     g_prng_state = 0xDEAD1234U;
 }
 
-void DummyClockAdvance(uint64_t ns) { g_clock_ns += ns; }
+void DummyClockAdvance(uint64_t ns) { atomic_fetch_add(&g_clock_ns, ns); }
 
 void DummyClockFailSet(int rc) { g_clock_set_rc = rc; }
 
