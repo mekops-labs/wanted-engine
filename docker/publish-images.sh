@@ -30,6 +30,7 @@
 #   docker/publish-images.sh                          # build + verify, no push
 #   docker/publish-images.sh -a ~/auth.json           # ... and push both
 #   docker/publish-images.sh -a ~/auth.json wapp-sdk  # just the wapp SDK image
+#   docker/publish-images.sh -a ~/auth.json openwrt-sdk-aarch64  # amd64 only
 #   docker/publish-images.sh -a ~/auth.json -b rp2350 -i wanted.bin firmware
 #   docker/publish-images.sh -b rp2350 -i wanted.bin -c nowifi firmware
 #   docker/publish-images.sh -p -k -b rp2350 -i wanted.bin firmware  # local registry, no auth
@@ -43,7 +44,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CONTEXT=$ROOT/docker
 
 usage() {
-    echo "usage: docker/publish-images.sh [-a AUTHFILE] [-p] [-k] [-b BOARD -i BIN [-C CONFIG]] [build|wapp-sdk|firmware ...]" >&2
+    echo "usage: docker/publish-images.sh [-a AUTHFILE] [-p] [-k] [-b BOARD -i BIN [-C CONFIG]] [build|wapp-sdk|openwrt-sdk-aarch64|firmware ...]" >&2
     exit 2
 }
 
@@ -116,7 +117,17 @@ containerfile_for() {
     case $1 in
         build)    echo "docker/Dockerfile" ;;
         wapp-sdk) echo "docker/Containerfile.wapp-sdk" ;;
-        *)        echo "FAIL: unknown image '$1' (want: build, wapp-sdk, firmware)" >&2; return 1 ;;
+        openwrt-sdk-aarch64) echo "docker/Containerfile.openwrt-sdk-aarch64" ;;
+        *)        echo "FAIL: unknown image '$1' (want: build, wapp-sdk, openwrt-sdk-aarch64, firmware)" >&2; return 1 ;;
+    esac
+}
+
+# The platforms an image is built for. The OpenWrt SDK's toolchain runs on
+# x86_64 only.
+platforms_for() {
+    case $1 in
+        openwrt-sdk-aarch64) echo "linux/amd64" ;;
+        *) echo "$PLATFORMS" ;;
     esac
 }
 
@@ -308,12 +319,12 @@ version_of() {
 # Assert the built tag really is a manifest list covering every requested
 # platform, and that each leg runs and reports the arch it claims.
 verify() {
-    local image=$1 arches arch uname_m
+    local image=$1 platforms=$2 arches arch uname_m
     arches=$(podman manifest inspect "$image" |
         sed -n 's/.*"architecture": "\([^"]*\)".*/\1/p' | sort -u | tr '\n' ' ')
 
     echo "  manifest list: ${arches% }"
-    for platform in ${PLATFORMS//,/ }; do
+    for platform in ${platforms//,/ }; do
         arch=${platform#*/}
         case " $arches " in
             *" $arch "*) ;;
@@ -333,13 +344,14 @@ for name in "${images[@]}"; do
     cf=$(containerfile_for "$name")
     ver=$(version_of "$ROOT/$cf")
     image=$REGISTRY/$name:$ver
+    platforms=$(platforms_for "$name")
 
-    echo "==> building $image ($PLATFORMS)"
-    podman build --platform "$PLATFORMS" --manifest "$image" -f "$ROOT/$cf" "$CONTEXT"
+    echo "==> building $image ($platforms)"
+    podman build --platform "$platforms" --manifest "$image" -f "$ROOT/$cf" "$CONTEXT"
     podman tag "$image" "$REGISTRY/$name:latest"
 
     echo "==> verifying $image"
-    verify "$image"
+    verify "$image" "$platforms"
 
     if ! $push; then
         echo "==> not pushing $image (no -a AUTHFILE / -p)"

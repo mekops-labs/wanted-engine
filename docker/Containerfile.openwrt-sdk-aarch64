@@ -1,0 +1,38 @@
+# OpenWrt SDK image for the aarch64 OpenWrt selftest lane.
+#
+# The build image (docker/Dockerfile) plus the generic aarch64 OpenWrt SDK
+# (armsr/armv8), with libubox and uci already cross-built into it. The lane
+# then downloads nothing and compiles no SDK package: packaging/openwrt/
+# sdk-env.sh finds the SDK through OPENWRT_SDK_AARCH64 and its staged uci.
+#
+# The SDK comes from OpenWrt's own image, which fetched and checked it against
+# the release signing keys. Its toolchain is x86_64-only, so this image is
+# published for linux/amd64 alone.
+
+FROM docker.io/openwrt/sdk:armsr-armv8-25.12.6 AS sdk
+
+FROM registry.gitlab.com/mekops/wanted/wanted-engine/build:0.7.1
+
+LABEL maintainer="mek.xgt@gmail.com"
+LABEL org.opencontainers.image.title="wanted-engine-openwrt-sdk-aarch64"
+LABEL org.opencontainers.image.description="WANTED engine build image with the OpenWrt 25.12.6 armsr/armv8 SDK and staged libubox + uci."
+LABEL version="25.12.6"
+
+ENV OPENWRT_SDK_AARCH64=/opt/openwrt-sdk
+
+# OpenWrt refuses to build as root. Owning the SDK from the copy keeps a later
+# chown from duplicating it into another layer.
+RUN useradd -m owrt
+COPY --from=sdk --chown=owrt:owrt /builder /opt/openwrt-sdk
+
+# The feeds are pinned in the SDK's feeds.conf.default, so the staged packages
+# are reproducible.
+RUN rm -rf /opt/openwrt-sdk/.gnupg /opt/openwrt-sdk/.bash* \
+        /opt/openwrt-sdk/.profile /opt/openwrt-sdk/setup.sh && \
+    gosu owrt bash -c 'set -e; cd /opt/openwrt-sdk && \
+        ./scripts/feeds update base && \
+        ./scripts/feeds install libubox uci && \
+        make defconfig && \
+        make package/libubox/compile package/uci/compile -j"$(nproc)" && \
+        ls staging_dir/target-*/root-*/sbin/uci' && \
+    rm -rf /opt/openwrt-sdk/dl/* /opt/openwrt-sdk/build_dir/target-*

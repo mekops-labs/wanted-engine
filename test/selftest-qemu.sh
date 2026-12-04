@@ -34,7 +34,14 @@ bdir="$REPO/build-selftest-$PKG_ARCH"
 # WAMR detects stack overflow with guard pages and a SIGSEGV handler, which
 # qemu-user emulates imperfectly, so the runtime can take a real SIGSEGV first.
 # Software bound checking keeps the lane testing the engine, not the emulator.
+# The SDK is baked into CMakeCache; a different one leaves it stale.
+stamp="$bdir/.sdk"
+if [ -f "$bdir/CMakeCache.txt" ] && [ "$(cat "$stamp" 2>/dev/null)" != "$SDK" ]; then
+    log "SDK changed — discarding $bdir"
+    rm -rf "$bdir"
+fi
 mkdir -p "$bdir"
+printf '%s\n' "$SDK" > "$stamp"
 PYTHONPATH="$REPO/tools/kconfiglib" KCONFIG_CONFIG="$bdir/.config" \
     python3 "$REPO/tools/kconfiglib/olddefconfig.py" "$REPO/Kconfig" >/dev/null
 PYTHONPATH="$REPO/tools/kconfiglib" KCONFIG_CONFIG="$bdir/.config" \
