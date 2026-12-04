@@ -237,21 +237,21 @@ selftest-fast:
 
 selftest-openwrt-qemu:
   stage: integration-tests
+  image:
+    name: registry.gitlab.com/mekops/wanted/wanted-engine/openwrt-sdk-aarch64:0.1.0
+    entrypoint: [""]
   needs:
     - build-wasm
   variables:
     WAPPS_PREBUILT: "1"
-  parallel:
-    matrix:
-      - ARCH: [aarch64]
   script:
-    - just selftest-openwrt-qemu $ARCH build-openwrt-qemu-$ARCH-junit.xml
+    - just selftest-openwrt-qemu aarch64 build-openwrt-qemu-aarch64-junit.xml
   artifacts:
     when: always
     paths:
-      - build-openwrt-qemu-$ARCH-junit.xml
+      - build-openwrt-qemu-aarch64-junit.xml
     reports:
-      junit: build-openwrt-qemu-$ARCH-junit.xml
+      junit: build-openwrt-qemu-aarch64-junit.xml
 
 nuttx-selftest:
   stage: integration-tests
