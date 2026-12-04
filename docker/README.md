@@ -71,6 +71,33 @@ tag, so a rebuilt tag must never change content.
 
 - initial image: wasi-sdk 33, Zig 0.14.1, TinyGo 0.41.1 (Go 1.26.4), Rust 1.96.0, Wasmtime v44.0.1, wabt
 
+## OpenWrt SDK image (`Containerfile.openwrt-sdk-aarch64`)
+
+The build image plus the generic aarch64 OpenWrt SDK (25.12.6, `armsr/armv8`)
+at `/opt/openwrt-sdk`, with libubox and uci already cross-built into it. CI's
+`selftest-openwrt-qemu` job runs in it, so the job downloads no SDK and
+compiles no SDK package. `OPENWRT_SDK_AARCH64` points
+`packaging/openwrt/sdk-env.sh` at the SDK.
+
+The SDK is copied from OpenWrt's `openwrt/sdk:armsr-armv8-25.12.6` image, which
+fetched it and checked it against the release signing keys. The feeds that
+libubox and uci build from are pinned in the SDK's `feeds.conf.default`. The
+toolchain runs on x86_64 only, so the image is built for `linux/amd64` alone.
+
+Build it after the `build` tag it starts from is published, and bump its
+`LABEL version=` when changing it:
+
+```sh
+docker/publish-images.sh -a ~/auth.json openwrt-sdk-aarch64
+```
+
+### Changelog
+
+#### 0.1.0
+
+- initial image: build 0.7.1 with the OpenWrt 25.12.6 armsr/armv8 SDK, libubox
+  and uci staged
+
 ## Firmware images (`Containerfile.firmware.in`)
 
 The same script publishes a built board binary as an OCI image:
