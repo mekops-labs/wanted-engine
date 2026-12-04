@@ -1,6 +1,43 @@
 Changelog
 =========
 
+0.38.0 (2026-12-04)
+-------------------
+
+### Added
+
+- `/dev/ble` scan role (`CONFIG_WANTED_BLE_SCAN`, `scan` grant clause):
+  `scan start [active] [addr=<addr>]` and `scan stop` on `/dev/ble/ctl`, and
+  one advertising report per read of `/dev/ble/adv`, duplicates included.
+- Extended advertising reports of up to 1650 bytes (`kind=ext`) on ESP32-S3.
+  `/dev/ble/state` shows `ext_scan` and `adv_dropped`.
+- `CONFIG_WANTED_BLE_ADV_QUEUE` sets the advertising report queue.
+- `/dev/ble` central role (`CONFIG_WANTED_BLE_CENTRAL`, `central` grant
+  clause): `connect`, `disconnect` and `central/state`, with discovered
+  services under `central/gatt/<svc>/<chr>/` as `props`, `value`, `cmd` and
+  `notify`.
+- Central pairing by numeric comparison, passkey entry or a displayed passkey.
+  Central pairings store no bonds.
+- The board GATT table answers Read and Write Not Permitted on the central
+  role's link.
+- `CONFIG_WANTED_BLE_MAX_CONNECTIONS=2` runs the central and peer roles at the
+  same time.
+- `CONFIG_WANTED_BLE_CENTRAL_NOTIFY_QUEUE` and
+  `CONFIG_WANTED_BLE_CENTRAL_NOTIFY_FILES` size the `notify` queues.
+- ESP-IDF NimBLE observer, central and GATT client backing.
+
+### Changed
+
+- The peer role disconnects a central whose link is encrypted without a bond,
+  MITM protection or LE Secure Connections, and deletes its keys.
+- With `CONFIG_WANTED_BLE_CENTRAL`, ESP-IDF builds NimBLE with legacy pairing.
+  The peer role still refuses it.
+
+### Fixed
+
+- WASI calls return `EISCONN`, `EMSGSIZE`, `ENOTCONN` and `ETIMEDOUT` instead
+  of `EINVAL`.
+
 0.37.0 (2026-12-02)
 -------------------
 
