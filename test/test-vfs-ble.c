@@ -380,6 +380,7 @@ static const ble_gatt_table_t stdTable = {stdSvcs, 1, "Dev", 100};
 typedef struct peer_vfs_t {
     vfs_ctx_t vfs;
     vfs_driver_t *drv;
+    plat_ready_t *ready;
 } peer_vfs_t;
 
 static peer_vfs_t wappA;
@@ -390,6 +391,11 @@ static bool attach(peer_vfs_t *p, const char *options) {
     p->drv = VfsBleInit(NULL, options);
     if (p->drv == NULL)
         return false;
+    /* A blocked call waits on the ready event, as in a running wapp; without
+     * one it sleeps 1 ms at a time and each sleep moves the fake clock. */
+    p->ready = PlatformReadyNew();
+    TEST_ASSERT_NOT_NULL(p->ready);
+    p->drv->SetReady(p->drv->ctx, p->ready);
     DevFs_Register(p->vfs, "ble", p->drv);
     return true;
 }
@@ -398,6 +404,9 @@ static void detach(peer_vfs_t *p) {
     if (p->vfs != NULL)
         VfsDestroy(&p->vfs);
     p->drv = NULL;
+    if (p->ready != NULL)
+        PlatformReadyFree(p->ready);
+    p->ready = NULL;
 }
 
 static void resetEnv(bool registerTable) {
@@ -1110,9 +1119,6 @@ TEST(ble_gatt, ValueQueueAndReadWriteModes) {
 }
 
 TEST(ble_gatt, BlockedNotifyRetriesWithoutTxEvent) {
-    plat_ready_t *ready = PlatformReadyNew();
-    TEST_ASSERT_NOT_NULL(ready);
-    wappA.drv->SetReady(wappA.drv->ctx, ready);
     int fd = VfsOpen(wappA.vfs, "/dev/ble/gatt/tx", VFS_O_WRONLY);
     TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
     BleOnConnected(PEER_A);
@@ -1136,8 +1142,6 @@ TEST(ble_gatt, BlockedNotifyRetriesWithoutTxEvent) {
     TEST_ASSERT_EQUAL_INT(4, arg.rc);
 
     VfsClose(wappA.vfs, fd);
-    wappA.drv->SetReady(wappA.drv->ctx, NULL);
-    PlatformReadyFree(ready);
 }
 
 static int raceFd;
@@ -2053,15 +2057,8 @@ TEST(ble_central, ClosedNotifyHoldsTheAttSlotUntilAnswered) {
     pthread_t th;
     TEST_ASSERT_EQUAL_INT(0,
                           pthread_create(&th, NULL, centralReadThread, &rarg));
-    /* Each wait of the reader moves the fake clock 1 ms; 50 ms of waits
-     * prove it is parked on the slot. */
-    plat_timestamp_t t0 = 0;
-    plat_timestamp_t t1 = 0;
-    PlatformClockGetTime(PLAT_CLOCKID_MONOTONIC, &t0);
-    do {
-        sched_yield();
-        PlatformClockGetTime(PLAT_CLOCKID_MONOTONIC, &t1);
-    } while (t1 - t0 < 50ULL * 1000000ULL);
+    for (int i = 0; i < 50; i++)
+        usleep(1000);
     TEST_ASSERT_EQUAL_INT(readsBefore, fake.gattcReadCalls);
     BleOnCentralSubscribeDone(0, 0);
     pthread_join(th, NULL);
