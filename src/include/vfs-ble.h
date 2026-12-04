@@ -215,7 +215,9 @@ void BleOnAdvReport(const uint8_t addr[BLE_ADDR_LEN], ble_addr_type_t addrType,
                     size_t len);
 void BleOnAdvDropped(void);
 
-void BleOnCentralConnected(uint16_t mtu);
+/* Returns false for a connection the core did not wait for (it timed out or
+ * was cancelled first); the backing then ends that link. */
+bool BleOnCentralConnected(uint16_t mtu);
 void BleOnCentralConnectFailed(const char *reason);
 void BleOnCentralDisconnected(const char *reason);
 void BleOnCentralMtu(uint16_t mtu);
@@ -232,4 +234,6 @@ void BleOnCentralSubscribeDone(int status, uint8_t attErr);
 void BleOnCentralNotify(uint16_t valHandle, const uint8_t *data, size_t len);
 void BleOnCentralPairCompare(uint32_t passkey);
 void BleOnCentralPairPasskey(void);
+/* The remote device enters this passkey; the wapp only shows it. */
+void BleOnCentralPairDisplay(uint32_t passkey);
 void BleOnCentralPairResult(bool ok, ble_central_sec_t sec, const char *reason);

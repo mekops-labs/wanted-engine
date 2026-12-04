@@ -77,6 +77,7 @@ static const char id[] = {'B', 'l', 'E', 'd'};
 #define BLE_CENTRAL_PAIR_NONE 0U
 #define BLE_CENTRAL_PAIR_COMPARE 1U
 #define BLE_CENTRAL_PAIR_PASSKEY 2U
+#define BLE_CENTRAL_PAIR_DISPLAY 3U
 #define BLE_ATT_OP_READ 1U
 #define BLE_ATT_OP_WRITE 2U
 #define BLE_ATT_OP_SUB 3U
@@ -211,6 +212,7 @@ typedef struct ble_central_t {
     size_t chrCount;
 
     bool attPending;
+    bool attOrphan; /* no waiter: the slot frees itself on completion */
     uint8_t attOp;
     uint32_t attGen;
     bool attDone;
@@ -280,6 +282,9 @@ static struct {
     size_t scanGrants; /* drivers granted scan; the ring lives while >0 */
     size_t scanOpenCount;
     bool scanRunning;
+    bool scanWanted; /* owner's last scan start, restarted after a reset */
+    bool scanWantActive;
+    ble_addr_filter_t scanWantFilter;
     ble_adv_entry_t *advRing;
     uint8_t *advData;
     size_t advHead;
@@ -728,6 +733,21 @@ static void copyReasonStr(char dst[BLE_REASON_MAX], const char *src) {
     snprintf(dst, BLE_REASON_MAX, "%s", src);
 }
 
+static void centralSetAttDoneLocked(int status, uint8_t attErr) {
+    if (!core.central.attPending || core.central.attDone)
+        return;
+    core.central.attDone = true;
+    core.central.attStatus = status;
+    core.central.attOpErr = attErr;
+    if (attErr != 0)
+        core.central.attErr = attErr;
+    if (core.central.attOrphan) {
+        core.central.attPending = false;
+        core.central.attOrphan = false;
+    }
+    notifyWaitersLocked();
+}
+
 static void centralClearDiscoveryLocked(void) {
     for (size_t i = 0; i < core.central.chrCount; i++) {
         if (core.central.chrs[i].notifyRx != NULL)
@@ -747,10 +767,7 @@ static void centralEnterIdleLocked(const char *reason, ble_actions_t *act) {
     core.central.state = BLE_CENTRAL_IDLE;
     core.central.connGen++;
     centralClearDiscoveryLocked();
-    if (core.central.attPending && !core.central.attDone) {
-        core.central.attDone = true;
-        core.central.attStatus = -ENOTCONN;
-    }
+    centralSetAttDoneLocked(-ENOTCONN, 0);
     if (reason != NULL)
         copyReasonStr(core.central.connErr, reason);
     reconcileAdvLocked(act);
@@ -813,9 +830,7 @@ static void checkTimersLocked(uint64_t now, ble_actions_t *act) {
     }
     if (core.central.attPending && !core.central.attDone &&
         now >= core.central.attDeadlineMs) {
-        core.central.attDone = true;
-        core.central.attStatus = -ETIMEDOUT;
-        core.central.attOpErr = 0;
+        centralSetAttDoneLocked(-ETIMEDOUT, 0);
         if (core.central.state != BLE_CENTRAL_IDLE) {
             act->centralDisconnect = true;
             core.central.state = BLE_CENTRAL_IDLE;
@@ -1137,10 +1152,7 @@ void BleOnControllerReady(bool ready, uint8_t advSets, bool extScan) {
             core.central.state = BLE_CENTRAL_IDLE;
             core.central.connGen++;
             centralClearDiscoveryLocked();
-            if (core.central.attPending && !core.central.attDone) {
-                core.central.attDone = true;
-                core.central.attStatus = -ENOTCONN;
-            }
+            centralSetAttDoneLocked(-ENOTCONN, 0);
             copyReasonStr(core.central.connErr, "controller_reset");
         }
 #endif
@@ -1188,9 +1200,26 @@ void BleOnControllerReady(bool ready, uint8_t advSets, bool extScan) {
         core.bondCount = listedCnt;
     }
     reconcileAdvLocked(&act);
+#ifdef CONFIG_WANTED_BLE_SCAN
+    bool rescan = core.scanWanted && core.scanOwner != NULL &&
+                  core.hasBacking && core.ops.scan_start != NULL;
+    int (*startFn)(void *, bool, const ble_addr_filter_t *) =
+        core.ops.scan_start;
+    bool scanMode = core.scanWantActive;
+    ble_addr_filter_t scanFilt = core.scanWantFilter;
+#endif
     notifyWaitersLocked();
     PlatformMutexUnlock(core.lock);
     execActions(&act);
+#ifdef CONFIG_WANTED_BLE_SCAN
+    /* The owner's scan stopped with the controller; resume it as it was. */
+    if (rescan) {
+        int rc = startFn(ctx, scanMode, &scanFilt);
+        PlatformMutexLock(core.lock);
+        core.scanRunning = rc == 0 && core.scanWanted && core.controllerReady;
+        PlatformMutexUnlock(core.lock);
+    }
+#endif
 }
 
 void BleOnConnected(const uint8_t peerAddr[BLE_ADDR_LEN]) {
@@ -1478,27 +1507,19 @@ static void centralFormatUuid(const wanted_ble_uuid_t *u, char *out,
              b[11], b[12], b[13], b[14], b[15]);
 }
 
-static void centralSetAttDoneLocked(int status, uint8_t attErr) {
-    if (!core.central.attPending || core.central.attDone)
-        return;
-    core.central.attDone = true;
-    core.central.attStatus = status;
-    core.central.attOpErr = attErr;
-    if (attErr != 0)
-        core.central.attErr = attErr;
-    notifyWaitersLocked();
-}
 #endif
 
-void BleOnCentralConnected(uint16_t mtu) {
+bool BleOnCentralConnected(uint16_t mtu) {
 #ifdef CONFIG_WANTED_BLE_CENTRAL
     if (core.lock == NULL)
-        return;
+        return false;
+    bool expected = false;
     bool runDisc = false;
     int (*discFn)(void *) = NULL;
     void *ctx = NULL;
     PlatformMutexLock(core.lock);
     if (core.central.state == BLE_CENTRAL_CONNECTING) {
+        expected = true;
         core.central.state = BLE_CENTRAL_DISCOVERING;
         core.central.mtu = mtu >= BLE_DEFAULT_MTU ? mtu : BLE_DEFAULT_MTU;
         runDisc = core.hasBacking && core.ops.gattc_discover != NULL;
@@ -1522,8 +1543,10 @@ void BleOnCentralConnected(uint16_t mtu) {
             execActions(&act);
         }
     }
+    return expected;
 #else
     (void)mtu;
+    return false;
 #endif
 }
 
@@ -1534,10 +1557,14 @@ void BleOnCentralConnectFailed(const char *reason) {
     ble_actions_t act;
     memset(&act, 0, sizeof(act));
     PlatformMutexLock(core.lock);
-    if (core.central.state != BLE_CENTRAL_IDLE)
+    if (core.central.state != BLE_CENTRAL_IDLE) {
+        /* The stack's own connect timeout ends the wait as the core's does. */
+        if (reason != NULL && strcmp(reason, "timeout") == 0)
+            core.central.connTimedOut = true;
         centralEnterIdleLocked(
             (reason != NULL && reason[0] != '\0') ? reason : "connect_failed",
             &act);
+    }
     PlatformMutexUnlock(core.lock);
     execActions(&act);
 #else
@@ -1786,6 +1813,24 @@ void BleOnCentralPairCompare(uint32_t passkey) {
     PlatformMutexLock(core.lock);
     if (centralLinkUpLocked()) {
         core.central.pairWaitKind = BLE_CENTRAL_PAIR_COMPARE;
+        core.central.pairTimedOut = false;
+        core.central.pairCode = passkey;
+        core.central.pairDeadlineMs = nowMs() + BLE_PAIR_TIMEOUT_MS;
+        notifyWaitersLocked();
+    }
+    PlatformMutexUnlock(core.lock);
+#else
+    (void)passkey;
+#endif
+}
+
+void BleOnCentralPairDisplay(uint32_t passkey) {
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    if (core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (centralLinkUpLocked()) {
+        core.central.pairWaitKind = BLE_CENTRAL_PAIR_DISPLAY;
         core.central.pairTimedOut = false;
         core.central.pairCode = passkey;
         core.central.pairDeadlineMs = nowMs() + BLE_PAIR_TIMEOUT_MS;
@@ -2468,6 +2513,7 @@ static int writeScanCtl(const void *raw, size_t nbyte) {
         int (*stopFn)(void *) = core.ops.scan_stop;
         void *ctx = core.opsCtx;
         core.scanRunning = false;
+        core.scanWanted = false;
         PlatformMutexUnlock(core.lock);
         if (running && hasStop) {
             int rc = stopFn(ctx);
@@ -2505,6 +2551,9 @@ static int writeScanCtl(const void *raw, size_t nbyte) {
     PlatformMutexLock(core.lock);
     core.scanRunning =
         (rc == 0) && core.controllerReady && core.scanOwner != NULL;
+    core.scanWanted = core.scanRunning;
+    core.scanWantActive = active;
+    core.scanWantFilter = filter;
     PlatformMutexUnlock(core.lock);
     return rc < 0 ? rc : (int)nbyte;
 }
@@ -2895,6 +2944,9 @@ static size_t renderCentralState(char *out, size_t cap) {
                    (unsigned long)core.central.pairCode);
     else if (core.central.pairWaitKind == BLE_CENTRAL_PAIR_PASSKEY)
         textAppend(&t, "pairing=passkey\n");
+    else if (core.central.pairWaitKind == BLE_CENTRAL_PAIR_DISPLAY)
+        textAppend(&t, "pairing=display %06lu\n",
+                   (unsigned long)core.central.pairCode);
     if (core.central.hasPairResult) {
         if (core.central.pairOk)
             textAppend(&t, "pair_result=ok\n");
@@ -3202,10 +3254,24 @@ static int writeCentralCtl(vfs_driver_ctx_t d, const struct ble_fd_t *f,
     return -EINVAL;
 }
 
+/* The waiter leaves a request it started. One the stack still holds keeps the
+ * slot until it completes, so its late answer cannot reach the next request. */
+static void centralAttLeaveLocked(uint32_t attGen) {
+    if (!core.central.attPending || core.central.attGen != attGen)
+        return;
+    if (core.central.attDone)
+        core.central.attPending = false;
+    else
+        core.central.attOrphan = true;
+    notifyWaitersLocked();
+}
+
+/* Runs one ATT request, waiting for the slot first. With detach, returns once
+ * the request is sent; the slot frees itself when the stack completes it. */
 static int centralRunAtt(vfs_driver_ctx_t d, uint32_t connGen, uint8_t op,
                          uint16_t handle, const uint8_t *wbuf, size_t wlen,
                          ble_sub_mode_t subMode, uint8_t *rbuf, size_t rcap,
-                         size_t *rlen) {
+                         size_t *rlen, bool detach) {
     int (*readFn)(void *, uint16_t) = NULL;
     int (*writeFn)(void *, uint16_t, const uint8_t *, size_t) = NULL;
     int (*subFn)(void *, uint16_t, ble_sub_mode_t) = NULL;
@@ -3242,6 +3308,7 @@ static int centralRunAtt(vfs_driver_ctx_t d, uint32_t connGen, uint8_t op,
                 return -ENOSYS;
             }
             core.central.attPending = true;
+            core.central.attOrphan = false;
             core.central.attOp = op;
             myAttGen = ++core.central.attGen;
             core.central.attDone = false;
@@ -3279,6 +3346,12 @@ static int centralRunAtt(vfs_driver_ctx_t d, uint32_t connGen, uint8_t op,
         }
         PlatformMutexUnlock(core.lock);
         return rc;
+    }
+    if (detach) {
+        PlatformMutexLock(core.lock);
+        centralAttLeaveLocked(myAttGen);
+        PlatformMutexUnlock(core.lock);
+        return 0;
     }
 
     for (;;) {
@@ -3331,9 +3404,7 @@ static int centralRunAtt(vfs_driver_ctx_t d, uint32_t connGen, uint8_t op,
         int wrc = waitEvent(d->ready, d->wakeFd, remMs);
         if (wrc < 0) {
             PlatformMutexLock(core.lock);
-            if (core.central.attGen == myAttGen)
-                core.central.attPending = false;
-            notifyWaitersLocked();
+            centralAttLeaveLocked(myAttGen);
             PlatformMutexUnlock(core.lock);
             return wrc;
         }
@@ -3359,7 +3430,7 @@ static int readCentralValue(vfs_driver_ctx_t d, const struct ble_fd_t *f,
 
     size_t got = 0;
     int rc = centralRunAtt(d, f->connGen, BLE_ATT_OP_READ, valHandle, NULL, 0,
-                           BLE_SUB_NONE, buf, nbyte, &got);
+                           BLE_SUB_NONE, buf, nbyte, &got, false);
     return rc < 0 ? rc : (int)got;
 }
 
@@ -3386,7 +3457,7 @@ static int writeCentralValue(vfs_driver_ctx_t d, const struct ble_fd_t *f,
     PlatformMutexUnlock(core.lock);
 
     int rc = centralRunAtt(d, f->connGen, BLE_ATT_OP_WRITE, valHandle, buf,
-                           nbyte, BLE_SUB_NONE, NULL, 0, NULL);
+                           nbyte, BLE_SUB_NONE, NULL, 0, NULL, false);
     return rc < 0 ? rc : (int)nbyte;
 }
 
@@ -3651,6 +3722,7 @@ static void releaseScanOwner(const struct vfs_driver_ctx_t *d) {
     int (*stopFn)(void *) = core.ops.scan_stop;
     void *ctx = core.opsCtx;
     core.scanRunning = false;
+    core.scanWanted = false;
     core.scanOwner = NULL;
     core.scanOpenCount = 0;
     core.advHead = 0;
@@ -3869,7 +3941,7 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
             PlatformMutexUnlock(core.lock);
 
             int subRc = centralRunAtt(d, connGen, BLE_ATT_OP_SUB, cccdHandle,
-                                      NULL, 0, mode, NULL, 0, NULL);
+                                      NULL, 0, mode, NULL, 0, NULL, false);
             if (subRc < 0) {
                 PlatformMutexLock(core.lock);
                 if (chrIdx < core.central.chrCount &&
@@ -4003,10 +4075,10 @@ static int _Close(vfs_driver_ctx_t d, int fd) {
             }
         }
         PlatformMutexUnlock(core.lock);
-        if (unsubHandle != 0 && core.hasBacking &&
-            core.ops.gattc_subscribe != NULL)
-            (void)core.ops.gattc_subscribe(core.opsCtx, unsubHandle,
-                                           BLE_SUB_NONE);
+        /* Tracked like any request, so the next one waits for its answer. */
+        if (unsubHandle != 0)
+            (void)centralRunAtt(d, f->connGen, BLE_ATT_OP_SUB, unsubHandle,
+                                NULL, 0, BLE_SUB_NONE, NULL, 0, NULL, true);
     }
     if (f->ownsCentral) {
         PlatformMutexLock(core.lock);

@@ -103,6 +103,7 @@ typedef struct fake_ble_t {
     int gattcSubRc;
     int centralPairRc;
     bool autoSubOk;
+    bool holdSubNone; /* leave an unsubscribe unanswered */
     void (*centralConnectHook)(void);
     void (*gattcDiscHook)(void);
     void (*gattcReadHook)(void);
@@ -295,7 +296,9 @@ static int fGattcSubscribe(void *ctx, uint16_t cccdHandle,
     fake.lastSubMode = mode;
     if (fake.gattcSubRc < 0)
         return fake.gattcSubRc;
-    if (fake.autoSubOk && mode != BLE_SUB_NONE)
+    /* The stack always answers an unsubscribe. */
+    if ((fake.autoSubOk && mode != BLE_SUB_NONE) ||
+        (mode == BLE_SUB_NONE && !fake.holdSubNone))
         BleOnCentralSubscribeDone(0, 0);
     return 0;
 }
@@ -1363,6 +1366,29 @@ TEST(ble_scan, ExtendedReportOverLegacySize) {
     VfsClose(wappA.vfs, adv);
     VfsClose(wappA.vfs, ctl);
 }
+
+TEST(ble_scan, ControllerResetRestartsTheScan) {
+    int ctl = VfsOpen(wappA.vfs, "/dev/ble/ctl", VFS_O_WRONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, ctl);
+    const char *cmd = "scan start active addr=aabbccddee01";
+    TEST_ASSERT_EQUAL_INT((int)strlen(cmd),
+                          VfsWrite(wappA.vfs, ctl, cmd, strlen(cmd)));
+    TEST_ASSERT_EQUAL_INT(1, fake.scanStartCalls);
+
+    BleOnControllerReady(false, 0, false);
+    BleOnControllerReady(true, 2, true);
+    TEST_ASSERT_EQUAL_INT(2, fake.scanStartCalls);
+    TEST_ASSERT_TRUE(fake.lastScanActive);
+    TEST_ASSERT_TRUE(fake.lastScanFilter.enabled);
+    TEST_ASSERT_EQUAL_MEMORY(PEER_A, fake.lastScanFilter.addr, BLE_ADDR_LEN);
+
+    /* A stopped scan stays stopped across a reset. */
+    TEST_ASSERT_EQUAL_INT(9, VfsWrite(wappA.vfs, ctl, "scan stop", 9));
+    BleOnControllerReady(false, 0, false);
+    BleOnControllerReady(true, 2, true);
+    TEST_ASSERT_EQUAL_INT(2, fake.scanStartCalls);
+    VfsClose(wappA.vfs, ctl);
+}
 #endif
 
 TEST_GROUP_RUNNER(ble_scan) {
@@ -1371,6 +1397,7 @@ TEST_GROUP_RUNNER(ble_scan) {
     RUN_TEST_CASE(ble_scan, CtlGrammarRestartAndControllerAbsent);
     RUN_TEST_CASE(ble_scan, ReportFormatPollSmallBufferAndOverflow);
     RUN_TEST_CASE(ble_scan, ExtendedReportOverLegacySize);
+    RUN_TEST_CASE(ble_scan, ControllerResetRestartsTheScan);
 #endif
 }
 
@@ -1399,7 +1426,11 @@ static void *centralReadThread(void *arg) {
     return NULL;
 }
 
-static void hookConn23(void) { BleOnCentralConnected(23); }
+static bool connAccepted;
+
+static void hookConn23(void) { connAccepted = BleOnCentralConnected(23); }
+
+static void hookConnTimedOut(void) { BleOnCentralConnectFailed("timeout"); }
 
 static void hookDiscStd(void) {
     BleOnCentralMtu(247);
@@ -1455,10 +1486,12 @@ static void connectStdCentral(void) {
     const char *cmd = "connect aabbccddee02 random 5\n";
     fake.centralConnectHook = hookConn23;
     fake.gattcDiscHook = hookDiscStd;
+    connAccepted = false;
     int rc = VfsWrite(wappA.vfs, ctl, cmd, strlen(cmd));
     fake.centralConnectHook = NULL;
     fake.gattcDiscHook = NULL;
     TEST_ASSERT_EQUAL_INT((int)strlen(cmd), rc);
+    TEST_ASSERT_TRUE(connAccepted);
     VfsClose(wappA.vfs, ctl);
 }
 
@@ -1940,6 +1973,105 @@ TEST(ble_central, NotifyQueuesComeFromAFixedPool) {
     }
     VfsClose(wappA.vfs, hold);
 }
+
+TEST(ble_central, StackTimeoutAndLateConnection) {
+    int ctl = VfsOpen(wappA.vfs, "/dev/ble/central/ctl", VFS_O_WRONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, ctl);
+    const char *cmd = "connect aabbccddee02 public 5";
+    char st[320];
+
+    /* The stack's own connect timeout reads as the core's. */
+    fake.centralConnectHook = hookConnTimedOut;
+    TEST_ASSERT_EQUAL_INT(-ETIMEDOUT,
+                          VfsWrite(wappA.vfs, ctl, cmd, strlen(cmd)));
+    fake.centralConnectHook = NULL;
+    readText(&wappA, "/dev/ble/central/state", st, sizeof(st));
+    assertContains(st, "conn_err=timeout\n");
+
+    /* A link that forms after the core gave up is refused. */
+    central_thr_arg_t arg = {&wappA, ctl, cmd, strlen(cmd), NULL, 0, 0};
+    pthread_t th;
+    TEST_ASSERT_EQUAL_INT(0,
+                          pthread_create(&th, NULL, centralWriteThread, &arg));
+    while (fake.centralConnectCalls < 2)
+        sched_yield();
+    DummyClockAdvance(10 * SEC_NS);
+    BleTick();
+    pthread_join(th, NULL);
+    TEST_ASSERT_EQUAL_INT(-ETIMEDOUT, arg.rc);
+    TEST_ASSERT_FALSE(BleOnCentralConnected(23));
+    readText(&wappA, "/dev/ble/central/state", st, sizeof(st));
+    assertContains(st, "state=idle\n");
+    VfsClose(wappA.vfs, ctl);
+}
+
+TEST(ble_central, DisplayPromptShowsThePasskey) {
+    int ctl = VfsOpen(wappA.vfs, "/dev/ble/central/ctl", VFS_O_WRONLY);
+    connectStdCentral();
+    TEST_ASSERT_GREATER_THAN_INT(0, VfsWrite(wappA.vfs, ctl, "pair", 4));
+    BleOnCentralPairDisplay(4321);
+    char st[320];
+    readText(&wappA, "/dev/ble/central/state", st, sizeof(st));
+    assertContains(st, "pairing=display 004321\n");
+    TEST_ASSERT_EQUAL_INT(-EINVAL,
+                          VfsWrite(wappA.vfs, ctl, "pair confirm", 12));
+    TEST_ASSERT_EQUAL_INT(-EINVAL,
+                          VfsWrite(wappA.vfs, ctl, "passkey 004321", 14));
+    DummyClockAdvance(30 * SEC_NS);
+    BleTick();
+    TEST_ASSERT_EQUAL_INT(1, fake.centralPairCancelCalls);
+    readText(&wappA, "/dev/ble/central/state", st, sizeof(st));
+    assertContains(st, "pair_result=failed timeout\n");
+    VfsClose(wappA.vfs, ctl);
+}
+
+TEST(ble_central, ClosedNotifyHoldsTheAttSlotUntilAnswered) {
+    int hold = VfsOpen(wappA.vfs, "/dev/ble/central/ctl", VFS_O_WRONLY);
+    connectStdCentral();
+    fake.autoSubOk = true;
+    int sub = VfsOpen(wappA.vfs, "/dev/ble/central/gatt/180d/2a37.2/notify",
+                      VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, sub);
+    int subCalls = fake.gattcSubCalls;
+    fake.holdSubNone = true;
+    VfsClose(wappA.vfs, sub);
+    TEST_ASSERT_EQUAL_INT(subCalls + 1, fake.gattcSubCalls);
+    TEST_ASSERT_EQUAL_INT(BLE_SUB_NONE, fake.lastSubMode);
+
+    char st[320];
+    readText(&wappA, "/dev/ble/central/state", st, sizeof(st));
+    assertContains(st, "state=ready\n");
+
+    /* The next request waits for the unsubscribe's answer. */
+    int valFd = VfsOpen(wappA.vfs, "/dev/ble/central/gatt/180d/2a38/value",
+                        VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, valFd);
+    uint8_t rbuf[16];
+    fake.gattcReadHook = hookReadHello;
+    int readsBefore = fake.gattcReadCalls;
+    central_thr_arg_t rarg = {&wappA, valFd, NULL, 0, rbuf, sizeof(rbuf), 0};
+    pthread_t th;
+    TEST_ASSERT_EQUAL_INT(0,
+                          pthread_create(&th, NULL, centralReadThread, &rarg));
+    /* Each wait of the reader moves the fake clock 1 ms; 50 ms of waits
+     * prove it is parked on the slot. */
+    plat_timestamp_t t0 = 0;
+    plat_timestamp_t t1 = 0;
+    PlatformClockGetTime(PLAT_CLOCKID_MONOTONIC, &t0);
+    do {
+        sched_yield();
+        PlatformClockGetTime(PLAT_CLOCKID_MONOTONIC, &t1);
+    } while (t1 - t0 < 50ULL * 1000000ULL);
+    TEST_ASSERT_EQUAL_INT(readsBefore, fake.gattcReadCalls);
+    BleOnCentralSubscribeDone(0, 0);
+    pthread_join(th, NULL);
+    TEST_ASSERT_EQUAL_INT(5, rarg.rc);
+    TEST_ASSERT_EQUAL_MEMORY("hello", rbuf, 5);
+    fake.gattcReadHook = NULL;
+    fake.holdSubNone = false;
+    VfsClose(wappA.vfs, valFd);
+    VfsClose(wappA.vfs, hold);
+}
 #endif
 
 TEST_GROUP_RUNNER(ble_central) {
@@ -1954,5 +2086,8 @@ TEST_GROUP_RUNNER(ble_central) {
     RUN_TEST_CASE(ble_central, FailedAttCallAfterDisconnectDoesNotWedge);
     RUN_TEST_CASE(ble_central, PromptDuringDiscoveryAndTimeoutCancels);
     RUN_TEST_CASE(ble_central, NotifyQueuesComeFromAFixedPool);
+    RUN_TEST_CASE(ble_central, StackTimeoutAndLateConnection);
+    RUN_TEST_CASE(ble_central, DisplayPromptShowsThePasskey);
+    RUN_TEST_CASE(ble_central, ClosedNotifyHoldsTheAttSlotUntilAnswered);
 #endif
 }
