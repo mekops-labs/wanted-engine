@@ -1132,14 +1132,16 @@ scanning and drops unread reports.
 - `/dev/ble/ctl` accepts `scan start [active] [addr=<12 hex digits>]` and
   `scan stop`, with an optional trailing `\n`. Starting while scanning stops the
   active scan first and leaves queued reports in `/dev/ble/adv`. Starting while
-  the controller is absent returns `EIO`.
+  the controller is absent returns `EIO`. When the controller returns after a
+  reset, a started scan resumes with the same mode and filter.
 - Each read of `/dev/ble/adv` returns one queued report formatted as
   `t=<ms> addr=<12 hex> type=public|random rssi=<dbm> kind=<kind> data=<hex>\n`,
   where `kind` is `ind`, `nonconn`, `scan_ind`, `direct`, `rsp`, or `ext`.
   Extended advertising reassembles up to 1650 bytes on targets with extended
   scanning. Reading into a buffer smaller than the line returns `EINVAL` and
-  drops nothing. Queue overflow or truncated extended packets increment
-  `adv_dropped` in `/dev/ble/state`.
+  drops nothing. Queue overflow, truncated extended packets, and extended
+  packets whose reassembly was cut short increment `adv_dropped` in
+  `/dev/ble/state`.
 
 #### Peripheral (`gatt`) role
 
@@ -1153,9 +1155,9 @@ scanning and drops unread reports.
 - `forget <12 hex digits>` / `forget all`: deletes stored bonds and disconnects a
   connected central whose bond is removed.
 
-Pairing uses LE Secure Connections with numeric comparison only. A central that
-pairs without authentication (Just Works) is disconnected, and the keys it
-stored are deleted.
+Pairing uses LE Secure Connections with numeric comparison only. A central
+whose link is encrypted without a bond, without MITM protection, or without LE
+Secure Connections is disconnected, and the keys it stored are deleted.
 
 The board's GATT table is served only on the link a central opens to the peer
 role. On the link the `central` role opens, a read of the table returns the ATT
@@ -1189,21 +1191,25 @@ and peer roles concurrently.
   (1 to 60 s, default 10 s), `disconnect`, `pair`, `pair confirm`, `pair reject`,
   and `passkey <6 digits>`. `connect` blocks until MTU exchange and primary
   service, characteristic, and CCCD discovery complete (`EAGAIN` on non-blocking
-  descriptors, `ETIMEDOUT` on connect timeout, `EIO` on discovery failure,
-  `EISCONN` while already connected).
+  descriptors, `ETIMEDOUT` with `conn_err=timeout` on connect timeout, `EIO` on
+  discovery failure, `EISCONN` while already connected). A link that forms after
+  `connect` gave up is ended.
 - `/dev/ble/central/state` reports `state` (`idle`, `connecting`, `discovering`,
   or `ready`), `addr`, `addr_type`, `mtu` (when ready), `security` (`none`,
-  `encrypted`, `authenticated`, or `lesc`), active `pairing` prompt
-  (`compare <code>` or `passkey`), `pair_result`, `att_err`, `conn_err`, and
+  `encrypted` without MITM protection, `authenticated` for passkey entry over
+  LE Secure Connections or legacy pairing, or `lesc` for LE Secure Connections
+  numeric comparison), active `pairing` prompt (`compare <code>`, `passkey`, or
+  `display <code>`), `pair_result`, `att_err`, `conn_err`, and
   `notify_dropped`. `conn_err` is one of `timeout`, `connect_failed`,
   `discovery_failed`, `att_timeout`, `local`, `remote_terminated`,
   `supervision_timeout`, `auth_failed`, `controller_reset`, or `hci_0xNN` for
   another HCI reason.
 - A pairing prompt can appear while `state=discovering`, when the peripheral
   requests security. Answer it with `pair confirm`, `pair reject`, or
-  `passkey`. An unanswered prompt fails the pairing after 30 s with
-  `pair_result=failed timeout`. An unanswered passkey prompt also ends the
-  connection.
+  `passkey`. `display <code>` appears when the peripheral has only a keyboard:
+  show the code for the user to type there; it takes no answer. An unanswered
+  prompt fails the pairing after 30 s with `pair_result=failed timeout`. An
+  unanswered `passkey` or `display` prompt also ends the connection.
 - Central pairings do not write to `/dev/ble/peer/bonds`. When a pairing on the
   central link creates a new bond, the bond is deleted when encryption starts.
   A bond that the peer role already holds for that device is kept.
@@ -1228,7 +1234,11 @@ and peer roles concurrently.
     `notify_dropped`.
   - ATT permission errors map to `EACCES`, invalid length to `EMSGSIZE`, other
     ATT errors to `EIO` (saved in `att_err`), and a 30 s ATT timeout returns
-    `ETIMEDOUT` and drops the connection. On disconnect, the discovered tree
+    `ETIMEDOUT` and drops the connection.
+  - One ATT request is outstanding at a time: a `value` read or write and a
+    `notify` open or close wait for the request before them. A request whose
+    caller stops waiting stays outstanding until the peripheral answers or
+    the 30 s timeout passes. On disconnect, the discovered tree
     disappears and open handles under it return `ENOTCONN`.
 
 A board registers its GATT table, name prefix, and advertising interval before
