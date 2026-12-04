@@ -84,8 +84,8 @@ fetched it and checked it against the release signing keys. The feeds that
 libubox and uci build from are pinned in the SDK's `feeds.conf.default`. The
 toolchain runs on x86_64 only, so the image is built for `linux/amd64` alone.
 
-Build it after the `build` tag it starts from is published, and bump its
-`LABEL version=` when changing it:
+Its `LABEL version=` is the SDK release it carries. Build it after the
+`build` tag it starts from is published:
 
 ```sh
 docker/publish-images.sh -a ~/auth.json openwrt-sdk-aarch64
@@ -93,7 +93,7 @@ docker/publish-images.sh -a ~/auth.json openwrt-sdk-aarch64
 
 ### Changelog
 
-#### 0.1.0
+#### 25.12.6
 
 - initial image: build 0.7.1 with the OpenWrt 25.12.6 armsr/armv8 SDK, libubox
   and uci staged

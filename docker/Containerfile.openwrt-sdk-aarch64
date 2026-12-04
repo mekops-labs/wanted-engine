@@ -16,7 +16,7 @@ FROM registry.gitlab.com/mekops/wanted/wanted-engine/build:0.7.1
 LABEL maintainer="mek.xgt@gmail.com"
 LABEL org.opencontainers.image.title="wanted-engine-openwrt-sdk-aarch64"
 LABEL org.opencontainers.image.description="WANTED engine build image with the OpenWrt 25.12.6 armsr/armv8 SDK and staged libubox + uci."
-LABEL version="0.1.0"
+LABEL version="25.12.6"
 
 ENV OPENWRT_SDK_AARCH64=/opt/openwrt-sdk
 

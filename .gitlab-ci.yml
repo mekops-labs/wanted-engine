@@ -238,7 +238,7 @@ selftest-fast:
 selftest-openwrt-qemu:
   stage: integration-tests
   image:
-    name: registry.gitlab.com/mekops/wanted/wanted-engine/openwrt-sdk-aarch64:0.1.0
+    name: registry.gitlab.com/mekops/wanted/wanted-engine/openwrt-sdk-aarch64:25.12.6
     entrypoint: [""]
   needs:
     - build-wasm
