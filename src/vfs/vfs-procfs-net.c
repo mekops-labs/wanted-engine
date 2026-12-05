@@ -9,12 +9,8 @@
 #include <vfs-procfs.h>
 #include <vfs.h>
 
-/* /proc/net/<name> — one flat file per socket *this wapp* holds, named after
- * its own sockets[] grant. Reads c->netfs[] directly, the same per-wapp table
- * NetFs itself resolves "/net/<name>" against, so this can only ever show a
- * wapp its own sockets — there is no cross-wapp table to reach even by
- * mistake. Unprivileged: a wapp already has fd-level access to everything
- * reported here, this just renders it as text. */
+/* /proc/net/<name> — per-wapp socket status from c->netfs[] (same table NetFs
+ * resolves). Unprivileged: only exposes sockets the wapp already holds. */
 
 /* Upper bound on a rendered leaf body: "connected:\t0\ntype:\tserial\n" or
  * "connected:\t1\ntype:\tserial\nlocal:\t255.255.255.255:65535\n". */
@@ -28,12 +24,8 @@ static const vfs_named_drv_t *lookup(vfs_ctx_t c, const char *name) {
     return NULL;
 }
 
-/* Render one socket's status into out. Returns the byte length (excluding
- * NUL); never fails — a socket with nothing to report just says so. `type` is
- * known from config alone (VfsSocketLinkType never depends on connection
- * state), so it is always present; `local` only joins it once connected.
- * "key:\tvalue" matches every other /proc node (see WantedProcReadInfo's own
- * "uptime_ms:\t%llu\n"), not a format unique to this one. */
+/* Render one socket's status as "key:\tvalue" into out; never fails. `type`
+ * comes from config alone; `local` appears only once connected. */
 static int render(const vfs_named_drv_t *e, char *out, size_t cap) {
 #ifdef CONFIG_WANTED_BLE_L2CAP
     int ble = VfsBleSocketConnected(e->drv);
