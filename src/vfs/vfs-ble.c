@@ -252,84 +252,83 @@ typedef struct ble_central_t {
 
 static struct {
     platform_mutex_t *lock;
-    ble_backing_ops_t ops;
     void *opsCtx;
-    bool hasBacking;
+    const struct vfs_driver_ctx_t *gattOwner;
+    size_t gattOpenCount;
+    uint64_t windowDeadlineMs;
+    uint64_t connPairDeadlineMs;
+    uint64_t pairDeadlineMs;
+    size_t bondCount;
+    ble_ind_wait_t *indWait; /* NULL once its writer has left */
+    uint64_t indDeadlineMs;
+#ifdef CONFIG_WANTED_BLE_SCAN
+    const struct vfs_driver_ctx_t *scanOwner;
+    size_t scanGrants; /* drivers granted scan; the ring lives while >0 */
+    size_t scanOpenCount;
+    ble_adv_entry_t *advRing;
+    uint8_t *advData;
+    size_t advHead;
+    size_t advCount;
+#endif
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    size_t centralGrants; /* drivers granted central; the pool lives while >0 */
+#endif
+    size_t waiterCount;
+    plat_ready_t *waiters[CONFIG_WANTED_MAX_WAPPS];
 
+    ble_gatt_table_t table;
+    ble_bond_t bonds[CONFIG_WANTED_BLE_MAX_BONDS];
+    ble_gatt_svc_t svcs[CONFIG_WANTED_BLE_GATT_MAX_SVCS];
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    ble_byte_queue_t notifyPool[CONFIG_WANTED_BLE_CENTRAL_NOTIFY_FILES];
+#endif
+    ble_backing_ops_t ops;
+    ble_gatt_chr_t chrs[CONFIG_WANTED_BLE_GATT_MAX_CHRS];
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    ble_l2cap_rt_t l2cap[CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS];
+#endif
+    ble_chr_rt_t chrRt[CONFIG_WANTED_BLE_GATT_MAX_CHRS];
+#ifdef CONFIG_WANTED_BLE_CENTRAL
+    ble_central_t central;
+#endif
+
+    uint32_t advDropped;
+    uint32_t pairCode;
+    uint16_t mtu;
+    uint16_t indChr;
+
+    bool hasBacking;
     bool controllerReady;
     uint8_t advSets;
     bool extScan;
 #ifdef CONFIG_WANTED_BLE_CENTRAL
     uint8_t notifyPoolUsed; /* bit i: notifyPool[i] is taken */
 #endif
-    uint32_t advDropped;
-
     bool tableValid;
-    ble_gatt_table_t table;
-    ble_gatt_svc_t svcs[CONFIG_WANTED_BLE_GATT_MAX_SVCS];
-    ble_gatt_chr_t chrs[CONFIG_WANTED_BLE_GATT_MAX_CHRS];
-    char chrNames[CONFIG_WANTED_BLE_GATT_MAX_CHRS][BLE_NAME_MAX + 1];
-    char namePrefix[BLE_PREFIX_MAX + 1];
     uint8_t svcCount;
     uint8_t chrCount;
-    ble_chr_rt_t chrRt[CONFIG_WANTED_BLE_GATT_MAX_CHRS];
-
-    const struct vfs_driver_ctx_t *gattOwner;
-    size_t gattOpenCount;
-
     bool connected;
     bool encrypted;
     bool bondedLink;
-    uint8_t peerAddr[BLE_ADDR_LEN];
-    uint16_t mtu;
-
     bool advRunning;
     bool advWithName;
     bool advFilterAccept;
-
     bool windowOpen;
-    uint64_t windowDeadlineMs;
     bool connNeedsPair;
-    uint64_t connPairDeadlineMs;
     bool pairWaiting;
-    uint32_t pairCode;
-    uint64_t pairDeadlineMs;
-
-    ble_bond_t bonds[CONFIG_WANTED_BLE_MAX_BONDS];
-    size_t bondCount;
-
     bool indPending;
-    uint16_t indChr;
-    ble_ind_wait_t *indWait; /* NULL once its writer has left */
-    uint64_t indDeadlineMs;
-
 #ifdef CONFIG_WANTED_BLE_SCAN
-    const struct vfs_driver_ctx_t *scanOwner;
-    size_t scanGrants; /* drivers granted scan; the ring lives while >0 */
-    size_t scanOpenCount;
     bool scanRunning;
     bool scanWanted; /* owner's last scan start, restarted after a reset */
     bool scanWantActive;
     ble_addr_filter_t scanWantFilter;
-    ble_adv_entry_t *advRing;
-    uint8_t *advData;
-    size_t advHead;
-    size_t advCount;
 #endif
-
 #ifdef CONFIG_WANTED_BLE_L2CAP
-    ble_l2cap_rt_t l2cap[CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS];
     uint8_t l2capCount;
 #endif
-
-#ifdef CONFIG_WANTED_BLE_CENTRAL
-    ble_central_t central;
-    size_t centralGrants; /* drivers granted central; the pool lives while >0 */
-    ble_byte_queue_t notifyPool[CONFIG_WANTED_BLE_CENTRAL_NOTIFY_FILES];
-#endif
-
-    plat_ready_t *waiters[CONFIG_WANTED_MAX_WAPPS];
-    size_t waiterCount;
+    uint8_t peerAddr[BLE_ADDR_LEN];
+    char namePrefix[BLE_PREFIX_MAX + 1];
+    char chrNames[CONFIG_WANTED_BLE_GATT_MAX_CHRS][BLE_NAME_MAX + 1];
 } core;
 
 static volatile int peerStateSnap = BLE_PEER_OFF;
