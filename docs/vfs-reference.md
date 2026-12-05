@@ -1473,6 +1473,7 @@ them somewhere durable and re-issues `connect` on the next boot.
 | `tcps://host:port` | TLS TCP — Linux (OpenSSL); ESP-IDF and the NuttX sim (shared raw-mbedTLS layer; no CA bundle provisioned, so encrypted but unauthenticated) |
 | `udps://host:port` | DTLS UDP (Linux only) |
 | `serial:///dev/ttyACM0` | A local point-to-point byte-stream device — a UART or USB-CDC — in place of a network connection; a bare device path, no host or port |
+| `ble://name` | One BLE L2CAP channel the board registered under `name`, as a byte stream; no host, port or path. Needs `CONFIG_WANTED_BLE_L2CAP`; see below |
 | `unix:///run/some.sock` | AF_UNIX stream socket — a bare filesystem path, no host or port. `CONFIG_WANTED_VFS_SOCKET_UNIX`, hosted platforms only (Linux/OpenWRT); the option is a no-op on NuttX/ESP-IDF, which have no AF_UNIX family |
 
 A wapp `open`s the `/net/<name>` node, then `read`/`write`s the stream and `close`s it; connection parameters come from the entry's `address`, not from the wapp. On NuttX, TLS is available where the board config enables `CONFIG_SYSTEM_WANTED_TLS` (the sim `wanted` config does); a build without it rejects the secure schemes at wapp launch.
@@ -1498,6 +1499,44 @@ On a datagram transport there is no accept step: `/net/<name>` is the bound sock
 A secure transport cannot listen — accept-side TLS needs a server certificate and key, and the launch config supplies neither, so `tcps`/`udps` with `role: listen` is rejected at launch rather than served unencrypted.
 
 A `serial://` socket puts the device in raw mode and flushes its RX buffer on open, so a request/response exchange starts from a clean stream. It assumes the device delivers a reliable, ordered byte stream (true for a UART or USB-CDC); a lossy, unordered link needs its own framing/retry layer on top. It is how the Sheriff↔Deputy control-plane link runs on a board with no network stack — see the [Platform Guide](platform-guide.md).
+
+#### BLE channel sockets
+
+A `ble://<name>` entry is the grant: it needs no `ble` entry in `drivers[]`. It
+fails the launch when the build has no `CONFIG_WANTED_BLE_L2CAP`, when no
+channel carries that name (`ENOENT`), when the board registered none
+(`ENODEV`), when another socket entry or a wapp's `/dev/ble/l2cap/<name>` file
+holds the channel (`EBUSY`), or when the address carries a host, port or path.
+`backlog` and `max_conns` must be 1 or absent, and apply to `listen` only.
+
+- **Stream:** a read returns the bytes received so far across SDU boundaries,
+  up to the buffer size. A write is cut into SDUs of at most the smaller of the
+  channel's maximum SDU size and the size the central accepts. A write that
+  stops partway returns the bytes sent.
+- **`listen`:** opening `/net/<name>` makes the entry willing to take the
+  channel. `sock_accept` returns the connection when the central opens it, and
+  `poll()` reports the listener readable while one waits. One connection at a
+  time: `sock_accept` returns `ENFILE` while a connection is held, and the
+  device refuses a second channel, also after the central closed the first,
+  until the wapp closes the connection descriptor.
+- **`connect`:** the device cannot open a channel to a phone, so the entry
+  claims one the central already opened. The first `read`, `write` or `poll`
+  claims it, and with none waiting returns `ECONNREFUSED`; the next call tries
+  again. The entry accepts the central's channel from the moment the wapp runs,
+  and the engine disconnects a channel nobody claims within 30 s.
+- **Refusal:** a channel the central opens while no `listen` socket is open and
+  no `connect` entry runs is refused with "no resources available".
+- **End:** when the central closes the channel or the link drops, a read
+  returns the buffered bytes and then 0, `poll()` reports a hangup, and a write
+  returns `ENOTCONN`. Closing the connection descriptor disconnects that
+  channel only; the link and the other channels stay up. Closing the listener
+  closes its connection. `sock_shutdown` also ends the channel, because L2CAP
+  has no half-close.
+- **`/proc/net/<name>`** reports `type: ble` and `connected: 1` while a
+  connection holds the open channel.
+
+The listen role needs `CONFIG_WANTED_VFS_SOCKET_LISTEN`; a `listen` entry in a
+build without it fails the launch.
 
 #### Testing a TLS socket
 

@@ -40,6 +40,7 @@ static const char id[] = {'B', 'l', 'E', 'd'};
 #define BLE_WINDOW_MIN_S 10U
 #define BLE_WINDOW_MAX_S 600U
 #define BLE_PAIR_TIMEOUT_MS 30000ULL
+#define BLE_L2CAP_CLAIM_HOLD_MS 30000ULL
 #define BLE_ATT_TIMEOUT_MS 30000ULL
 #define BLE_TX_RETRY_MS 10ULL
 
@@ -152,6 +153,7 @@ typedef struct ble_actions_t {
     bool pairConfirm;
     bool centralDisconnect;
     bool centralPairCancel;
+    uint8_t l2capDisc; /* bit per channel to disconnect */
 } ble_actions_t;
 
 #ifdef CONFIG_WANTED_BLE_SCAN
@@ -175,7 +177,12 @@ typedef struct ble_l2cap_rt_t {
     const struct vfs_driver_ctx_t *owner;
     size_t openCount;
     bool open;
-    bool rxStalled; /* the backing holds an SDU until l2cap_rx_ready */
+    bool rxStalled;   /* the backing holds an SDU until l2cap_rx_ready */
+    const void *sock; /* the socket entry that holds the channel */
+    bool sockListen;
+    bool sockOpen; /* a listener is open, or a connect entry is running */
+    bool claimed;  /* a connection descriptor holds the channel */
+    uint64_t openedAtMs;
     ble_byte_queue_t rx;
 } ble_l2cap_rt_t;
 #endif
@@ -542,6 +549,27 @@ static int qPop(ble_byte_queue_t *q, uint8_t *out, size_t outCap,
     return 1;
 }
 
+/* Copy up to `cap` bytes from the head, across item boundaries, and consume
+ * them. */
+static size_t qReadStream(ble_byte_queue_t *q, uint8_t *out, size_t cap) {
+    size_t got = 0;
+    while (got < cap && q->count > 0) {
+        size_t len = q->lens[q->headItem];
+        size_t take = len < cap - got ? len : cap - got;
+        qCopyOut(q, out + got, take);
+        q->headByte = (q->headByte + take) % q->byteCap;
+        q->usedBytes -= take;
+        if (take == len) {
+            q->headItem = (q->headItem + 1) % q->itemCap;
+            q->count--;
+        } else {
+            q->lens[q->headItem] = (uint16_t)(len - take);
+        }
+        got += take;
+    }
+    return got;
+}
+
 static uint32_t qPushDrop(ble_byte_queue_t *q, const uint8_t *data,
                           size_t len) {
     uint32_t dropped = 0;
@@ -703,6 +731,14 @@ static void execActions(const ble_actions_t *act) {
         (void)core.ops.central_disconnect(core.opsCtx);
     if (act->disconnect && core.ops.disconnect != NULL)
         (void)core.ops.disconnect(core.opsCtx);
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    for (uint8_t i = 0; i < CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS &&
+                        core.ops.l2cap_disconnect != NULL;
+         i++) {
+        if (act->l2capDisc & (1U << i))
+            (void)core.ops.l2cap_disconnect(core.opsCtx, i);
+    }
+#endif
     if (act->stopAdv && core.ops.peer_adv_stop != NULL)
         (void)core.ops.peer_adv_stop(core.opsCtx);
     if (act->startAdv && core.ops.peer_adv_start != NULL) {
@@ -833,6 +869,23 @@ static void checkTimersLocked(uint64_t now, ble_actions_t *act) {
 
     if (core.indPending && now >= core.indDeadlineMs)
         finishIndicationLocked(-ETIMEDOUT);
+
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    /* A channel the central opened for a running connect entry waits for a
+     * claim only so long. */
+    for (uint8_t i = 0; i < core.l2capCount; i++) {
+        ble_l2cap_rt_t *rt = &core.l2cap[i];
+        if (rt->open && !rt->claimed && rt->sock != NULL && !rt->sockListen &&
+            now - rt->openedAtMs >= BLE_L2CAP_CLAIM_HOLD_MS) {
+            rt->open = false;
+            rt->peerMtu = 0;
+            rt->rxStalled = false;
+            qClear(&rt->rx);
+            act->l2capDisc |= (uint8_t)(1U << i);
+            notifyWaitersLocked();
+        }
+    }
+#endif
 
 #ifdef CONFIG_WANTED_BLE_CENTRAL
     if (core.central.state == BLE_CENTRAL_CONNECTING &&
@@ -1581,11 +1634,15 @@ bool BleOnL2capOpened(uint8_t chan, uint16_t mtu) {
     if (core.lock == NULL)
         return false;
     PlatformMutexLock(core.lock);
-    bool accept = chan < core.l2capCount && core.l2cap[chan].owner != NULL &&
-                  !core.l2cap[chan].open;
+    bool accept =
+        chan < core.l2capCount && !core.l2cap[chan].open &&
+        !core.l2cap[chan].claimed &&
+        (core.l2cap[chan].owner != NULL ||
+         (core.l2cap[chan].sock != NULL && core.l2cap[chan].sockOpen));
     if (accept) {
         ble_l2cap_rt_t *rt = &core.l2cap[chan];
         rt->open = true;
+        rt->openedAtMs = nowMs();
         rt->peerMtu = mtu;
         rt->rxStalled = false;
         qClear(&rt->rx);
@@ -3228,6 +3285,245 @@ static void releaseL2capOwner(const struct vfs_driver_ctx_t *d, uint8_t idx) {
     if (wasOpen && canDisc)
         (void)discFn(ctx, idx);
 }
+
+/* ── Socket view of the channels ─────────────────────────────────────────── */
+
+/* End a channel's connection, keep its holder. Returns whether the backing
+ * has a link to drop. */
+static bool dropConnectionLocked(ble_l2cap_rt_t *rt) {
+    bool wasOpen = rt->open;
+    rt->claimed = false;
+    rt->open = false;
+    rt->peerMtu = 0;
+    rt->rxStalled = false;
+    qClear(&rt->rx);
+    notifyWaitersLocked();
+    return wasOpen && core.hasBacking && core.ops.l2cap_disconnect != NULL;
+}
+
+static void disconnectChan(uint8_t idx, bool drop) {
+    if (drop)
+        (void)core.ops.l2cap_disconnect(core.opsCtx, idx);
+}
+
+static ble_l2cap_rt_t *sockChanLocked(uint8_t chan, const void *token) {
+    if (chan >= core.l2capCount || token == NULL ||
+        core.l2cap[chan].sock != token)
+        return NULL;
+    return &core.l2cap[chan];
+}
+
+int BleL2capSockAttach(const char *name, bool listen, const void *token) {
+    if (name == NULL || token == NULL)
+        return -EINVAL;
+    ensureLock();
+    PlatformMutexLock(core.lock);
+    int rc = core.l2capCount == 0 ? -ENODEV : -ENOENT;
+    for (uint8_t i = 0; i < core.l2capCount; i++) {
+        ble_l2cap_rt_t *rt = &core.l2cap[i];
+        if (strcmp(rt->name, name) != 0)
+            continue;
+        if (rt->owner != NULL || rt->sock != NULL) {
+            rc = -EBUSY;
+            break;
+        }
+        rt->sock = token;
+        rt->sockListen = listen;
+        rt->sockOpen = !listen;
+        rt->claimed = false;
+        rc = i;
+        break;
+    }
+    PlatformMutexUnlock(core.lock);
+    return rc;
+}
+
+void BleL2capSockDetach(uint8_t chan, const void *token) {
+    PlatformMutexLock(core.lock);
+    ble_l2cap_rt_t *rt = sockChanLocked(chan, token);
+    bool drop = false;
+    if (rt != NULL) {
+        drop = dropConnectionLocked(rt);
+        rt->sock = NULL;
+        rt->sockOpen = false;
+        rt->sockListen = false;
+    }
+    PlatformMutexUnlock(core.lock);
+    disconnectChan(chan, drop);
+}
+
+void BleL2capSockListen(uint8_t chan, const void *token, bool on) {
+    PlatformMutexLock(core.lock);
+    ble_l2cap_rt_t *rt = sockChanLocked(chan, token);
+    bool drop = false;
+    if (rt != NULL) {
+        rt->sockOpen = on;
+        if (!on)
+            drop = dropConnectionLocked(rt);
+    }
+    PlatformMutexUnlock(core.lock);
+    disconnectChan(chan, drop);
+}
+
+void BleL2capSockRelease(uint8_t chan, const void *token) {
+    PlatformMutexLock(core.lock);
+    ble_l2cap_rt_t *rt = sockChanLocked(chan, token);
+    bool drop = rt != NULL && dropConnectionLocked(rt);
+    PlatformMutexUnlock(core.lock);
+    disconnectChan(chan, drop);
+}
+
+int BleL2capSockClaim(uint8_t chan, const void *token, bool wait,
+                      const ble_l2cap_io_t *io) {
+    for (;;) {
+        PlatformMutexLock(core.lock);
+        ble_l2cap_rt_t *rt = sockChanLocked(chan, token);
+        if (rt == NULL) {
+            PlatformMutexUnlock(core.lock);
+            return -EBADF;
+        }
+        if (rt->claimed) {
+            PlatformMutexUnlock(core.lock);
+            return 0;
+        }
+        if (rt->open) {
+            rt->claimed = true;
+            PlatformMutexUnlock(core.lock);
+            return 0;
+        }
+        if (!wait || io->nonblock) {
+            PlatformMutexUnlock(core.lock);
+            return wait ? -EAGAIN : -ECONNREFUSED;
+        }
+        waitAddLocked(io->ready);
+        PlatformMutexUnlock(core.lock);
+        int wrc = waitEvent(io->ready, io->wakeFd, 0);
+        if (wrc < 0)
+            return wrc;
+    }
+}
+
+int BleL2capSockRead(uint8_t chan, const void *token, void *buf, size_t nbyte,
+                     const ble_l2cap_io_t *io) {
+    for (;;) {
+        PlatformMutexLock(core.lock);
+        ble_l2cap_rt_t *rt = sockChanLocked(chan, token);
+        if (rt == NULL || !rt->claimed) {
+            PlatformMutexUnlock(core.lock);
+            return rt == NULL ? -EBADF : -ENOTCONN;
+        }
+        size_t got = qReadStream(&rt->rx, buf, nbyte);
+        if (got > 0 || nbyte == 0 || !rt->open) {
+            bool kick = got > 0 && rt->rxStalled && core.hasBacking &&
+                        core.ops.l2cap_rx_ready != NULL;
+            if (kick)
+                rt->rxStalled = false;
+            PlatformMutexUnlock(core.lock);
+            if (kick)
+                (void)core.ops.l2cap_rx_ready(core.opsCtx, chan);
+            return (int)got; /* 0 with the channel closed is end of file */
+        }
+        if (io->nonblock) {
+            PlatformMutexUnlock(core.lock);
+            return -EAGAIN;
+        }
+        waitAddLocked(io->ready);
+        PlatformMutexUnlock(core.lock);
+        int wrc = waitEvent(io->ready, io->wakeFd, 0);
+        if (wrc < 0)
+            return wrc;
+    }
+}
+
+int BleL2capSockWrite(uint8_t chan, const void *token, const void *buf,
+                      size_t nbyte, const ble_l2cap_io_t *io) {
+    if (nbyte > 0 && buf == NULL)
+        return -EINVAL;
+    const uint8_t *src = buf;
+    size_t done = 0;
+    while (done < nbyte) {
+        PlatformMutexLock(core.lock);
+        const ble_l2cap_rt_t *rt = sockChanLocked(chan, token);
+        int err = 0;
+        size_t limit = 0;
+        if (rt == NULL)
+            err = -EBADF;
+        else if (!rt->claimed || !rt->open || !core.controllerReady ||
+                 !core.connected)
+            err = -ENOTCONN;
+        else if (!core.hasBacking || core.ops.l2cap_send == NULL)
+            err = -ENOTSUP;
+        else
+            limit = rt->peerMtu != 0 && rt->peerMtu < rt->maxSdu ? rt->peerMtu
+                                                                 : rt->maxSdu;
+        if (err < 0) {
+            PlatformMutexUnlock(core.lock);
+            return done > 0 ? (int)done : err;
+        }
+        size_t n = nbyte - done < limit ? nbyte - done : limit;
+        int (*sendFn)(void *, uint8_t, const uint8_t *, size_t) =
+            core.ops.l2cap_send;
+        void *ctx = core.opsCtx;
+        waitAddLocked(io->ready);
+        PlatformMutexUnlock(core.lock);
+
+        int rc = sendFn(ctx, chan, src + done, n);
+        if (rc == 0) {
+            done += n;
+            continue;
+        }
+        if (rc != -EAGAIN)
+            return done > 0 ? (int)done : rc;
+        if (io->nonblock)
+            return done > 0 ? (int)done : -EAGAIN;
+        int wrc = waitEvent(io->ready, io->wakeFd, 0);
+        if (wrc < 0)
+            return done > 0 ? (int)done : wrc;
+    }
+    return (int)done;
+}
+
+int BleL2capSockPoll(uint8_t chan, const void *token, bool listener) {
+    PlatformMutexLock(core.lock);
+    const ble_l2cap_rt_t *rt = sockChanLocked(chan, token);
+    int mask = 0;
+    if (rt == NULL) {
+        mask = -EBADF;
+    } else if (listener) {
+        if (rt->open && !rt->claimed)
+            mask = VFS_POLL_IN;
+    } else if (!rt->claimed) {
+        mask = -ENOTCONN;
+    } else {
+        if (rt->rx.usedBytes > 0)
+            mask |= VFS_POLL_IN;
+        if (!rt->open)
+            mask |= VFS_POLL_IN | VFS_POLL_HUP;
+        else if (core.controllerReady && core.connected)
+            mask |= VFS_POLL_OUT;
+    }
+    PlatformMutexUnlock(core.lock);
+    return mask;
+}
+
+bool BleL2capSockConnected(uint8_t chan, const void *token) {
+    PlatformMutexLock(core.lock);
+    const ble_l2cap_rt_t *rt = sockChanLocked(chan, token);
+    bool up = rt != NULL && rt->claimed && rt->open;
+    PlatformMutexUnlock(core.lock);
+    return up;
+}
+
+void BleL2capWatch(struct plat_ready_t *ready, bool arm) {
+    if (ready == NULL || core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (arm)
+        waitAddLocked(ready);
+    else
+        waitDelLocked(ready);
+    PlatformMutexUnlock(core.lock);
+}
 #endif
 
 /* ── Central role state, control, and GATT client I/O ───────────────────────
@@ -4217,7 +4513,7 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
     if (ownsL2cap) {
         PlatformMutexLock(core.lock);
         ble_l2cap_rt_t *rt = &core.l2cap[chrIdx];
-        if (rt->owner != NULL && rt->owner != d) {
+        if ((rt->owner != NULL && rt->owner != d) || rt->sock != NULL) {
             PlatformMutexUnlock(core.lock);
             return -EBUSY;
         }

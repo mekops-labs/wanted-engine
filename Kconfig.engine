@@ -287,7 +287,8 @@ config WANTED_BLE_L2CAP
 	default n
 	help
 	  Exposes the board-registered L2CAP channels as
-	  /dev/ble/l2cap/<name> files.
+	  /dev/ble/l2cap/<name> files and, with the socket driver, as
+	  "ble://<name>" sockets.
 
 config WANTED_BLE_HOST_PSRAM
 	bool "Place BLE host stack allocations in external RAM"

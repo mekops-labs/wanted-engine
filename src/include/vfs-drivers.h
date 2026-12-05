@@ -63,6 +63,18 @@ vfs_driver_t *VfsConfigInit(const wapp_t *wapp, const char *options);
 #ifdef CONFIG_WANTED_VFS_SOCKET
 vfs_driver_t *VfsSocketInit(const wapp_t *wapp, const char *options);
 
+#ifdef CONFIG_WANTED_BLE_L2CAP
+/* A "ble://<name>" entry: the L2CAP channel the board registered as `name`,
+ * as a byte stream. Fails with errno set: ENOENT for an unknown channel, EBUSY
+ * when another view holds it. */
+vfs_driver_t *VfsBleSocketInit(const wapp_t *wapp, const char *name,
+                               bool listening);
+
+/* 1 when the entry holds an open connection, 0 when not, -EINVAL when `drv` is
+ * not a ble:// socket. For /proc/net/<name>. */
+int VfsBleSocketConnected(const vfs_driver_t *drv);
+#endif
+
 /* Local endpoint of a socket driver's connected socket as "<addr>:<port>" in
  * `buf`. Returns the byte count, -EINVAL when `drv` is not a socket driver, or
  * -ENOTCONN without a live connection. For /proc/net/<name> only. */

@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <wanted-autoconf.h>
 
 #define BLE_NAME_MAX 15
 #define BLE_PREFIX_MAX 20
@@ -202,6 +203,46 @@ int BleRegisterGatt(const ble_gatt_table_t *table);
 
 /* Register the board's L2CAP channels before BleBoot(). Logs fault on error. */
 int BleRegisterL2cap(const ble_l2cap_chan_t *chans, uint8_t count);
+
+#ifdef CONFIG_WANTED_BLE_L2CAP
+/* Socket view of a channel, for the socket driver. `token` identifies the
+ * socket entry that holds the channel; every call checks it. */
+struct plat_ready_t;
+typedef struct ble_l2cap_io_t {
+    struct plat_ready_t *ready; /* raised on every change; may be NULL */
+    int wakeFd;                 /* the wapp's wake descriptor, or -1 */
+    bool nonblock;
+} ble_l2cap_io_t;
+
+/* Reserve channel `name` for a socket entry: its index, or -ENOENT, -ENODEV
+ * (none registered), -EBUSY (another view holds it). A connect entry accepts
+ * channels at once; a listener after BleL2capSockListen. */
+int BleL2capSockAttach(const char *name, bool listen, const void *token);
+void BleL2capSockDetach(uint8_t chan, const void *token);
+void BleL2capSockListen(uint8_t chan, const void *token, bool on);
+
+/* Take the channel the central opened. Waits for one when `wait` is set,
+ * otherwise returns -ECONNREFUSED. Returns 0 when already claimed. */
+int BleL2capSockClaim(uint8_t chan, const void *token, bool wait,
+                      const ble_l2cap_io_t *io);
+
+/* Disconnect a claimed channel; the entry keeps the channel. */
+void BleL2capSockRelease(uint8_t chan, const void *token);
+
+/* A stream: bytes across SDU boundaries, 0 at end of file. */
+int BleL2capSockRead(uint8_t chan, const void *token, void *buf, size_t nbyte,
+                     const ble_l2cap_io_t *io);
+int BleL2capSockWrite(uint8_t chan, const void *token, const void *buf,
+                      size_t nbyte, const ble_l2cap_io_t *io);
+
+/* VFS_POLL_* bits, or a negative errno. `listener` asks whether a channel
+ * waits to be claimed. */
+int BleL2capSockPoll(uint8_t chan, const void *token, bool listener);
+
+/* Whether a connection descriptor holds the open channel. */
+bool BleL2capSockConnected(uint8_t chan, const void *token);
+void BleL2capWatch(struct plat_ready_t *ready, bool arm);
+#endif
 
 /* Register the platform BLE backing before BleBoot(). */
 int BleRegisterBacking(const ble_backing_ops_t *ops, void *ctx);

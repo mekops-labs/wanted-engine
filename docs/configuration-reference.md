@@ -151,7 +151,7 @@ Entry shapes per section:
 | `config` | `mounts` | Read-only config-file injection (e.g. mounted at `/etc/config`). | `{"config_file":"/config.json"}` |
 | `wanted` | `drivers` | The control-plane namespace at `/dev/wanted` (privileged). | — |
 
-A socket `address` is a URL, where the scheme picks the transport: `<scheme>://<host>:<port>` with `tcp`/`udp` (plain) or `tcps`/`udps` (TLS/DTLS); `serial://<device-path>` (a local UART / USB-CDC byte-stream device in place of a network connection); or `unix://<path>` (an AF_UNIX stream socket reached over the filesystem, hosted platforms only, `CONFIG_WANTED_VFS_SOCKET_UNIX`). See the [VFS Reference](vfs-reference.md).
+A socket `address` is a URL, where the scheme picks the transport: `<scheme>://<host>:<port>` with `tcp`/`udp` (plain) or `tcps`/`udps` (TLS/DTLS); `serial://<device-path>` (a local UART / USB-CDC byte-stream device in place of a network connection); `ble://<channel>` (a BLE L2CAP channel the board registered, `CONFIG_WANTED_BLE_L2CAP`); or `unix://<path>` (an AF_UNIX stream socket reached over the filesystem, hosted platforms only, `CONFIG_WANTED_VFS_SOCKET_UNIX`). See the [VFS Reference](vfs-reference.md).
 
 ### Listening sockets
 
