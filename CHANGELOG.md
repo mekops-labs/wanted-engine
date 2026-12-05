@@ -1,6 +1,25 @@
 Changelog
 =========
 
+0.39.0 (2026-12-05)
+-------------------
+
+### Added
+
+- `/dev/ble/l2cap/<name>` channel files (`CONFIG_WANTED_BLE_L2CAP`, `l2cap`
+  grant clause) and `BleRegisterL2cap()`. One owner holds a channel, and a full
+  receive queue holds the sender back through credit flow control.
+- `ble://<name>` sockets (`role=listen` or connect) reading an L2CAP channel as
+  a byte stream, segmenting writes into SDUs, disconnecting unclaimed channels
+  after 30 s, and reporting `type: ble` in `/proc/net/<name>`.
+- `CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS`, `CONFIG_WANTED_BLE_L2CAP_RX_SDUS`,
+  and `CONFIG_WANTED_BLE_L2CAP_MSYS_BLOCKS` (default 48).
+- ESP-IDF NimBLE L2CAP credit-based channel server backing.
+- Peer advertising, `/dev/ble/peer/*` access when only L2CAP channels are
+  registered, and `l2cap` in `/dev/ble/state` `roles=`.
+- Prebuilt `openwrt-sdk-aarch64:25.12.6` container image and preinstalled
+  OpenWrt SDK lookup (`OPENWRT_SDK_AARCH64` and `OPENWRT_SDK_MIPSEL`).
+
 0.38.0 (2026-12-04)
 -------------------
 
