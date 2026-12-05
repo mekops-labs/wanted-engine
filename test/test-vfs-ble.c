@@ -364,7 +364,9 @@ static int fL2capSend(void *ctx, uint8_t chan, const uint8_t *data,
     fake.lastL2capChan = chan;
     if (fake.l2capSendRc < 0)
         return fake.l2capSendRc;
-    memcpy(fake.lastL2capData, data, len);
+    size_t copyLen =
+        len < sizeof(fake.lastL2capData) ? len : sizeof(fake.lastL2capData);
+    memcpy(fake.lastL2capData, data, copyLen);
     fake.lastL2capLen = len;
     return 0;
 }
@@ -578,6 +580,9 @@ TEST(ble_grant, EmptyGrantExposesOnlyState) {
 #endif
 #ifdef CONFIG_WANTED_BLE_CENTRAL
     assertContains(buf, "central");
+#endif
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    assertContains(buf, "l2cap");
 #endif
 
     TEST_ASSERT_EQUAL_INT(
@@ -2402,6 +2407,17 @@ TEST(ble_l2cap, DirectoryListsTheChannels) {
     TEST_ASSERT_TRUE(hasBytes(dir, used, "bulk"));
     VfsClose(wappA.vfs, fd);
 }
+
+TEST(ble_l2cap, AdvertisingStartsWithoutGattTable) {
+    resetEnv(false);
+    TEST_ASSERT_EQUAL_INT(0, BleRegisterL2cap(stdChans, 2));
+    TEST_ASSERT_EQUAL_INT(0, BleBoot());
+    BleOnControllerReady(true, 1, false);
+    TEST_ASSERT_TRUE(attach(&wappA, "l2cap"));
+    TEST_ASSERT_GREATER_THAN_INT(0, ctlWrite(&wappA, "pair open\n"));
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_ADVERTISING, BlePeerState());
+    TEST_ASSERT_EQUAL_INT(1, fake.advStartCalls);
+}
 #endif
 
 TEST_GROUP_RUNNER(ble_l2cap) {
@@ -2416,6 +2432,7 @@ TEST_GROUP_RUNNER(ble_l2cap) {
     RUN_TEST_CASE(ble_l2cap, ChannelsHaveOneOwnerEachAndReleaseDisconnects);
     RUN_TEST_CASE(ble_l2cap, DestroyedDriverReleasesItsChannels);
     RUN_TEST_CASE(ble_l2cap, DirectoryListsTheChannels);
+    RUN_TEST_CASE(ble_l2cap, AdvertisingStartsWithoutGattTable);
 #endif
 }
 
@@ -2541,8 +2558,10 @@ TEST(ble_socket, ReadIsAStreamAcrossSdus) {
     pushSdu(CH_LIVE, "cde");
     TEST_ASSERT_EQUAL_INT(4, sockRead(fd, buf, 4));
     TEST_ASSERT_EQUAL_MEMORY("abcd", buf, 4);
+    uint32_t avail = 0;
     TEST_ASSERT_EQUAL_INT(VFS_POLL_IN | VFS_POLL_OUT,
-                          sock->Poll(sock->ctx, fd, (uint32_t[1]){0}));
+                          sock->Poll(sock->ctx, fd, &avail));
+    TEST_ASSERT_EQUAL_UINT32(1, avail);
     TEST_ASSERT_EQUAL_INT(1, sockRead(fd, buf, sizeof(buf)));
     TEST_ASSERT_EQUAL_MEMORY("e", buf, 1);
     TEST_ASSERT_EQUAL_INT(-EAGAIN, sockRead(fd, buf, sizeof(buf)));
@@ -2701,6 +2720,26 @@ TEST(ble_socket, UnclaimedChannelIsDisconnectedAfterThirtySeconds) {
     BleTick();
     TEST_ASSERT_EQUAL_INT(1, fake.l2capDiscCalls);
 }
+
+TEST(ble_socket, DestroyingSocketAfterBlockingWriteClearsWaiter) {
+    sock = VfsSocketInit(NULL, "ble://live");
+    TEST_ASSERT_NOT_NULL(sock);
+    plat_ready_t *ready = PlatformReadyNew();
+    TEST_ASSERT_NOT_NULL(ready);
+    sock->SetReady(sock->ctx, ready);
+
+    int fd = sockOpen(0);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    TEST_ASSERT_TRUE(BleOnL2capOpened(CH_LIVE, 512));
+    TEST_ASSERT_EQUAL_INT(2, sockWrite(fd, "hi", 2));
+
+    sock->Destroy(sock);
+    sock = NULL;
+    (void)PlatformReadyWait(ready, 0);
+    BleOnTxAvailable();
+    TEST_ASSERT_EQUAL_INT(-ETIMEDOUT, PlatformReadyWait(ready, 0));
+    PlatformReadyFree(ready);
+}
 #endif
 
 TEST_GROUP_RUNNER(ble_socket) {
@@ -2716,5 +2755,6 @@ TEST_GROUP_RUNNER(ble_socket) {
     RUN_TEST_CASE(ble_socket, ConnectEntryClaimsAChannelTheCentralOpened);
     RUN_TEST_CASE(ble_socket, ProcNetReportsTheEntryAsBle);
     RUN_TEST_CASE(ble_socket, UnclaimedChannelIsDisconnectedAfterThirtySeconds);
+    RUN_TEST_CASE(ble_socket, DestroyingSocketAfterBlockingWriteClearsWaiter);
 #endif
 }

@@ -1102,9 +1102,9 @@ channel table fails with `ENODEV`.
 /dev/ble/state                            (r)   always
 /dev/ble/ctl                              (w)   scan
 /dev/ble/adv                              (r)   scan
-/dev/ble/peer/state                       (r)   gatt
-/dev/ble/peer/ctl                         (w)   gatt
-/dev/ble/peer/bonds                       (r)   gatt
+/dev/ble/peer/state                       (r)   gatt or l2cap
+/dev/ble/peer/ctl                         (w)   gatt or l2cap
+/dev/ble/peer/bonds                       (r)   gatt or l2cap
 /dev/ble/gatt/<name>                      (rw)  gatt, one file per registered characteristic
 /dev/ble/l2cap/<name>                     (rw)  l2cap, one file per registered channel
 /dev/ble/central/ctl                      (w)   central

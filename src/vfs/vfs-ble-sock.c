@@ -97,6 +97,7 @@ static int _Close(vfs_driver_ctx_t c, int fd) {
 }
 
 static int _Destroy(struct vfs_driver_t *d) {
+    BleL2capWatch(d->ctx->ready, false);
     BleL2capSockDetach(d->ctx->chan, d->ctx);
     WantedFree(d->ctx);
     WantedFree(d);
@@ -167,16 +168,13 @@ static int _SockShutdown(vfs_driver_ctx_t c, int fd, vfs_sdflags_t flags) {
     return 0;
 }
 
-/* cppcheck-suppress constParameterCallback */
-/* NOLINTNEXTLINE(readability-non-const-parameter) */
 static int _Poll(vfs_driver_ctx_t c, int fd, uint32_t *avail) {
-    (void)avail;
     int rc = ensureConn(c, fd);
     if (rc == -ENOTCONN && c->listening && fd == BSOCK_SELF)
-        return BleL2capSockPoll(c->chan, c, true);
+        return BleL2capSockPoll(c->chan, c, true, avail);
     if (rc < 0)
         return rc;
-    return BleL2capSockPoll(c->chan, c, false);
+    return BleL2capSockPoll(c->chan, c, false, avail);
 }
 
 static int _SetFlags(vfs_driver_ctx_t c, int fd, vfs_oflags_t flags) {

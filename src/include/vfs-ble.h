@@ -237,7 +237,8 @@ int BleL2capSockWrite(uint8_t chan, const void *token, const void *buf,
 
 /* VFS_POLL_* bits, or a negative errno. `listener` asks whether a channel
  * waits to be claimed. */
-int BleL2capSockPoll(uint8_t chan, const void *token, bool listener);
+int BleL2capSockPoll(uint8_t chan, const void *token, bool listener,
+                     uint32_t *avail);
 
 /* Whether a connection descriptor holds the open channel. */
 bool BleL2capSockConnected(uint8_t chan, const void *token);

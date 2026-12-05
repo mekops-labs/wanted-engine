@@ -686,7 +686,11 @@ static void reconcileAdvLocked(ble_actions_t *act) {
     (CONFIG_WANTED_BLE_MAX_CONNECTIONS == 1)
     centralBusy = core.central.state != BLE_CENTRAL_IDLE;
 #endif
-    bool wantAdv = core.controllerReady && core.tableValid && !core.connected &&
+    bool hasPeerSvc = core.tableValid;
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    hasPeerSvc = hasPeerSvc || core.l2capCount > 0;
+#endif
+    bool wantAdv = core.controllerReady && hasPeerSvc && !core.connected &&
                    !centralBusy && (core.bondCount > 0 || core.windowOpen);
     bool wantWithName = core.windowOpen;
     bool wantFilterAccept = !core.windowOpen;
@@ -2495,6 +2499,9 @@ static void formatRoles(char *out, size_t cap) {
 #ifdef CONFIG_WANTED_BLE_CENTRAL
         "central",
 #endif
+#ifdef CONFIG_WANTED_BLE_L2CAP
+        "l2cap",
+#endif
         NULL,
     };
     size_t pos = 0;
@@ -3246,17 +3253,19 @@ static int writeL2cap(vfs_driver_ctx_t d, const struct ble_fd_t *f,
             PlatformMutexUnlock(core.lock);
             return err;
         }
-        waitAddLocked(d->ready);
+        if (!f->nonblock)
+            waitAddLocked(d->ready);
         PlatformMutexUnlock(core.lock);
 
         int rc = sendFn(ctx, idx, buf, nbyte);
-        if (rc == 0)
-            return (int)nbyte;
-        if (rc != -EAGAIN)
-            return rc;
+        if (rc != -EAGAIN) {
+            if (!f->nonblock)
+                BleL2capWatch(d->ready, false);
+            return rc == 0 ? (int)nbyte : rc;
+        }
         if (f->nonblock)
             return -EAGAIN;
-        int wrc = waitEvent(d->ready, d->wakeFd, 0);
+        int wrc = waitEvent(d->ready, d->wakeFd, BLE_TX_RETRY_MS);
         if (wrc < 0)
             return wrc;
     }
@@ -3441,6 +3450,7 @@ int BleL2capSockWrite(uint8_t chan, const void *token, const void *buf,
         return -EINVAL;
     const uint8_t *src = buf;
     size_t done = 0;
+    bool armed = false;
     while (done < nbyte) {
         PlatformMutexLock(core.lock);
         const ble_l2cap_rt_t *rt = sockChanLocked(chan, token);
@@ -3457,6 +3467,8 @@ int BleL2capSockWrite(uint8_t chan, const void *token, const void *buf,
             limit = rt->peerMtu != 0 && rt->peerMtu < rt->maxSdu ? rt->peerMtu
                                                                  : rt->maxSdu;
         if (err < 0) {
+            if (armed)
+                waitDelLocked(io->ready);
             PlatformMutexUnlock(core.lock);
             return done > 0 ? (int)done : err;
         }
@@ -3464,7 +3476,10 @@ int BleL2capSockWrite(uint8_t chan, const void *token, const void *buf,
         int (*sendFn)(void *, uint8_t, const uint8_t *, size_t) =
             core.ops.l2cap_send;
         void *ctx = core.opsCtx;
-        waitAddLocked(io->ready);
+        if (!io->nonblock && !armed) {
+            waitAddLocked(io->ready);
+            armed = true;
+        }
         PlatformMutexUnlock(core.lock);
 
         int rc = sendFn(ctx, chan, src + done, n);
@@ -3472,21 +3487,30 @@ int BleL2capSockWrite(uint8_t chan, const void *token, const void *buf,
             done += n;
             continue;
         }
-        if (rc != -EAGAIN)
+        if (rc != -EAGAIN) {
+            if (armed)
+                BleL2capWatch(io->ready, false);
             return done > 0 ? (int)done : rc;
+        }
         if (io->nonblock)
             return done > 0 ? (int)done : -EAGAIN;
-        int wrc = waitEvent(io->ready, io->wakeFd, 0);
+        int wrc = waitEvent(io->ready, io->wakeFd, BLE_TX_RETRY_MS);
+        armed = false;
         if (wrc < 0)
             return done > 0 ? (int)done : wrc;
     }
+    if (armed)
+        BleL2capWatch(io->ready, false);
     return (int)done;
 }
 
-int BleL2capSockPoll(uint8_t chan, const void *token, bool listener) {
+int BleL2capSockPoll(uint8_t chan, const void *token, bool listener,
+                     uint32_t *avail) {
     PlatformMutexLock(core.lock);
     const ble_l2cap_rt_t *rt = sockChanLocked(chan, token);
     int mask = 0;
+    if (avail != NULL)
+        *avail = 0;
     if (rt == NULL) {
         mask = -EBADF;
     } else if (listener) {
@@ -3495,6 +3519,8 @@ int BleL2capSockPoll(uint8_t chan, const void *token, bool listener) {
     } else if (!rt->claimed) {
         mask = -ENOTCONN;
     } else {
+        if (avail != NULL)
+            *avail = (uint32_t)rt->rx.usedBytes;
         if (rt->rx.usedBytes > 0)
             mask |= VFS_POLL_IN;
         if (!rt->open)
