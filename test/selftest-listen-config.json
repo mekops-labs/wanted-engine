@@ -13,7 +13,8 @@
                 {"name": "wanted"},
                 {"name": "pipe", "options": "read=selftest,write=selftest,read=wasipoll,write=wasipoll,read=wasiflags,write=wasiflags,read=renuma,write=renuma"},
                 {"name": "pipe", "options": "read=renumb,write=renumb,read=duplex,write=duplex,read=argpipe.out"},
-                {"name": "wbus", "options": "serve=supervisor"}
+                {"name": "wbus", "options": "serve=supervisor"},
+                {"name": "ota"}
             ],
             "mounts": [
                 {"name": "config", "path": "/etc/config", "options": "selftest-cfgmap-v1"},
