@@ -153,7 +153,9 @@ typedef struct ble_actions_t {
     bool pairConfirm;
     bool centralDisconnect;
     bool centralPairCancel;
+#ifdef CONFIG_WANTED_BLE_L2CAP
     uint8_t l2capDisc; /* bit per channel to disconnect */
+#endif
 } ble_actions_t;
 
 #ifdef CONFIG_WANTED_BLE_SCAN
@@ -549,17 +551,20 @@ static int qPop(ble_byte_queue_t *q, uint8_t *out, size_t outCap,
     return 1;
 }
 
+#ifdef CONFIG_WANTED_BLE_L2CAP
 /* Copy up to `cap` bytes from the head, across item boundaries, and consume
  * them. */
 static size_t qReadStream(ble_byte_queue_t *q, uint8_t *out, size_t cap) {
     size_t got = 0;
     while (got < cap && q->count > 0) {
         size_t len = q->lens[q->headItem];
-        size_t take = len < cap - got ? len : cap - got;
+        size_t rem = cap - got;
+        bool whole = len <= rem;
+        size_t take = whole ? len : rem;
         qCopyOut(q, out + got, take);
         q->headByte = (q->headByte + take) % q->byteCap;
         q->usedBytes -= take;
-        if (take == len) {
+        if (whole) {
             q->headItem = (q->headItem + 1) % q->itemCap;
             q->count--;
         } else {
@@ -569,6 +574,7 @@ static size_t qReadStream(ble_byte_queue_t *q, uint8_t *out, size_t cap) {
     }
     return got;
 }
+#endif
 
 static uint32_t qPushDrop(ble_byte_queue_t *q, const uint8_t *data,
                           size_t len) {
