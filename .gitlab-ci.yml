@@ -53,6 +53,8 @@ stages:
     - just setconfig WANTED_VFS_BLE=y
     - just setconfig WANTED_BLE_SCAN=y
     - just setconfig WANTED_BLE_CENTRAL=y
+    - just setconfig WANTED_BLE_L2CAP=y
+    - just setconfig WANTED_VFS_SOCKET_LISTEN=y
     - just build
 
 .unit_test_job_template: &unit_defs
@@ -166,6 +168,8 @@ coverage:
     - just setconfig WANTED_VFS_BLE=y
     - just setconfig WANTED_BLE_SCAN=y
     - just setconfig WANTED_BLE_CENTRAL=y
+    - just setconfig WANTED_BLE_L2CAP=y
+    - just setconfig WANTED_VFS_SOCKET_LISTEN=y
     - just build
     - just coverage
   coverage: '/lines: \d+\.\d+/'

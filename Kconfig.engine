@@ -281,6 +281,15 @@ config WANTED_BLE_CENTRAL
 	  Exposes /dev/ble/central/ for outgoing BLE connections,
 	  discovery, pairing, and GATT client operations.
 
+config WANTED_BLE_L2CAP
+	bool "ble L2CAP channels"
+	depends on WANTED_VFS_BLE && WANTED_BLE_GATT
+	default n
+	help
+	  Exposes the board-registered L2CAP channels as
+	  /dev/ble/l2cap/<name> files and, with the socket driver, as
+	  "ble://<name>" sockets.
+
 config WANTED_BLE_HOST_PSRAM
 	bool "Place BLE host stack allocations in external RAM"
 	depends on WANTED_VFS_BLE
@@ -653,6 +662,36 @@ config WANTED_BLE_CENTRAL_NOTIFY_FILES
 	help
 	  Notify queues allocated when a wapp is granted the central role.
 	  Each holds WANTED_BLE_CENTRAL_NOTIFY_QUEUE values of up to 512 bytes.
+
+config WANTED_BLE_L2CAP_MAX_CHANNELS
+	int "Maximum registered BLE L2CAP channels"
+	depends on WANTED_BLE_L2CAP
+	default 3
+	range 1 8
+	help
+	  Bounds the board-registered L2CAP channel table.
+
+config WANTED_BLE_L2CAP_RX_SDUS
+	int "Queued SDUs per BLE L2CAP channel"
+	depends on WANTED_BLE_L2CAP
+	default 2
+	range 1 8
+	help
+	  Each channel holds this many maximum-size SDUs of received data.
+	  A full queue holds back the sender through credit flow control.
+
+config WANTED_BLE_L2CAP_MSYS_BLOCKS
+	int "NimBLE large message blocks for L2CAP"
+	depends on WANTED_BLE_L2CAP
+	default 48
+	range 24 512
+	help
+	  Blocks of NimBLE's second message pool, 320 bytes each, which hold SDU
+	  buffers of 512 bytes and more. Each channel needs one receive buffer,
+	  one held SDU, and room for a send: about eight blocks per 2048 byte
+	  SDU, each. Three channels of 2048 bytes streamed 3.7 MB in 90 s with
+	  48 blocks and no error; each block costs 320 bytes of the host's
+	  memory.
 
 config WANTED_OTA_SLOT_ROOT
 	string "OTA slot directory (host backings)"

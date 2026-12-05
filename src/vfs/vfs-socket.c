@@ -235,6 +235,27 @@ vfs_driver_t *VfsSocketInit(const wapp_t *wapp, const char *options) {
         return NULL;
     }
 
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    if ((size_t)(sep - spec) == 3 && strncmp(spec, "ble", 3) == 0) {
+        /* An L2CAP channel by name: no host, port, or path, and one
+         * connection at a time. */
+        const char *chan = sep + 3;
+        if (*chan == '\0' || strpbrk(chan, ":/") != NULL ||
+            (hasBacklog && (!listening || backlog != 1)) ||
+            (hasMaxConns && (!listening || maxConns != 1))) {
+            LOG_ERROR("socket '%s': bad channel address or limits", spec);
+            return NULL;
+        }
+#ifndef CONFIG_WANTED_VFS_SOCKET_LISTEN
+        if (listening) {
+            LOG_ERROR("socket '%s': the listen role is not compiled in", spec);
+            return NULL;
+        }
+#endif
+        return VfsBleSocketInit(wapp, chan, listening);
+    }
+#endif
+
     uint8_t type;
     if (!schemeToType(spec, (size_t)(sep - spec), &type)) {
         DEBUG_TRACE("socket address: unknown scheme");

@@ -211,6 +211,10 @@ build:
                 echo "CONFIG_BT_NIMBLE_MAX_BONDS=$(ble_val CONFIG_WANTED_BLE_MAX_BONDS)"
                 echo "CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=$(ble_val CONFIG_WANTED_BLE_PREFERRED_MTU)"
                 echo "CONFIG_BT_NIMBLE_MAX_CONNECTIONS=$(ble_val CONFIG_WANTED_BLE_MAX_CONNECTIONS)"
+                if grep -qx 'CONFIG_WANTED_BLE_L2CAP=y' "$ble_cfg"; then
+                    echo "CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM=$(ble_val CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS)"
+                    echo "CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT=$(ble_val CONFIG_WANTED_BLE_L2CAP_MSYS_BLOCKS)"
+                fi
                 if grep -qx 'CONFIG_WANTED_BLE_HOST_PSRAM=y' "$ble_cfg"; then
                     echo 'CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y'
                     echo '# CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL is not set'

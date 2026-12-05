@@ -18,6 +18,7 @@
 #include "esp_random.h"
 #include "host/ble_att.h"
 #include "host/ble_hs.h"
+#include "host/ble_l2cap.h"
 #include "host/ble_sm.h"
 #include "host/ble_store.h"
 #include "host/ble_uuid.h"
@@ -33,7 +34,9 @@
 void ble_store_config_init(void);
 
 #include <esp-ble.h>
+#include <platform.h>
 #include <vfs-ble.h>
+#include <wanted_malloc.h>
 
 #define TAG "esp-ble"
 
@@ -64,6 +67,34 @@ static bool pairingActive;
 #endif
 
 static uint8_t ownAddrType;
+
+#ifdef CONFIG_WANTED_BLE_L2CAP
+#ifndef CONFIG_WANTED_BLE_GATT
+#error "CONFIG_WANTED_BLE_L2CAP needs CONFIG_WANTED_BLE_GATT on ESP-IDF"
+#endif
+#define L2CAP_CHANS CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS
+
+typedef struct l2cap_cfg_t {
+    uint16_t psm;
+    uint16_t mtu;
+    ble_sec_t security;
+    bool set;
+} l2cap_cfg_t;
+
+static l2cap_cfg_t l2capCfg[L2CAP_CHANS];
+static bool l2capServed;
+/* Guards chan pointers: senders run on wapp tasks, the host task frees them. */
+static platform_mutex_t *l2capLock;
+static struct ble_l2cap_chan *l2capChan[L2CAP_CHANS];
+/* An SDU the core had no room for; the channel gets no new buffer until the
+ * core takes it, so the peer runs out of credits. Host task only. */
+static struct os_mbuf *l2capHeld[L2CAP_CHANS];
+static uint8_t *l2capFlat;
+static uint16_t l2capFlatCap;
+static uint32_t l2capReadyMask;
+static struct ble_npl_event l2capReadyEv;
+static void l2capServe(void);
+#endif
 
 #ifdef CONFIG_WANTED_BLE_SCAN
 static bool scanActive;
@@ -598,6 +629,9 @@ static void onSync(void) {
         BleOnControllerReady(false, 0, false);
         return;
     }
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    l2capServe();
+#endif
 #ifdef CONFIG_WANTED_BLE_GATT
     uint8_t idRaw[BLE_ADDR_LEN];
     if (ble_hs_id_copy_addr(BLE_ADDR_PUBLIC, idRaw, NULL) == 0 ||
@@ -620,6 +654,15 @@ static void onReset(int reason) {
     connHandle = BLE_HS_CONN_HANDLE_NONE;
     pairingActive = false;
     readChr = -1;
+#endif
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    PlatformMutexLock(l2capLock);
+    memset(l2capChan, 0, sizeof(l2capChan));
+    PlatformMutexUnlock(l2capLock);
+    for (uint8_t i = 0; i < L2CAP_CHANS; i++) {
+        os_mbuf_free_chain(l2capHeld[i]);
+        l2capHeld[i] = NULL;
+    }
 #endif
 #ifdef CONFIG_WANTED_BLE_SCAN
     scanActive = false;
@@ -711,6 +754,214 @@ static int nimbleGattRegister(void *ctx, const ble_gatt_table_t *table) {
 }
 #endif
 
+#ifdef CONFIG_WANTED_BLE_L2CAP
+static struct os_mbuf *l2capNewRx(uint8_t idx) {
+    return os_msys_get_pkthdr(l2capCfg[idx].mtu, 0);
+}
+
+/* Give the channel its next receive buffer; end the channel when there is
+ * none, as the peer would otherwise wait for credits that never come. */
+static void l2capArm(struct ble_l2cap_chan *chan, uint8_t idx) {
+    struct os_mbuf *rx = l2capNewRx(idx);
+    if (rx == NULL) {
+        ESP_LOGW(TAG, "l2cap %u: no receive buffer, closing", idx);
+        (void)ble_l2cap_disconnect(chan);
+        return;
+    }
+    if (ble_l2cap_recv_ready(chan, rx) != 0)
+        os_mbuf_free_chain(rx);
+}
+
+/* Hand one received SDU to the core. Returns false when it was held back. */
+static bool l2capDeliver(struct ble_l2cap_chan *chan, uint8_t idx,
+                         struct os_mbuf *sdu) {
+    uint16_t len = OS_MBUF_PKTLEN(sdu);
+    if (len > l2capCfg[idx].mtu || len > l2capFlatCap ||
+        os_mbuf_copydata(sdu, 0, len, l2capFlat) != 0) {
+        os_mbuf_free_chain(sdu);
+        (void)ble_l2cap_disconnect(chan);
+        return true;
+    }
+    int rc = BleOnL2capData(idx, l2capFlat, len);
+    if (rc == -EAGAIN) {
+        l2capHeld[idx] = sdu;
+        return false;
+    }
+    os_mbuf_free_chain(sdu);
+    if (rc == 0)
+        l2capArm(chan, idx);
+    else if (rc == -EMSGSIZE)
+        (void)ble_l2cap_disconnect(chan);
+    return true;
+}
+
+static int onL2capEvent(struct ble_l2cap_event *ev, void *arg) {
+    uint8_t idx = (uint8_t)(uintptr_t)arg;
+    switch (ev->type) {
+    case BLE_L2CAP_EVENT_COC_ACCEPT: {
+        if (ev->accept.conn_handle != connHandle)
+            return BLE_HS_ENOTCONN;
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(ev->accept.conn_handle, &desc) != 0)
+            return BLE_HS_ENOTCONN;
+        ble_sec_t need = l2capCfg[idx].security;
+        if (need == BLE_SEC_BONDED && !peerLinkSecure(&desc))
+            return BLE_HS_EAUTHEN;
+        if (need == BLE_SEC_ENCRYPTED && !desc.sec_state.encrypted)
+            return BLE_HS_EAUTHEN;
+        struct os_mbuf *rx = l2capNewRx(idx);
+        if (rx == NULL)
+            return BLE_HS_ENOMEM;
+        PlatformMutexLock(l2capLock);
+        l2capChan[idx] = ev->accept.chan;
+        PlatformMutexUnlock(l2capLock);
+        if (!BleOnL2capOpened(idx, ev->accept.peer_sdu_size)) {
+            PlatformMutexLock(l2capLock);
+            if (l2capChan[idx] == ev->accept.chan)
+                l2capChan[idx] = NULL;
+            PlatformMutexUnlock(l2capLock);
+            os_mbuf_free_chain(rx);
+            return BLE_HS_ENOMEM; /* "no resources available" to the peer */
+        }
+        if (ble_l2cap_recv_ready(ev->accept.chan, rx) != 0) {
+            PlatformMutexLock(l2capLock);
+            if (l2capChan[idx] == ev->accept.chan)
+                l2capChan[idx] = NULL;
+            PlatformMutexUnlock(l2capLock);
+            os_mbuf_free_chain(rx);
+            BleOnL2capClosed(idx);
+            return BLE_HS_ENOMEM;
+        }
+        return 0;
+    }
+    case BLE_L2CAP_EVENT_COC_DATA_RECEIVED:
+        (void)l2capDeliver(ev->receive.chan, idx, ev->receive.sdu_rx);
+        return 0;
+    case BLE_L2CAP_EVENT_COC_TX_UNSTALLED:
+        BleOnTxAvailable();
+        return 0;
+    case BLE_L2CAP_EVENT_COC_DISCONNECTED:
+        PlatformMutexLock(l2capLock);
+        if (l2capChan[idx] == ev->disconnect.chan)
+            l2capChan[idx] = NULL;
+        PlatformMutexUnlock(l2capLock);
+        if (l2capHeld[idx] != NULL) {
+            os_mbuf_free_chain(l2capHeld[idx]);
+            l2capHeld[idx] = NULL;
+        }
+        BleOnL2capClosed(idx);
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+/* Host task: the core made room, so offer it the held SDUs again. */
+static void onL2capReady(struct ble_npl_event *ev) {
+    (void)ev;
+    PlatformMutexLock(l2capLock);
+    uint32_t mask = l2capReadyMask;
+    l2capReadyMask = 0;
+    PlatformMutexUnlock(l2capLock);
+    for (uint8_t i = 0; i < L2CAP_CHANS; i++) {
+        if (!(mask & (1U << i)) || l2capHeld[i] == NULL)
+            continue;
+        struct ble_l2cap_chan *chan = l2capChan[i];
+        struct os_mbuf *sdu = l2capHeld[i];
+        l2capHeld[i] = NULL;
+        if (chan == NULL) {
+            os_mbuf_free_chain(sdu);
+            continue;
+        }
+        (void)l2capDeliver(chan, i, sdu);
+    }
+}
+
+static void l2capServe(void) {
+    if (l2capServed)
+        return;
+    l2capServed = true;
+    for (uint8_t i = 0; i < L2CAP_CHANS; i++) {
+        if (!l2capCfg[i].set)
+            continue;
+        int rc = ble_l2cap_create_server(l2capCfg[i].psm, l2capCfg[i].mtu,
+                                         onL2capEvent, (void *)(uintptr_t)i);
+        if (rc != 0)
+            ESP_LOGE(TAG, "l2cap server psm 0x%04x: %d", l2capCfg[i].psm, rc);
+    }
+}
+
+static int nimbleL2capListen(void *ctx, uint8_t chan, uint16_t psm,
+                             uint16_t mtu, ble_sec_t security) {
+    (void)ctx;
+    if (chan >= L2CAP_CHANS)
+        return -EINVAL;
+    if (l2capLock == NULL) {
+        l2capLock = PlatformMutexNew();
+        if (l2capLock == NULL)
+            return -ENOMEM;
+    }
+    if (mtu > l2capFlatCap) {
+        uint8_t *flat = WantedMalloc(mtu);
+        if (flat == NULL)
+            return -ENOMEM;
+        WantedFree(l2capFlat);
+        l2capFlat = flat;
+        l2capFlatCap = mtu;
+    }
+    l2capCfg[chan] = (l2cap_cfg_t){psm, mtu, security, true};
+    return 0;
+}
+
+static int nimbleL2capSend(void *ctx, uint8_t chan, const uint8_t *data,
+                           size_t len) {
+    (void)ctx;
+    if (chan >= L2CAP_CHANS)
+        return -EINVAL;
+    struct os_mbuf *tx = os_msys_get_pkthdr((uint16_t)len, 0);
+    if (tx == NULL)
+        return -EAGAIN; /* the pool is busy; the caller waits and retries */
+    if (os_mbuf_append(tx, data, (uint16_t)len) != 0) {
+        os_mbuf_free_chain(tx);
+        return -EAGAIN;
+    }
+    PlatformMutexLock(l2capLock);
+    struct ble_l2cap_chan *c = l2capChan[chan];
+    int rc = c == NULL ? BLE_HS_ENOTCONN : ble_l2cap_send(c, tx);
+    PlatformMutexUnlock(l2capLock);
+    /* Stalled: the stack holds the SDU and finishes it as credits arrive. */
+    if (rc == 0 || rc == BLE_HS_ESTALLED)
+        return 0;
+    /* On any other result the mbuf is still ours. */
+    os_mbuf_free_chain(tx);
+    if (rc == BLE_HS_EBUSY)
+        return -EAGAIN; /* the previous SDU is still going out */
+    return rc == BLE_HS_ENOTCONN ? -ENOTCONN : -EIO;
+}
+
+static int nimbleL2capDisconnect(void *ctx, uint8_t chan) {
+    (void)ctx;
+    if (chan >= L2CAP_CHANS)
+        return -EINVAL;
+    PlatformMutexLock(l2capLock);
+    struct ble_l2cap_chan *c = l2capChan[chan];
+    int rc = c == NULL ? BLE_HS_ENOTCONN : ble_l2cap_disconnect(c);
+    PlatformMutexUnlock(l2capLock);
+    return rc == 0 ? 0 : -ENOTCONN;
+}
+
+static int nimbleL2capRxReady(void *ctx, uint8_t chan) {
+    (void)ctx;
+    if (chan >= L2CAP_CHANS)
+        return -EINVAL;
+    PlatformMutexLock(l2capLock);
+    l2capReadyMask |= 1U << chan;
+    PlatformMutexUnlock(l2capLock);
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &l2capReadyEv);
+    return 0;
+}
+#endif
+
 static int nimbleInit(void *ctx) {
     (void)ctx;
     esp_err_t nvsErr = nvs_flash_init();
@@ -734,6 +985,9 @@ static int nimbleInit(void *ctx) {
     ble_hs_cfg.reset_cb = onReset;
     ble_hs_cfg.sync_cb = onSync;
     ble_hs_cfg.store_status_cb = onStoreStatus;
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    ble_npl_event_init(&l2capReadyEv, onL2capReady, NULL);
+#endif
     setPeerSmCfg();
     ble_store_config_init();
 
@@ -1565,6 +1819,12 @@ static const ble_backing_ops_t nimbleOps = {
     .notify = nimbleNotify,
     .indicate = nimbleIndicate,
     .pair_reply = nimblePairReply,
+#endif
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    .l2cap_listen = nimbleL2capListen,
+    .l2cap_send = nimbleL2capSend,
+    .l2cap_disconnect = nimbleL2capDisconnect,
+    .l2cap_rx_ready = nimbleL2capRxReady,
 #endif
     .bond_list = nimbleBondList,
     .bond_delete = nimbleBondDelete,

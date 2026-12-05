@@ -35,6 +35,11 @@ static const vfs_named_drv_t *lookup(vfs_ctx_t c, const char *name) {
  * "key:\tvalue" matches every other /proc node (see WantedProcReadInfo's own
  * "uptime_ms:\t%llu\n"), not a format unique to this one. */
 static int render(const vfs_named_drv_t *e, char *out, size_t cap) {
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    int ble = VfsBleSocketConnected(e->drv);
+    if (ble >= 0)
+        return snprintf(out, cap, "connected:\t%d\ntype:\tble\n", ble);
+#endif
     const char *type = VfsSocketLinkType(e->drv);
     if (type == NULL)
         type = "unknown";
