@@ -15,6 +15,11 @@
 #define BLE_ADV_LEGACY_MAX 31U
 #define BLE_ADV_EXT_MAX 1650U
 
+#define BLE_L2CAP_PSM_MIN 0x0080U
+#define BLE_L2CAP_PSM_MAX 0x00FFU
+#define BLE_L2CAP_SDU_MIN 23U
+#define BLE_L2CAP_SDU_DEFAULT 2048U
+
 #define BLE_CHR_READ (1U << 0)
 #define BLE_CHR_WRITE (1U << 1)
 #define BLE_CHR_WRITE_NR (1U << 2)
@@ -115,6 +120,13 @@ typedef struct ble_gatt_table_t {
     uint16_t advIntervalMs; /* BLE_ADV_INTERVAL_MIN_MS..MAX_MS */
 } ble_gatt_table_t;
 
+typedef struct ble_l2cap_chan_t {
+    const char *name; /* [A-Za-z0-9_-], at most BLE_NAME_MAX */
+    uint16_t psm;     /* BLE_L2CAP_PSM_MIN..BLE_L2CAP_PSM_MAX */
+    ble_sec_t security;
+    uint16_t maxSdu; /* BLE_L2CAP_SDU_MIN..65535; 0 selects the default */
+} ble_l2cap_chan_t;
+
 /* Identity address in big-endian display order (addr[0] is MSB). */
 typedef struct ble_bond_t {
     uint8_t addr[BLE_ADDR_LEN];
@@ -174,10 +186,22 @@ typedef struct ble_backing_ops_t {
     int (*central_pair_reply)(void *ctx, bool confirm);
     int (*central_passkey)(void *ctx, uint32_t passkey);
     int (*central_pair_cancel)(void *ctx); /* abandon the waiting prompt */
+
+    /* Channels are indexed in registration order. */
+    int (*l2cap_listen)(void *ctx, uint8_t chan, uint16_t psm, uint16_t mtu,
+                        ble_sec_t security);
+    int (*l2cap_send)(void *ctx, uint8_t chan, const uint8_t *data,
+                      size_t len); /* -EAGAIN while the sender has no credit */
+    int (*l2cap_disconnect)(void *ctx, uint8_t chan);
+    /* Space freed after BleOnL2capData returned -EAGAIN: deliver again. */
+    int (*l2cap_rx_ready)(void *ctx, uint8_t chan);
 } ble_backing_ops_t;
 
 /* Register the board's GATT table before BleBoot(). Logs fault on error. */
 int BleRegisterGatt(const ble_gatt_table_t *table);
+
+/* Register the board's L2CAP channels before BleBoot(). Logs fault on error. */
+int BleRegisterL2cap(const ble_l2cap_chan_t *chans, uint8_t count);
 
 /* Register the platform BLE backing before BleBoot(). */
 int BleRegisterBacking(const ble_backing_ops_t *ops, void *ctx);
@@ -210,6 +234,14 @@ void BleOnGattWrite(uint16_t chrIdx, const uint8_t *data, size_t len);
 int BleOnGattRead(uint16_t chrIdx, uint8_t *buf, size_t *len);
 void BleOnIndicateDone(uint16_t chrIdx, int status);
 void BleOnTxAvailable(void);
+
+/* Returns false to refuse a channel the central opened: nothing holds it, or
+ * it is already open. */
+bool BleOnL2capOpened(uint8_t chan, uint16_t mtu);
+void BleOnL2capClosed(uint8_t chan);
+/* Returns -EAGAIN when the queue is full; the backing holds the SDU until
+ * l2cap_rx_ready, so no data is dropped. */
+int BleOnL2capData(uint8_t chan, const uint8_t *data, size_t len);
 void BleOnAdvReport(const uint8_t addr[BLE_ADDR_LEN], ble_addr_type_t addrType,
                     int8_t rssi, ble_adv_kind_t kind, const uint8_t *data,
                     size_t len);

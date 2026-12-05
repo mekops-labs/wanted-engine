@@ -1092,10 +1092,11 @@ touches the queue or the account.
 string accepts comma-separated role clauses. An empty string exposes
 `/dev/ble/state` only. Built with `CONFIG_WANTED_VFS_BLE`, the driver implements
 `scan` (`CONFIG_WANTED_BLE_SCAN`), `gatt` (`CONFIG_WANTED_BLE_GATT`), and
-`central` (`CONFIG_WANTED_BLE_CENTRAL`). `beacon` and `l2cap`, and any role
-disabled at build time, fail launch with `ENOTSUP`. An unknown or repeated
-clause fails launch with `EINVAL`, and `gatt` without a board GATT table fails
-with `ENODEV`.
+`central` (`CONFIG_WANTED_BLE_CENTRAL`), and `l2cap`
+(`CONFIG_WANTED_BLE_L2CAP`). `beacon`, and any role disabled at build time,
+fail launch with `ENOTSUP`. An unknown or repeated clause fails launch with
+`EINVAL`, and `gatt` without a board GATT table or `l2cap` without a board
+channel table fails with `ENODEV`.
 
 ```text
 /dev/ble/state                            (r)   always
@@ -1105,6 +1106,7 @@ with `ENODEV`.
 /dev/ble/peer/ctl                         (w)   gatt
 /dev/ble/peer/bonds                       (r)   gatt
 /dev/ble/gatt/<name>                      (rw)  gatt, one file per registered characteristic
+/dev/ble/l2cap/<name>                     (rw)  l2cap, one file per registered channel
 /dev/ble/central/ctl                      (w)   central
 /dev/ble/central/state                    (r)   central
 /dev/ble/central/gatt/<svc>/<chr>/props   (r)   central, while connected and ready
@@ -1116,7 +1118,7 @@ with `ENODEV`.
 `/dev/ble/state` reports `controller` (`ready` or `absent`), `adv_sets`,
 `ext_scan`, `adv_dropped`, and `roles`. `peer/state`, `peer/ctl`, `peer/bonds`,
 and `/dev/ble/state` have no exclusive owner. At most one wapp owns each of
-`scan`, `gatt`, and `central` at a time. A second wapp that opens a held role
+`scan`, `gatt`, and `central`, and each L2CAP channel, at a time. A second wapp that opens a held role
 receives `EBUSY` until the owner closes every descriptor of that role. A wapp
 holds at most three open snapshot text files at once; a fourth open returns
 `EMFILE`. Each open snapshot file keeps the text rendered at open.
@@ -1177,6 +1179,31 @@ properties:
   `CONFIG_WANTED_BLE_GATT_TX_QUEUE` bytes and at most one value per 8 bytes of
   it. Each central read removes one value; a long read (Read Blob) continues
   that value.
+
+#### L2CAP channels (`l2cap`)
+
+The board registers up to `CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS` channels
+(default 3) before boot: a file name, an LE PSM from `0x0080` to `0x00FF`, a
+security level, and a maximum SDU size from 23 to 65535 bytes (default 2048).
+Each channel is the file `/dev/ble/l2cap/<name>`; the central opens the channel
+on the PSM.
+
+- Opening the file takes the channel's ownership; a second wapp receives `EBUSY`
+  until the owner closes every descriptor on it. Closing the last descriptor
+  disconnects the channel.
+- The device refuses a channel the central opens while no wapp holds the file,
+  and a second channel on a PSM that is already open.
+- A read returns one whole SDU. A buffer smaller than the next SDU returns
+  `EINVAL` and consumes nothing. Reads block, and non-blocking reads return
+  `EAGAIN`.
+- A write sends one whole SDU. A write over the channel's maximum SDU size, or
+  over the size the central accepts, returns `EMSGSIZE`. Without an open channel
+  or a link, a write returns `ENOTCONN`. Writes block while the central has
+  granted no credit.
+- Each channel queues `CONFIG_WANTED_BLE_L2CAP_RX_SDUS` (default 2) received
+  SDUs. A full queue holds the sender back through credit flow control, so no
+  SDU is dropped.
+- A link drop closes every channel. SDUs already queued stay readable.
 
 #### Central (`central`) role
 

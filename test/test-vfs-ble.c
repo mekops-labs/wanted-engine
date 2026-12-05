@@ -109,6 +109,20 @@ typedef struct fake_ble_t {
     void (*gattcReadHook)(void);
     void (*gattcWriteHook)(void);
 
+    int l2capListenCalls;
+    uint8_t lastListenChan;
+    uint16_t lastListenPsm;
+    uint16_t lastListenMtu;
+    ble_sec_t lastListenSec;
+    int l2capSendCalls;
+    uint8_t lastL2capChan;
+    uint8_t lastL2capData[BLE_GATT_MAX_LEN];
+    size_t lastL2capLen;
+    int l2capSendRc;
+    int l2capDiscCalls;
+    uint8_t lastDiscChan;
+    int l2capRxReadyCalls;
+
     ble_bond_t bonds[CONFIG_WANTED_BLE_MAX_BONDS];
     size_t bondCount;
 } fake_ble_t;
@@ -329,6 +343,43 @@ static int fCentralPasskey(void *ctx, uint32_t passkey) {
     return 0;
 }
 
+static int fL2capListen(void *ctx, uint8_t chan, uint16_t psm, uint16_t mtu,
+                        ble_sec_t security) {
+    (void)ctx;
+    fake.l2capListenCalls++;
+    fake.lastListenChan = chan;
+    fake.lastListenPsm = psm;
+    fake.lastListenMtu = mtu;
+    fake.lastListenSec = security;
+    return 0;
+}
+
+static int fL2capSend(void *ctx, uint8_t chan, const uint8_t *data,
+                      size_t len) {
+    (void)ctx;
+    fake.l2capSendCalls++;
+    fake.lastL2capChan = chan;
+    if (fake.l2capSendRc < 0)
+        return fake.l2capSendRc;
+    memcpy(fake.lastL2capData, data, len);
+    fake.lastL2capLen = len;
+    return 0;
+}
+
+static int fL2capDisconnect(void *ctx, uint8_t chan) {
+    (void)ctx;
+    fake.l2capDiscCalls++;
+    fake.lastDiscChan = chan;
+    return 0;
+}
+
+static int fL2capRxReady(void *ctx, uint8_t chan) {
+    (void)ctx;
+    (void)chan;
+    fake.l2capRxReadyCalls++;
+    return 0;
+}
+
 static const ble_backing_ops_t fakeOps = {
     .init = fInit,
     .peer_adv_start = fPeerAdvStart,
@@ -354,6 +405,10 @@ static const ble_backing_ops_t fakeOps = {
     .central_pair_reply = fCentralPairReply,
     .central_pair_cancel = fCentralPairCancel,
     .central_passkey = fCentralPasskey,
+    .l2cap_listen = fL2capListen,
+    .l2cap_send = fL2capSend,
+    .l2cap_disconnect = fL2capDisconnect,
+    .l2cap_rx_ready = fL2capRxReady,
 };
 
 static const ble_gatt_chr_t stdChrs[] = {
@@ -552,7 +607,10 @@ TEST(ble_grant, GattGrantExposesTreeAndRejectsBadClauses) {
 #ifndef CONFIG_WANTED_BLE_CENTRAL
         "central", "gatt,central",
 #endif
-        "beacon",  "l2cap",
+#ifndef CONFIG_WANTED_BLE_L2CAP
+        "l2cap",
+#endif
+        "beacon",
     };
     for (size_t i = 0; i < sizeof(unbuilt) / sizeof(unbuilt[0]); i++) {
         TEST_ASSERT_FALSE(attach(&wappA, unbuilt[i]));
@@ -2086,5 +2144,274 @@ TEST_GROUP_RUNNER(ble_central) {
     RUN_TEST_CASE(ble_central, StackTimeoutAndLateConnection);
     RUN_TEST_CASE(ble_central, DisplayPromptShowsThePasskey);
     RUN_TEST_CASE(ble_central, ClosedNotifyHoldsTheAttSlotUntilAnswered);
+#endif
+}
+
+/* ── L2CAP channels ──────────────────────────────────────────────────────── */
+
+#ifdef CONFIG_WANTED_BLE_L2CAP
+static const ble_l2cap_chan_t stdChans[] = {
+    {"live", 0x0083, BLE_SEC_BONDED, 512},
+    {"bulk", 0x0085, BLE_SEC_BONDED, 0},
+};
+
+#define CH_LIVE 0
+#define CH_BULK 1
+
+TEST_GROUP(ble_l2cap);
+
+TEST_SETUP(ble_l2cap) {
+    resetEnv(true);
+    TEST_ASSERT_EQUAL_INT(0, BleRegisterL2cap(stdChans, 2));
+    TEST_ASSERT_EQUAL_INT(0, BleBoot());
+    BleOnControllerReady(true, 1, false);
+    BleOnConnected(PEER_A);
+    TEST_ASSERT_TRUE(attach(&wappA, "gatt,l2cap"));
+}
+TEST_TEAR_DOWN(ble_l2cap) { resetEnv(false); }
+
+TEST(ble_l2cap, RegistrationRules) {
+    BleReset();
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterL2cap(NULL, 1));
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterL2cap(stdChans, 0));
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterL2cap(stdChans, 8));
+
+    ble_l2cap_chan_t c[2] = {stdChans[0], stdChans[1]};
+    c[0].name = "bad name";
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterL2cap(c, 1));
+    c[0] = stdChans[0];
+    c[0].psm = 0x0023;
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterL2cap(c, 1));
+    c[0].psm = 0x007F;
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterL2cap(c, 1));
+    c[0].psm = 0x0100;
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterL2cap(c, 1));
+    c[0] = stdChans[0];
+    c[0].maxSdu = BLE_L2CAP_SDU_MIN - 1;
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterL2cap(c, 1));
+    c[0] = stdChans[0];
+    c[1] = stdChans[0];
+    c[1].psm = 0x0085;
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterL2cap(c, 2));
+    c[1] = stdChans[1];
+    c[1].name = "live";
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterL2cap(c, 2));
+    c[1] = stdChans[0];
+    TEST_ASSERT_EQUAL_INT(-EINVAL, BleRegisterL2cap(c, 2));
+    TEST_ASSERT_EQUAL_INT(0, BleRegisterL2cap(stdChans, 2));
+}
+
+TEST(ble_l2cap, GrantNeedsRegisteredChannelsAndTreeIsGated) {
+    TEST_ASSERT_EQUAL_INT(2, fake.l2capListenCalls);
+    TEST_ASSERT_EQUAL_UINT8(CH_BULK, fake.lastListenChan);
+    TEST_ASSERT_EQUAL_UINT16(0x0085, fake.lastListenPsm);
+    TEST_ASSERT_EQUAL_UINT16(BLE_L2CAP_SDU_DEFAULT, fake.lastListenMtu);
+    TEST_ASSERT_EQUAL_INT(BLE_SEC_BONDED, fake.lastListenSec);
+
+    int fd = VfsOpen(wappA.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    VfsClose(wappA.vfs, fd);
+    TEST_ASSERT_EQUAL_INT(
+        -ENOENT, VfsOpen(wappA.vfs, "/dev/ble/l2cap/nope", VFS_O_RDWR));
+    TEST_ASSERT_EQUAL_INT(
+        -ENOENT, VfsOpen(wappA.vfs, "/dev/ble/l2cap/live/x", VFS_O_RDWR));
+
+    detach(&wappB);
+    TEST_ASSERT_TRUE(attach(&wappB, "gatt"));
+    TEST_ASSERT_EQUAL_INT(
+        -ENOENT, VfsOpen(wappB.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR));
+    detach(&wappB);
+
+    BleReset();
+    TEST_ASSERT_NULL(VfsBleInit(NULL, "l2cap"));
+    TEST_ASSERT_EQUAL_INT(ENODEV, errno);
+}
+
+TEST(ble_l2cap, ChannelWithoutOwnerOrAlreadyOpenIsRefused) {
+    TEST_ASSERT_FALSE(BleOnL2capOpened(CH_LIVE, 512));
+    TEST_ASSERT_FALSE(BleOnL2capOpened(7, 512));
+
+    int fd = VfsOpen(wappA.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    TEST_ASSERT_TRUE(BleOnL2capOpened(CH_LIVE, 512));
+    TEST_ASSERT_FALSE(BleOnL2capOpened(CH_LIVE, 512));
+    TEST_ASSERT_FALSE(BleOnL2capOpened(CH_BULK, 512));
+    VfsClose(wappA.vfs, fd);
+}
+
+TEST(ble_l2cap, ReadsWholeSdusInOrderAndKeepsThemOnSmallBuffer) {
+    int fd =
+        VfsOpen(wappA.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR | VFS_O_NONBLOCK);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    uint8_t buf[64];
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, VfsRead(wappA.vfs, fd, buf, sizeof(buf)));
+    TEST_ASSERT_TRUE(BleOnL2capOpened(CH_LIVE, 512));
+
+    TEST_ASSERT_EQUAL_INT(0,
+                          BleOnL2capData(CH_LIVE, (const uint8_t *)"one", 3));
+    TEST_ASSERT_EQUAL_INT(0,
+                          BleOnL2capData(CH_LIVE, (const uint8_t *)"three", 5));
+    uint32_t avail = 0;
+    TEST_ASSERT_EQUAL_INT(VFS_POLL_IN | VFS_POLL_OUT,
+                          VfsPoll(wappA.vfs, fd, &avail));
+    TEST_ASSERT_EQUAL_UINT32(3, avail);
+
+    uint8_t small[2];
+    TEST_ASSERT_EQUAL_INT(-EINVAL,
+                          VfsRead(wappA.vfs, fd, small, sizeof(small)));
+    TEST_ASSERT_EQUAL_INT(3, VfsRead(wappA.vfs, fd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_MEMORY("one", buf, 3);
+    TEST_ASSERT_EQUAL_INT(5, VfsRead(wappA.vfs, fd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_MEMORY("three", buf, 5);
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, VfsRead(wappA.vfs, fd, buf, sizeof(buf)));
+    VfsClose(wappA.vfs, fd);
+}
+
+TEST(ble_l2cap, FullQueueHoldsTheSenderBackUntilARead) {
+    int fd =
+        VfsOpen(wappA.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR | VFS_O_NONBLOCK);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    TEST_ASSERT_TRUE(BleOnL2capOpened(CH_LIVE, 512));
+
+    uint8_t sdu[512];
+    memset(sdu, 'x', sizeof(sdu));
+    for (int i = 0; i < CONFIG_WANTED_BLE_L2CAP_RX_SDUS; i++)
+        TEST_ASSERT_EQUAL_INT(0, BleOnL2capData(CH_LIVE, sdu, sizeof(sdu)));
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, BleOnL2capData(CH_LIVE, sdu, sizeof(sdu)));
+    TEST_ASSERT_EQUAL_INT(-EMSGSIZE, BleOnL2capData(CH_LIVE, sdu, 513));
+    TEST_ASSERT_EQUAL_INT(0, fake.l2capRxReadyCalls);
+
+    uint8_t buf[512];
+    TEST_ASSERT_EQUAL_INT(512, VfsRead(wappA.vfs, fd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_INT(1, fake.l2capRxReadyCalls);
+    TEST_ASSERT_EQUAL_INT(0, BleOnL2capData(CH_LIVE, sdu, sizeof(sdu)));
+
+    /* A read that finds nothing stalled does not ask for a redelivery. */
+    while (VfsRead(wappA.vfs, fd, buf, sizeof(buf)) > 0) {
+    }
+    TEST_ASSERT_EQUAL_INT(1, fake.l2capRxReadyCalls);
+    VfsClose(wappA.vfs, fd);
+}
+
+TEST(ble_l2cap, WriteSendsOneSduAndChecksLimitsAndState) {
+    int fd =
+        VfsOpen(wappA.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR | VFS_O_NONBLOCK);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+
+    TEST_ASSERT_EQUAL_INT(-ENOTCONN, VfsWrite(wappA.vfs, fd, "hi", 2));
+    TEST_ASSERT_TRUE(BleOnL2capOpened(CH_LIVE, 256));
+
+    TEST_ASSERT_EQUAL_INT(2, VfsWrite(wappA.vfs, fd, "hi", 2));
+    TEST_ASSERT_EQUAL_UINT8(CH_LIVE, fake.lastL2capChan);
+    TEST_ASSERT_EQUAL_UINT32(2, (uint32_t)fake.lastL2capLen);
+    TEST_ASSERT_EQUAL_MEMORY("hi", fake.lastL2capData, 2);
+
+    /* The central's SDU size bounds a write below the registered maximum. */
+    uint8_t big[300] = {0};
+    TEST_ASSERT_EQUAL_INT(-EMSGSIZE, VfsWrite(wappA.vfs, fd, big, 257));
+    TEST_ASSERT_EQUAL_INT(256, VfsWrite(wappA.vfs, fd, big, 256));
+
+    fake.l2capSendRc = -EAGAIN;
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, VfsWrite(wappA.vfs, fd, "hi", 2));
+    fake.l2capSendRc = 0;
+    VfsClose(wappA.vfs, fd);
+}
+
+TEST(ble_l2cap, LinkDropEndsTheChannelButKeepsQueuedData) {
+    int fd =
+        VfsOpen(wappA.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR | VFS_O_NONBLOCK);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    TEST_ASSERT_TRUE(BleOnL2capOpened(CH_LIVE, 512));
+    TEST_ASSERT_EQUAL_INT(0,
+                          BleOnL2capData(CH_LIVE, (const uint8_t *)"last", 4));
+
+    BleOnDisconnected();
+    TEST_ASSERT_EQUAL_INT(-ENOTCONN, VfsWrite(wappA.vfs, fd, "hi", 2));
+    TEST_ASSERT_EQUAL_INT(-ENOTCONN,
+                          BleOnL2capData(CH_LIVE, (const uint8_t *)"x", 1));
+    uint8_t buf[16];
+    TEST_ASSERT_EQUAL_INT(4, VfsRead(wappA.vfs, fd, buf, sizeof(buf)));
+
+    BleOnConnected(PEER_A);
+    TEST_ASSERT_TRUE(BleOnL2capOpened(CH_LIVE, 512));
+    BleOnL2capClosed(CH_LIVE);
+    TEST_ASSERT_EQUAL_INT(-ENOTCONN, VfsWrite(wappA.vfs, fd, "hi", 2));
+    VfsClose(wappA.vfs, fd);
+}
+
+TEST(ble_l2cap, ChannelsHaveOneOwnerEachAndReleaseDisconnects) {
+    int fdLive = VfsOpen(wappA.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdLive);
+
+    TEST_ASSERT_TRUE(attach(&wappB, "l2cap"));
+    TEST_ASSERT_EQUAL_INT(
+        -EBUSY, VfsOpen(wappB.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR));
+    int fdBulk = VfsOpen(wappB.vfs, "/dev/ble/l2cap/bulk", VFS_O_RDWR);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdBulk);
+
+    /* The owner's second descriptor keeps the channel until both close. */
+    int fdLive2 = VfsOpen(wappA.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdLive2);
+    TEST_ASSERT_TRUE(BleOnL2capOpened(CH_LIVE, 512));
+    VfsClose(wappA.vfs, fdLive);
+    TEST_ASSERT_EQUAL_INT(0, fake.l2capDiscCalls);
+    VfsClose(wappA.vfs, fdLive2);
+    TEST_ASSERT_EQUAL_INT(1, fake.l2capDiscCalls);
+    TEST_ASSERT_EQUAL_UINT8(CH_LIVE, fake.lastDiscChan);
+    TEST_ASSERT_FALSE(BleOnL2capOpened(CH_LIVE, 512));
+
+    int fdAgain = VfsOpen(wappB.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fdAgain);
+    VfsClose(wappB.vfs, fdAgain);
+    VfsClose(wappB.vfs, fdBulk);
+    detach(&wappB);
+}
+
+TEST(ble_l2cap, DestroyedDriverReleasesItsChannels) {
+    int fd = VfsOpen(wappA.vfs, "/dev/ble/l2cap/bulk", VFS_O_RDWR);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    TEST_ASSERT_TRUE(BleOnL2capOpened(CH_BULK, 512));
+    detach(&wappA);
+    TEST_ASSERT_EQUAL_INT(1, fake.l2capDiscCalls);
+    TEST_ASSERT_EQUAL_UINT8(CH_BULK, fake.lastDiscChan);
+    TEST_ASSERT_FALSE(BleOnL2capOpened(CH_BULK, 512));
+}
+
+static bool hasBytes(const uint8_t *hay, size_t len, const char *needle) {
+    size_t n = strlen(needle);
+    for (size_t i = 0; i + n <= len; i++) {
+        if (memcmp(hay + i, needle, n) == 0)
+            return true;
+    }
+    return false;
+}
+
+TEST(ble_l2cap, DirectoryListsTheChannels) {
+    int fd = VfsOpen(wappA.vfs, "/dev/ble/l2cap", VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    uint8_t dir[256];
+    size_t used = 0;
+    uint64_t cookie = 0;
+    TEST_ASSERT_EQUAL_INT(
+        0, VfsReadDir(wappA.vfs, fd, dir, sizeof(dir), &cookie, &used));
+    TEST_ASSERT_GREATER_THAN_UINT32(0, (uint32_t)used);
+    TEST_ASSERT_TRUE(hasBytes(dir, used, "live"));
+    TEST_ASSERT_TRUE(hasBytes(dir, used, "bulk"));
+    VfsClose(wappA.vfs, fd);
+}
+#endif
+
+TEST_GROUP_RUNNER(ble_l2cap) {
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    RUN_TEST_CASE(ble_l2cap, RegistrationRules);
+    RUN_TEST_CASE(ble_l2cap, GrantNeedsRegisteredChannelsAndTreeIsGated);
+    RUN_TEST_CASE(ble_l2cap, ChannelWithoutOwnerOrAlreadyOpenIsRefused);
+    RUN_TEST_CASE(ble_l2cap, ReadsWholeSdusInOrderAndKeepsThemOnSmallBuffer);
+    RUN_TEST_CASE(ble_l2cap, FullQueueHoldsTheSenderBackUntilARead);
+    RUN_TEST_CASE(ble_l2cap, WriteSendsOneSduAndChecksLimitsAndState);
+    RUN_TEST_CASE(ble_l2cap, LinkDropEndsTheChannelButKeepsQueuedData);
+    RUN_TEST_CASE(ble_l2cap, ChannelsHaveOneOwnerEachAndReleaseDisconnects);
+    RUN_TEST_CASE(ble_l2cap, DestroyedDriverReleasesItsChannels);
+    RUN_TEST_CASE(ble_l2cap, DirectoryListsTheChannels);
 #endif
 }

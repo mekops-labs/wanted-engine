@@ -281,6 +281,14 @@ config WANTED_BLE_CENTRAL
 	  Exposes /dev/ble/central/ for outgoing BLE connections,
 	  discovery, pairing, and GATT client operations.
 
+config WANTED_BLE_L2CAP
+	bool "ble L2CAP channels"
+	depends on WANTED_VFS_BLE
+	default n
+	help
+	  Exposes the board-registered L2CAP channels as
+	  /dev/ble/l2cap/<name> files.
+
 config WANTED_BLE_HOST_PSRAM
 	bool "Place BLE host stack allocations in external RAM"
 	depends on WANTED_VFS_BLE
@@ -653,6 +661,23 @@ config WANTED_BLE_CENTRAL_NOTIFY_FILES
 	help
 	  Notify queues allocated when a wapp is granted the central role.
 	  Each holds WANTED_BLE_CENTRAL_NOTIFY_QUEUE values of up to 512 bytes.
+
+config WANTED_BLE_L2CAP_MAX_CHANNELS
+	int "Maximum registered BLE L2CAP channels"
+	depends on WANTED_BLE_L2CAP
+	default 3
+	range 1 8
+	help
+	  Bounds the board-registered L2CAP channel table.
+
+config WANTED_BLE_L2CAP_RX_SDUS
+	int "Queued SDUs per BLE L2CAP channel"
+	depends on WANTED_BLE_L2CAP
+	default 2
+	range 1 8
+	help
+	  Each channel holds this many maximum-size SDUs of received data.
+	  A full queue holds back the sender through credit flow control.
 
 config WANTED_OTA_SLOT_ROOT
 	string "OTA slot directory (host backings)"

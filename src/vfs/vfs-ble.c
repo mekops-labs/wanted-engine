@@ -110,6 +110,8 @@ static const char id[] = {'B', 'l', 'E', 'd'};
 #define BLE_NODE_CENTRAL_VALUE 17
 #define BLE_NODE_CENTRAL_CMD 18
 #define BLE_NODE_CENTRAL_NOTIFY 19
+#define BLE_NODE_L2CAP_DIR 20
+#define BLE_NODE_L2CAP_CHAN 21
 
 typedef struct ble_byte_queue_t {
     uint8_t *bytes;
@@ -161,6 +163,21 @@ typedef struct ble_adv_entry_t {
     ble_adv_kind_t kind;
     uint16_t len;
 } ble_adv_entry_t;
+#endif
+
+#ifdef CONFIG_WANTED_BLE_L2CAP
+typedef struct ble_l2cap_rt_t {
+    char name[BLE_NAME_MAX + 1];
+    uint16_t psm;
+    ble_sec_t security;
+    uint16_t maxSdu;
+    uint16_t peerMtu; /* SDU size the central accepts, 0 while closed */
+    const struct vfs_driver_ctx_t *owner;
+    size_t openCount;
+    bool open;
+    bool rxStalled; /* the backing holds an SDU until l2cap_rx_ready */
+    ble_byte_queue_t rx;
+} ble_l2cap_rt_t;
 #endif
 
 #ifdef CONFIG_WANTED_BLE_CENTRAL
@@ -291,6 +308,11 @@ static struct {
     size_t advCount;
 #endif
 
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    ble_l2cap_rt_t l2cap[CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS];
+    uint8_t l2capCount;
+#endif
+
 #ifdef CONFIG_WANTED_BLE_CENTRAL
     ble_central_t central;
     size_t centralGrants; /* drivers granted central; the pool lives while >0 */
@@ -313,6 +335,7 @@ struct ble_fd_t {
     bool ownsGatt;
     bool ownsScan;
     bool ownsCentral;
+    bool ownsL2cap;
     uint32_t connGen;
     int textSlot; /* -1 when the node is not a text file */
     size_t textLen;
@@ -1046,6 +1069,101 @@ oom:
     return rc;
 }
 
+#ifdef CONFIG_WANTED_BLE_L2CAP
+static void freeL2capLocked(void) {
+    for (uint8_t i = 0; i < CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS; i++)
+        qFree(&core.l2cap[i].rx);
+    memset(core.l2cap, 0, sizeof(core.l2cap));
+    core.l2capCount = 0;
+}
+
+static int validateL2cap(const ble_l2cap_chan_t *chans, uint8_t count) {
+    if (chans == NULL || count == 0) {
+        LOG_ERROR("ble: no L2CAP channels");
+        return -EINVAL;
+    }
+    if (count > CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS) {
+        LOG_ERROR("ble: L2CAP channel count %u exceeds max %d", count,
+                  CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS);
+        return -EINVAL;
+    }
+    for (uint8_t i = 0; i < count; i++) {
+        const ble_l2cap_chan_t *c = &chans[i];
+        if (c->name == NULL || !validName(c->name, strlen(c->name))) {
+            LOG_ERROR("ble: invalid L2CAP channel name");
+            return -EINVAL;
+        }
+        if (c->psm < BLE_L2CAP_PSM_MIN || c->psm > BLE_L2CAP_PSM_MAX) {
+            LOG_ERROR("ble: L2CAP PSM 0x%04x outside 0x0080..0x00FF", c->psm);
+            return -EINVAL;
+        }
+        if (c->security != BLE_SEC_OPEN && c->security != BLE_SEC_ENCRYPTED &&
+            c->security != BLE_SEC_BONDED) {
+            LOG_ERROR("ble: invalid L2CAP security level");
+            return -EINVAL;
+        }
+        if (c->maxSdu != 0 && c->maxSdu < BLE_L2CAP_SDU_MIN) {
+            LOG_ERROR("ble: L2CAP maximum SDU %u below %u", c->maxSdu,
+                      BLE_L2CAP_SDU_MIN);
+            return -EINVAL;
+        }
+        for (uint8_t j = 0; j < i; j++) {
+            if (strcmp(chans[j].name, c->name) == 0 || chans[j].psm == c->psm) {
+                LOG_ERROR("ble: duplicate L2CAP channel name or PSM");
+                return -EINVAL;
+            }
+        }
+    }
+    return 0;
+}
+
+int BleRegisterL2cap(const ble_l2cap_chan_t *chans, uint8_t count) {
+    int rc = validateL2cap(chans, count);
+    if (rc < 0)
+        return rc;
+
+    ensureLock();
+    PlatformMutexLock(core.lock);
+    freeL2capLocked();
+    for (uint8_t i = 0; i < count; i++) {
+        ble_l2cap_rt_t *rt = &core.l2cap[i];
+        size_t nlen = strlen(chans[i].name);
+        memcpy(rt->name, chans[i].name, nlen + 1);
+        rt->psm = chans[i].psm;
+        rt->security = chans[i].security;
+        rt->maxSdu =
+            chans[i].maxSdu != 0 ? chans[i].maxSdu : BLE_L2CAP_SDU_DEFAULT;
+        rc = qInitExact(&rt->rx,
+                        (size_t)rt->maxSdu * CONFIG_WANTED_BLE_L2CAP_RX_SDUS,
+                        CONFIG_WANTED_BLE_L2CAP_RX_SDUS);
+        if (rc < 0) {
+            LOG_ERROR("ble: out of memory allocating L2CAP buffers");
+            freeL2capLocked();
+            PlatformMutexUnlock(core.lock);
+            return rc;
+        }
+    }
+    core.l2capCount = count;
+    PlatformMutexUnlock(core.lock);
+    return 0;
+}
+
+/* The link is gone: no channel stays open, received data stays queued. */
+static void l2capLinkDownLocked(void) {
+    for (uint8_t i = 0; i < core.l2capCount; i++) {
+        core.l2cap[i].open = false;
+        core.l2cap[i].peerMtu = 0;
+        core.l2cap[i].rxStalled = false;
+    }
+}
+#else
+int BleRegisterL2cap(const ble_l2cap_chan_t *chans, uint8_t count) {
+    (void)chans;
+    (void)count;
+    return -ENOTSUP;
+}
+#endif
+
 int BleRegisterBacking(const ble_backing_ops_t *ops, void *ctx) {
     if (ops == NULL)
         return -EINVAL;
@@ -1066,6 +1184,16 @@ int BleBoot(void) {
     void *ctx = core.opsCtx;
     bool hasTable = core.tableValid;
     ble_gatt_table_t table = core.table;
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    uint8_t l2capCount = core.l2capCount;
+    ble_l2cap_chan_t l2cap[CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS];
+    for (uint8_t i = 0; i < l2capCount; i++) {
+        l2cap[i].name = core.l2cap[i].name;
+        l2cap[i].psm = core.l2cap[i].psm;
+        l2cap[i].security = core.l2cap[i].security;
+        l2cap[i].maxSdu = core.l2cap[i].maxSdu;
+    }
+#endif
     PlatformMutexUnlock(core.lock);
 
     if (!hasBacking)
@@ -1077,6 +1205,16 @@ int BleBoot(void) {
             return rc;
         }
     }
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    for (uint8_t i = 0; i < l2capCount && ops.l2cap_listen != NULL; i++) {
+        int rc = ops.l2cap_listen(ctx, i, l2cap[i].psm, l2cap[i].maxSdu,
+                                  l2cap[i].security);
+        if (rc < 0) {
+            LOG_ERROR("ble: backing l2cap_listen failed: %d", rc);
+            return rc;
+        }
+    }
+#endif
     if (ops.init != NULL) {
         int rc = ops.init(ctx);
         if (rc < 0) {
@@ -1107,6 +1245,9 @@ void BleReset(void) {
     if (core.lock != NULL) {
         PlatformMutexLock(core.lock);
         freeAllChrBuffersLocked();
+#ifdef CONFIG_WANTED_BLE_L2CAP
+        freeL2capLocked();
+#endif
 #ifdef CONFIG_WANTED_BLE_SCAN
         WantedFree(core.advRing);
         WantedFree(core.advData);
@@ -1160,6 +1301,9 @@ void BleOnControllerReady(bool ready, uint8_t advSets, bool extScan) {
             core.chrRt[i].subNotify = false;
             core.chrRt[i].subIndicate = false;
         }
+#ifdef CONFIG_WANTED_BLE_L2CAP
+        l2capLinkDownLocked();
+#endif
         finishIndicationLocked(-ENOTCONN);
         updateSnapshotsLocked();
         notifyWaitersLocked();
@@ -1265,6 +1409,9 @@ void BleOnDisconnected(void) {
         core.chrRt[i].subNotify = false;
         core.chrRt[i].subIndicate = false;
     }
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    l2capLinkDownLocked();
+#endif
     finishIndicationLocked(-ENOTCONN);
     reconcileAdvLocked(&act);
     notifyWaitersLocked();
@@ -1428,6 +1575,71 @@ void BleOnTxAvailable(void) {
     notifyWaitersLocked();
     PlatformMutexUnlock(core.lock);
 }
+
+#ifdef CONFIG_WANTED_BLE_L2CAP
+bool BleOnL2capOpened(uint8_t chan, uint16_t mtu) {
+    if (core.lock == NULL)
+        return false;
+    PlatformMutexLock(core.lock);
+    bool accept = chan < core.l2capCount && core.l2cap[chan].owner != NULL &&
+                  !core.l2cap[chan].open;
+    if (accept) {
+        ble_l2cap_rt_t *rt = &core.l2cap[chan];
+        rt->open = true;
+        rt->peerMtu = mtu;
+        rt->rxStalled = false;
+        qClear(&rt->rx);
+        notifyWaitersLocked();
+    }
+    PlatformMutexUnlock(core.lock);
+    return accept;
+}
+
+void BleOnL2capClosed(uint8_t chan) {
+    if (core.lock == NULL)
+        return;
+    PlatformMutexLock(core.lock);
+    if (chan < core.l2capCount) {
+        core.l2cap[chan].open = false;
+        core.l2cap[chan].peerMtu = 0;
+        core.l2cap[chan].rxStalled = false;
+        notifyWaitersLocked();
+    }
+    PlatformMutexUnlock(core.lock);
+}
+
+int BleOnL2capData(uint8_t chan, const uint8_t *data, size_t len) {
+    if (core.lock == NULL)
+        return -ENOTCONN;
+    PlatformMutexLock(core.lock);
+    int rc = -ENOTCONN;
+    if (chan < core.l2capCount && core.l2cap[chan].open) {
+        ble_l2cap_rt_t *rt = &core.l2cap[chan];
+        rc = len > rt->maxSdu ? -EMSGSIZE : qPush(&rt->rx, data, len);
+        if (rc == -EAGAIN)
+            rt->rxStalled = true;
+        else if (rc == 0)
+            notifyWaitersLocked();
+    }
+    PlatformMutexUnlock(core.lock);
+    return rc;
+}
+#else
+bool BleOnL2capOpened(uint8_t chan, uint16_t mtu) {
+    (void)chan;
+    (void)mtu;
+    return false;
+}
+
+void BleOnL2capClosed(uint8_t chan) { (void)chan; }
+
+int BleOnL2capData(uint8_t chan, const uint8_t *data, size_t len) {
+    (void)chan;
+    (void)data;
+    (void)len;
+    return -ENOTCONN;
+}
+#endif
 
 void BleOnAdvReport(const uint8_t addr[BLE_ADDR_LEN], ble_addr_type_t addrType,
                     int8_t rssi, ble_adv_kind_t kind, const uint8_t *data,
@@ -1926,6 +2138,10 @@ static int parseGrant(const char *options, uint8_t *outGrants) {
 #endif
         } else if (len == 5 && strncmp(p, "l2cap", 5) == 0) {
             flag = BLE_GRANT_L2CAP;
+#ifdef CONFIG_WANTED_BLE_L2CAP
+            built = true;
+            tableMissing = core.l2capCount == 0;
+#endif
         } else {
             return -EINVAL;
         }
@@ -2135,6 +2351,29 @@ static int resolve(const struct vfs_driver_ctx_t *d, const char *path,
         }
         return -ENOENT;
     }
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    if (strncmp(p, "l2cap", 5) == 0 && (p[5] == '\0' || p[5] == '/')) {
+        if (!(d->grants & BLE_GRANT_L2CAP))
+            return -ENOENT;
+        const char *sub = p + 5;
+        while (*sub == '/')
+            sub++;
+        if (*sub == '\0') {
+            *node = BLE_NODE_L2CAP_DIR;
+            return 0;
+        }
+        if (strchr(sub, '/') != NULL)
+            return -ENOENT;
+        for (uint8_t i = 0; i < core.l2capCount; i++) {
+            if (strcmp(core.l2cap[i].name, sub) == 0) {
+                *node = BLE_NODE_L2CAP_CHAN;
+                *chrIdx = i;
+                return 0;
+            }
+        }
+        return -ENOENT;
+    }
+#endif
 #ifdef CONFIG_WANTED_BLE_CENTRAL
     if (strncmp(p, "central", 7) == 0 && (p[7] == '\0' || p[7] == '/')) {
         if (!(d->grants & BLE_GRANT_CENTRAL))
@@ -2890,6 +3129,106 @@ static int writeGattChr(vfs_driver_ctx_t d, const struct ble_fd_t *f,
     return useInd ? sendIndicate(d, f, chrIdx, buf, nbyte)
                   : sendNotify(d, f, chrIdx, buf, nbyte);
 }
+
+#ifdef CONFIG_WANTED_BLE_L2CAP
+static int readL2cap(vfs_driver_ctx_t d, const struct ble_fd_t *f, void *buf,
+                     size_t nbyte) {
+    uint8_t idx = f->chrIdx;
+    for (;;) {
+        PlatformMutexLock(core.lock);
+        ble_l2cap_rt_t *rt = &core.l2cap[idx];
+        size_t len = 0;
+        int popRc = qPop(&rt->rx, buf, nbyte, &len);
+        if (popRc != 0) {
+            bool kick = popRc > 0 && rt->rxStalled && core.hasBacking &&
+                        core.ops.l2cap_rx_ready != NULL;
+            int (*readyFn)(void *, uint8_t) = core.ops.l2cap_rx_ready;
+            void *ctx = core.opsCtx;
+            if (kick)
+                rt->rxStalled = false;
+            PlatformMutexUnlock(core.lock);
+            if (kick)
+                (void)readyFn(ctx, idx);
+            return popRc < 0 ? popRc : (int)len;
+        }
+        if (f->nonblock) {
+            PlatformMutexUnlock(core.lock);
+            return -EAGAIN;
+        }
+        waitAddLocked(d->ready);
+        PlatformMutexUnlock(core.lock);
+
+        int wrc = waitEvent(d->ready, d->wakeFd, 0);
+        if (wrc < 0)
+            return wrc;
+    }
+}
+
+static int writeL2cap(vfs_driver_ctx_t d, const struct ble_fd_t *f,
+                      const void *buf, size_t nbyte) {
+    if (nbyte > 0 && buf == NULL)
+        return -EINVAL;
+    uint8_t idx = f->chrIdx;
+    for (;;) {
+        PlatformMutexLock(core.lock);
+        const ble_l2cap_rt_t *rt = &core.l2cap[idx];
+        size_t limit = rt->maxSdu;
+        if (rt->peerMtu != 0 && rt->peerMtu < limit)
+            limit = rt->peerMtu;
+        int (*sendFn)(void *, uint8_t, const uint8_t *, size_t) =
+            core.ops.l2cap_send;
+        void *ctx = core.opsCtx;
+        int err = 0;
+        if (nbyte > limit)
+            err = -EMSGSIZE;
+        else if (!rt->open || !core.controllerReady || !core.connected)
+            err = -ENOTCONN;
+        else if (!core.hasBacking || sendFn == NULL)
+            err = -ENOTSUP;
+        if (err < 0 || nbyte == 0) {
+            PlatformMutexUnlock(core.lock);
+            return err;
+        }
+        waitAddLocked(d->ready);
+        PlatformMutexUnlock(core.lock);
+
+        int rc = sendFn(ctx, idx, buf, nbyte);
+        if (rc == 0)
+            return (int)nbyte;
+        if (rc != -EAGAIN)
+            return rc;
+        if (f->nonblock)
+            return -EAGAIN;
+        int wrc = waitEvent(d->ready, d->wakeFd, 0);
+        if (wrc < 0)
+            return wrc;
+    }
+}
+
+/* The owner left: refuse further opens and end the channel if it is open. */
+static void releaseL2capOwner(const struct vfs_driver_ctx_t *d, uint8_t idx) {
+    PlatformMutexLock(core.lock);
+    if (idx >= core.l2capCount || core.l2cap[idx].owner != d) {
+        PlatformMutexUnlock(core.lock);
+        return;
+    }
+    ble_l2cap_rt_t *rt = &core.l2cap[idx];
+    bool wasOpen = rt->open;
+    int (*discFn)(void *, uint8_t) = core.ops.l2cap_disconnect;
+    void *ctx = core.opsCtx;
+    bool canDisc = core.hasBacking && discFn != NULL;
+    rt->owner = NULL;
+    rt->openCount = 0;
+    rt->open = false;
+    rt->peerMtu = 0;
+    rt->rxStalled = false;
+    qClear(&rt->rx);
+    notifyWaitersLocked();
+    PlatformMutexUnlock(core.lock);
+    if (wasOpen && canDisc)
+        (void)discFn(ctx, idx);
+}
+#endif
 
 /* ── Central role state, control, and GATT client I/O ───────────────────────
  */
@@ -3766,7 +4105,10 @@ static int _Destroy(struct vfs_driver_t *drv) {
         bool hadGatt = false;
         bool hadScan = false;
         bool hadCentral = false;
+        uint8_t l2capHeld = 0;
         for (int i = 0; i < BLE_MAX_FDS; i++) {
+            if (ctx->fds[i].used && ctx->fds[i].ownsL2cap)
+                l2capHeld |= (uint8_t)(1U << ctx->fds[i].chrIdx);
             if (ctx->fds[i].used && ctx->fds[i].ownsGatt)
                 hadGatt = true;
             if (ctx->fds[i].used && ctx->fds[i].ownsScan)
@@ -3777,6 +4119,14 @@ static int _Destroy(struct vfs_driver_t *drv) {
         }
         if (hadGatt)
             releaseGattOwner(ctx);
+#ifdef CONFIG_WANTED_BLE_L2CAP
+        for (uint8_t i = 0; i < 8; i++) {
+            if (l2capHeld & (1U << i))
+                releaseL2capOwner(ctx, i);
+        }
+#else
+        (void)l2capHeld;
+#endif
 #ifdef CONFIG_WANTED_BLE_SCAN
         if (hadScan)
             releaseScanOwner(ctx);
@@ -3828,7 +4178,8 @@ static bool isDirNode(uint8_t node) {
     return node == BLE_NODE_ROOT || node == BLE_NODE_PEER_DIR ||
            node == BLE_NODE_GATT_DIR || node == BLE_NODE_CENTRAL_DIR ||
            node == BLE_NODE_CENTRAL_GATT_DIR ||
-           node == BLE_NODE_CENTRAL_SVC_DIR || node == BLE_NODE_CENTRAL_CHR_DIR;
+           node == BLE_NODE_CENTRAL_SVC_DIR ||
+           node == BLE_NODE_CENTRAL_CHR_DIR || node == BLE_NODE_L2CAP_DIR;
 }
 
 static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
@@ -3860,6 +4211,21 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
         core.gattOpenCount++;
         PlatformMutexUnlock(core.lock);
     }
+
+    bool ownsL2cap = node == BLE_NODE_L2CAP_CHAN;
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    if (ownsL2cap) {
+        PlatformMutexLock(core.lock);
+        ble_l2cap_rt_t *rt = &core.l2cap[chrIdx];
+        if (rt->owner != NULL && rt->owner != d) {
+            PlatformMutexUnlock(core.lock);
+            return -EBUSY;
+        }
+        rt->owner = d;
+        rt->openCount++;
+        PlatformMutexUnlock(core.lock);
+    }
+#endif
 
     bool ownsScan = node == BLE_NODE_SCAN_CTL || node == BLE_NODE_SCAN_ADV;
 #ifdef CONFIG_WANTED_BLE_SCAN
@@ -4028,6 +4394,7 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
     f->ownsGatt = ownsGatt;
     f->ownsScan = ownsScan;
     f->ownsCentral = ownsCentral;
+    f->ownsL2cap = ownsL2cap;
     f->connGen = connGen;
     f->textSlot = textSlot;
     f->textLen = textLen;
@@ -4041,6 +4408,19 @@ static int _Close(vfs_driver_ctx_t d, int fd) {
     bool releaseGatt = false;
     bool releaseScan = false;
     bool releaseCentral = false;
+    bool releaseL2cap = false;
+    uint8_t l2capIdx = f->chrIdx;
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    if (f->ownsL2cap) {
+        PlatformMutexLock(core.lock);
+        if (l2capIdx < core.l2capCount && core.l2cap[l2capIdx].owner == d &&
+            core.l2cap[l2capIdx].openCount > 0) {
+            core.l2cap[l2capIdx].openCount--;
+            releaseL2cap = core.l2cap[l2capIdx].openCount == 0;
+        }
+        PlatformMutexUnlock(core.lock);
+    }
+#endif
     if (f->ownsGatt) {
         PlatformMutexLock(core.lock);
         if (core.gattOwner == d && core.gattOpenCount > 0) {
@@ -4094,6 +4474,13 @@ static int _Close(vfs_driver_ctx_t d, int fd) {
     memset(f, 0, sizeof(*f));
     if (releaseGatt)
         releaseGattOwner(d);
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    if (releaseL2cap)
+        releaseL2capOwner(d, l2capIdx);
+#else
+    (void)releaseL2cap;
+    (void)l2capIdx;
+#endif
 #ifdef CONFIG_WANTED_BLE_SCAN
     if (releaseScan)
         releaseScanOwner(d);
@@ -4135,6 +4522,10 @@ static int _Read(vfs_driver_ctx_t d, int fd, void *buf, size_t nbyte) {
 #endif
     if (f->node == BLE_NODE_GATT_CHR)
         return readGattChr(d, f, buf, nbyte);
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    if (f->node == BLE_NODE_L2CAP_CHAN)
+        return readL2cap(d, f, buf, nbyte);
+#endif
 #ifdef CONFIG_WANTED_BLE_CENTRAL
     if (f->node == BLE_NODE_CENTRAL_PROPS) {
         PlatformMutexLock(core.lock);
@@ -4185,6 +4576,10 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
 #endif
     if (f->node == BLE_NODE_GATT_CHR)
         return writeGattChr(d, f, buf, nbyte);
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    if (f->node == BLE_NODE_L2CAP_CHAN)
+        return writeL2cap(d, f, buf, nbyte);
+#endif
     return -EACCES;
 }
 
@@ -4199,7 +4594,8 @@ static void _PollWatch(vfs_driver_ctx_t d, int fd, struct plat_ready_t *ready,
     const struct ble_fd_t *f = fdAt(d, fd);
     if (f == NULL || ready == NULL ||
         (f->node != BLE_NODE_GATT_CHR && f->node != BLE_NODE_SCAN_ADV &&
-         f->node != BLE_NODE_CENTRAL_NOTIFY && f->node != BLE_NODE_CENTRAL_CMD))
+         f->node != BLE_NODE_L2CAP_CHAN && f->node != BLE_NODE_CENTRAL_NOTIFY &&
+         f->node != BLE_NODE_CENTRAL_CMD))
         return;
     PlatformMutexLock(core.lock);
     if (arm)
@@ -4260,6 +4656,21 @@ static int _Poll(vfs_driver_ctx_t d, int fd, uint32_t *avail) {
         return mask;
     }
 #endif
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    if (f->node == BLE_NODE_L2CAP_CHAN) {
+        int mask = 0;
+        PlatformMutexLock(core.lock);
+        const ble_l2cap_rt_t *rt = &core.l2cap[f->chrIdx];
+        if (rt->rx.count > 0) {
+            *avail = rt->rx.lens[rt->rx.headItem];
+            mask |= VFS_POLL_IN;
+        }
+        if (rt->open && core.controllerReady && core.connected)
+            mask |= VFS_POLL_OUT;
+        PlatformMutexUnlock(core.lock);
+        return mask;
+    }
+#endif
     if (f->node != BLE_NODE_GATT_CHR)
         return VFS_POLL_IN | VFS_POLL_OUT;
 
@@ -4302,7 +4713,7 @@ static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
         return -EBADF;
 
     if (f->node == BLE_NODE_ROOT) {
-        vfs_dir_entry_t entries[6];
+        vfs_dir_entry_t entries[7];
         size_t count = 0;
         entries[count].name = "state";
         entries[count++].type = VFS_FILETYPE_CHARACTER_DEVICE;
@@ -4322,6 +4733,10 @@ static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
         }
         if (d->grants & BLE_GRANT_CENTRAL) {
             entries[count].name = "central";
+            entries[count++].type = VFS_FILETYPE_DIRECTORY;
+        }
+        if (d->grants & BLE_GRANT_L2CAP) {
+            entries[count].name = "l2cap";
             entries[count++].type = VFS_FILETYPE_DIRECTORY;
         }
         return VfsFlatDirReadDir(entries, count, buf, bufLen, cookie, bufUsed);
@@ -4347,6 +4762,21 @@ static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
         PlatformMutexUnlock(core.lock);
         return rc;
     }
+#ifdef CONFIG_WANTED_BLE_L2CAP
+    if (f->node == BLE_NODE_L2CAP_DIR) {
+        vfs_dir_entry_t entries[CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS];
+        PlatformMutexLock(core.lock);
+        uint8_t count = core.l2capCount;
+        for (uint8_t i = 0; i < count; i++) {
+            entries[i].name = core.l2cap[i].name;
+            entries[i].type = VFS_FILETYPE_CHARACTER_DEVICE;
+        }
+        int rc =
+            VfsFlatDirReadDir(entries, count, buf, bufLen, cookie, bufUsed);
+        PlatformMutexUnlock(core.lock);
+        return rc;
+    }
+#endif
 #ifdef CONFIG_WANTED_BLE_CENTRAL
     if (f->node == BLE_NODE_CENTRAL_DIR) {
         vfs_dir_entry_t entries[3];
