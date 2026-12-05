@@ -479,7 +479,7 @@ The hardware and update drivers are core code behind their own symbols, so a tar
 | `CONFIG_WANTED_VFS_GRAPH` | off | no wapp draws through display lists; costs two copies of every granted list and the render strips |
 | `CONFIG_WANTED_VFS_INPUT` | off | no wapp is granted a keyboard or encoder |
 | `CONFIG_WANTED_VFS_INPUT_INJECT` | off | nothing needs to write events into a device; an `inject` grant lets its holder type on the device, so leave it off outside test and simulator builds |
-| `CONFIG_WANTED_VFS_BLE` | off | no wapp uses BLE; on ESP-IDF enables the NimBLE host stack and its `gatt` (`CONFIG_WANTED_BLE_GATT`), `scan` (`CONFIG_WANTED_BLE_SCAN`), and `central` (`CONFIG_WANTED_BLE_CENTRAL`) roles, plus `CONFIG_WANTED_BLE_MAX_CONNECTIONS` (1 or 2) |
+| `CONFIG_WANTED_VFS_BLE` | off | no wapp uses BLE; on ESP-IDF enables the NimBLE host stack and its `gatt` (`CONFIG_WANTED_BLE_GATT`), `scan` (`CONFIG_WANTED_BLE_SCAN`), `central` (`CONFIG_WANTED_BLE_CENTRAL`), and `l2cap` (`CONFIG_WANTED_BLE_L2CAP`, needs `gatt`; sizes NimBLE's channel count and large message pool from `CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS` and `CONFIG_WANTED_BLE_L2CAP_MSYS_BLOCKS`) roles, plus `CONFIG_WANTED_BLE_MAX_CONNECTIONS` (1 or 2) |
 | `CONFIG_WANTED_VFS_OTA` | on | the host has no A/B mechanism to update into — the OpenWrt defconfig deselects it, since that host updates through its package manager |
 | `CONFIG_WANTED_VFS_SOCKET_LISTEN` | off (on for OpenWrt) | no wapp serves a socket |
 
