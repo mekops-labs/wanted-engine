@@ -7,14 +7,12 @@
 # uses one -- confirmed on hardware. 24 KiB matches the retired NuttX build's
 # constrained-envelope stack size.
 #
-# MAX_WAPPS=5: the classic part is a reference node, not the concurrency
-# target (that's the S3), but app_main.c's own boot-time fixtures
-# (looper/wifi-connect/devcheck) permanently occupy 3 registry slots, and the
-# concurrent-install selftest needs at least one more free slot to install
-# into while they run -- 3 alone leaves zero headroom (ENOSPC on every
-# round). Raise further once the real internal-DRAM ceiling is measured.
+# MAX_WAPPS=5: app_main.c's boot-time fixtures (looper/wifi-connect/devcheck)
+# stay installed, and the concurrent-install selftest needs room for one more
+# image while they run. 5 x 192 KiB keeps the wapps partition on a 64 KiB page.
 
 CONFIG_WANTED_MAX_WAPPS=5
+CONFIG_WANTED_MAX_WAPP_IMAGE_KB=192
 CONFIG_WANTED_WASM_STACK_SIZE=8192
 CONFIG_WANTED_WASM_HEAP_SIZE=8192
 CONFIG_WANTED_WASM_WORKER_STACK_SIZE=24576

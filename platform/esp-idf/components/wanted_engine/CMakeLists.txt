@@ -279,31 +279,30 @@ else()
         ${ENGINE}/platform/esp-idf/project/partitions.csv.in)
 endif()
 
-# Slot size is the engine's image ceiling, so the compiled-in bound and the
-# partition are the same number. Slots are erased in place, so a size that is
-# not a whole number of 4 KiB sectors would put two slots in one sector.
-set(WAPP_IMAGE_SLOT_SIZE_KB ${CONFIG_WANTED_MAX_WAPP_IMAGE_KB})
-math(EXPR SLOT_SECTOR_REMAINDER "${WAPP_IMAGE_SLOT_SIZE_KB} % 4")
-if(NOT SLOT_SECTOR_REMAINDER EQUAL 0)
+# wapps ends at the end of flash, so its size sets its start, which the page
+# store needs on a 64 KiB page to map scattered blobs.
+math(EXPR OTA_WAPPS_KB
+     "${CONFIG_WANTED_MAX_WAPPS} * ${CONFIG_WANTED_MAX_WAPP_IMAGE_KB}")
+math(EXPR WAPPS_PAGE_REMAINDER "${OTA_WAPPS_KB} % 64")
+if(NOT WAPPS_PAGE_REMAINDER EQUAL 0)
     message(
         FATAL_ERROR
-            "CONFIG_WANTED_MAX_WAPP_IMAGE_KB=${WAPP_IMAGE_SLOT_SIZE_KB} is not a "
-            "multiple of the 4 KiB flash sector")
+            "CONFIG_WANTED_MAX_WAPPS=${CONFIG_WANTED_MAX_WAPPS} at "
+            "CONFIG_WANTED_MAX_WAPP_IMAGE_KB=${CONFIG_WANTED_MAX_WAPP_IMAGE_KB} "
+            "sizes the wapps partition at ${OTA_WAPPS_KB} KiB, not a multiple of "
+            "the 64 KiB page")
 endif()
 
-math(EXPR OTA_WAPPS_KB
-     "${CONFIG_WANTED_MAX_WAPPS} * ${WAPP_IMAGE_SLOT_SIZE_KB}")
 math(EXPR OTA_PERSIST_KB "${OTA_POOL_KB} - ${OTA_WAPPS_KB}")
 
-# Build-time assert on the coupled quad: this is the derivation itself (not an
-# independent re-check), but it still catches a future slot-size/ defconfig edit
-# that pushes wapps past the pool.
-if(OTA_WAPPS_KB GREATER OTA_POOL_KB)
+# persist holds the registry records, so wapps must leave it some of the pool.
+if(NOT OTA_WAPPS_KB LESS OTA_POOL_KB)
     message(
         FATAL_ERROR
             "WANTED_DEFCONFIG=${WANTED_DEFCONFIG}: CONFIG_WANTED_MAX_WAPPS=${CONFIG_WANTED_MAX_WAPPS} at "
-            "${WAPP_IMAGE_SLOT_SIZE_KB} KiB per image needs ${OTA_WAPPS_KB} KiB of wapps, "
-            "exceeding the ${OTA_POOL_KB} KiB persist+wapps pool")
+            "CONFIG_WANTED_MAX_WAPP_IMAGE_KB=${CONFIG_WANTED_MAX_WAPP_IMAGE_KB} sizes the wapps partition at ${OTA_WAPPS_KB} KiB, "
+            "leaving no persist partition in the ${OTA_POOL_KB} KiB persist+wapps pool"
+    )
 endif()
 
 # Regenerated on every configure — a build artifact, not hand-maintained. Runs
