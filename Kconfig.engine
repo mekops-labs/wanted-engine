@@ -803,10 +803,11 @@ config WANTED_MAX_WAPPS
 
 config WANTED_MAX_WAPP_IMAGE_KB
 	int "Registry flash per wapp (KiB)"
+	depends on WANTED_TARGET_ESP_IDF
 	default 160
 	range 64 1024
 	help
-	  Sizes the raw flash partition that holds wapp images on a board, as
+	  ESP-IDF only. Sizes the raw flash partition that holds wapp images, as
 	  this many KiB times WANTED_MAX_WAPPS. Only the product matters: the
 	  registry hands out whole 64 KiB pages of the partition, so an image
 	  is not bound to this figure and takes as much as it needs. Keeping
