@@ -124,7 +124,7 @@ The NuttX port: the CI-gated simulator and the RP2350 boards. Shares `platform/p
 
 #### `platform/esp-idf/`
 
-The native ESP-IDF port for the whole ESP32 family (ESP32-S3 and the classic ESP32): `app_main`, a flash LittleFS registry with raw-partition image slots, PSRAM, A/B OTA, mbedTLS sockets, and the `wifi` driver.
+The native ESP-IDF port for the whole ESP32 family (ESP32-S3 and the classic ESP32): `app_main`, a page-store registry on a raw flash partition with LittleFS records, PSRAM, A/B OTA, mbedTLS sockets, and the `wifi` driver.
 
 #### `platform/posix/`
 
