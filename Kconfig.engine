@@ -802,7 +802,7 @@ config WANTED_MAX_WAPPS
 	  one slot, so 1 leaves room for no child wapps.
 
 config WANTED_MAX_WAPP_IMAGE_KB
-	int "Registry flash per wapp slot (KiB)"
+	int "Registry flash per wapp (KiB)"
 	default 160
 	range 64 1024
 	help
@@ -813,7 +813,7 @@ config WANTED_MAX_WAPP_IMAGE_KB
 	  the product fixed while changing WANTED_MAX_WAPPS leaves the
 	  partition table as it was. Changing the product moves the table,
 	  which a firmware update does not apply. The product must be a
-	  multiple of 4.
+	  multiple of 64, so the partition starts on a page.
 
 config WANTED_WASM_STACK_SIZE
 	int "WASM operand stack per instance (bytes)"

@@ -279,22 +279,18 @@ else()
         ${ENGINE}/platform/esp-idf/project/partitions.csv.in)
 endif()
 
-# The registry is a page store: an image takes as many 64 KiB pages of the wapps
-# partition as it needs, so CONFIG_WANTED_MAX_WAPP_IMAGE_KB is not an image
-# ceiling. It only sizes the partition, as its product with
-# CONFIG_WANTED_MAX_WAPPS. The product must be a whole number of 4 KiB flash
-# sectors, so the partition ends on a sector boundary.
-set(WAPP_IMAGE_SLOT_SIZE_KB ${CONFIG_WANTED_MAX_WAPP_IMAGE_KB})
+# wapps ends at the end of flash, so its size sets its start, which the page
+# store needs on a 64 KiB page to map scattered blobs.
 math(EXPR OTA_WAPPS_KB
-     "${CONFIG_WANTED_MAX_WAPPS} * ${WAPP_IMAGE_SLOT_SIZE_KB}")
-math(EXPR WAPPS_SECTOR_REMAINDER "${OTA_WAPPS_KB} % 4")
-if(NOT WAPPS_SECTOR_REMAINDER EQUAL 0)
+     "${CONFIG_WANTED_MAX_WAPPS} * ${CONFIG_WANTED_MAX_WAPP_IMAGE_KB}")
+math(EXPR WAPPS_PAGE_REMAINDER "${OTA_WAPPS_KB} % 64")
+if(NOT WAPPS_PAGE_REMAINDER EQUAL 0)
     message(
         FATAL_ERROR
             "CONFIG_WANTED_MAX_WAPPS=${CONFIG_WANTED_MAX_WAPPS} at "
-            "CONFIG_WANTED_MAX_WAPP_IMAGE_KB=${WAPP_IMAGE_SLOT_SIZE_KB} sizes the "
-            "wapps partition at ${OTA_WAPPS_KB} KiB, not a multiple of the 4 KiB "
-            "flash sector")
+            "CONFIG_WANTED_MAX_WAPP_IMAGE_KB=${CONFIG_WANTED_MAX_WAPP_IMAGE_KB} "
+            "sizes the wapps partition at ${OTA_WAPPS_KB} KiB, not a multiple of "
+            "the 64 KiB page")
 endif()
 
 math(EXPR OTA_PERSIST_KB "${OTA_POOL_KB} - ${OTA_WAPPS_KB}")
@@ -305,7 +301,7 @@ if(OTA_WAPPS_KB GREATER OTA_POOL_KB)
     message(
         FATAL_ERROR
             "WANTED_DEFCONFIG=${WANTED_DEFCONFIG}: CONFIG_WANTED_MAX_WAPPS=${CONFIG_WANTED_MAX_WAPPS} at "
-            "${WAPP_IMAGE_SLOT_SIZE_KB} KiB per slot sizes the wapps partition at ${OTA_WAPPS_KB} KiB, "
+            "CONFIG_WANTED_MAX_WAPP_IMAGE_KB=${CONFIG_WANTED_MAX_WAPP_IMAGE_KB} sizes the wapps partition at ${OTA_WAPPS_KB} KiB, "
             "exceeding the ${OTA_POOL_KB} KiB persist+wapps pool")
 endif()
 
