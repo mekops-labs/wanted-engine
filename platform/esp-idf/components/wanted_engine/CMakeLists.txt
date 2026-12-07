@@ -295,14 +295,14 @@ endif()
 
 math(EXPR OTA_PERSIST_KB "${OTA_POOL_KB} - ${OTA_WAPPS_KB}")
 
-# Build-time assert on the derivation: it catches a defconfig edit that pushes
-# the wapps partition past the pool.
-if(OTA_WAPPS_KB GREATER OTA_POOL_KB)
+# persist holds the registry records, so wapps must leave it some of the pool.
+if(NOT OTA_WAPPS_KB LESS OTA_POOL_KB)
     message(
         FATAL_ERROR
             "WANTED_DEFCONFIG=${WANTED_DEFCONFIG}: CONFIG_WANTED_MAX_WAPPS=${CONFIG_WANTED_MAX_WAPPS} at "
             "CONFIG_WANTED_MAX_WAPP_IMAGE_KB=${CONFIG_WANTED_MAX_WAPP_IMAGE_KB} sizes the wapps partition at ${OTA_WAPPS_KB} KiB, "
-            "exceeding the ${OTA_POOL_KB} KiB persist+wapps pool")
+            "leaving no persist partition in the ${OTA_POOL_KB} KiB persist+wapps pool"
+    )
 endif()
 
 # Regenerated on every configure — a build artifact, not hand-maintained. Runs
