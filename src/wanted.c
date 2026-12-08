@@ -110,7 +110,7 @@ static void resetRunState(wapp_data_t *ctx) {
     PlatformMutexUnlock(wappTeardownLock);
 }
 
-static bool isStopRequested(wapp_data_t *ctx) {
+static bool isStopRequested(const wapp_data_t *ctx) {
     PlatformMutexLock(wappTeardownLock);
     bool stop = ctx->stopRequested;
     PlatformMutexUnlock(wappTeardownLock);
