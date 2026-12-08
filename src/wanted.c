@@ -628,6 +628,7 @@ int WantedWappRun(wapp_data_t *ctx) {
      * so a trap, or a launch that fails first, stays distinguishable. A pipe
      * console with `eof=ok` reads it when the wapp's VFS goes. */
     ctx->exit_code = WAPP_EXIT_CODE_NONE;
+    ctx->stopRequested = false;
     setEnding(ctx, false);
 
     if (ensureWamrInit() < 0)
@@ -1047,6 +1048,11 @@ int WantedWappRun(wapp_data_t *ctx) {
              * proc_exit recorded the code on the wasi context. */
             DEBUG_TRACE("normal exit via proc_exit");
             ctx->exit_code = wasiCtx->exit_code;
+        } else if (ctx->stopRequested && exc &&
+                   strstr(exc, "terminated by user") != NULL) {
+            /* A requested stop leaves no exit code, like a trap, but ends
+             * cleanly. */
+            DEBUG_TRACE("stopped");
         } else {
             /* Genuine trap: no WASI exit code exists. Leave the sentinel and
              * report failure so the slot transitions RUNNING -> FAILURE. */
@@ -1125,6 +1131,7 @@ void WantedWappTerminate(wapp_data_t *ctx) {
         return;
     PlatformMutexLock(wappTeardownLock);
     if (!ctx->ending) {
+        ctx->stopRequested = true;
         /* The terminate flag ends the WASM call at its next instruction; the
          * wake and the ready stop end a blocked host call. */
         if (ctx->wamr != NULL && ctx->wamr->instance != NULL)

@@ -115,6 +115,9 @@ typedef struct wapp_data_t {
     int32_t exit_code;
     /* Set once teardown begins; WantedWappTerminate then touches nothing. */
     bool ending;
+    /* Set by WantedWappTerminate: the abort that follows is a stop, not a
+     * trap. Cleared when a run starts. */
+    bool stopRequested;
 } wapp_data_t;
 
 typedef enum status_t {
