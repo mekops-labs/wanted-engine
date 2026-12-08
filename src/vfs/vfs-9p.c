@@ -345,7 +345,7 @@ static void ctxprocR(C9ctx *ctx, C9r *r) {
 
     case Rattach:
         DEBUG_TRACE("Rattach");
-        a->flags = CONN_ATTACHED;
+        a->flags |= CONN_ATTACHED;
         break;
 
     case Rwalk:
@@ -372,7 +372,7 @@ static void ctxprocR(C9ctx *ctx, C9r *r) {
 
     case Rerror:
         DEBUG_TRACE("Rerror: %s", r->error);
-        a->flags = CONN_ERROR;
+        a->flags |= CONN_ERROR;
         break;
 
     default:

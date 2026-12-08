@@ -285,6 +285,16 @@ TEST(vfs_9p_local, Open_UnknownPath_ReturnsEio) {
     TEST_ASSERT_EQUAL_INT(-EIO, drv->Open(drv->ctx, "/nope", VFS_O_RDONLY));
 }
 
+/* The server accepts one connection, so a driver that dropped its session on
+ * an error reply could not open the next file. */
+TEST(vfs_9p_local, Open_AfterAnError_KeepsTheSession) {
+    TEST_ASSERT_EQUAL_INT(-EIO, drv->Open(drv->ctx, "/nope", VFS_O_RDONLY));
+
+    int fd = drv->Open(drv->ctx, "/" SRV_FILE_NAME, VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_THAN_INT(0, fd);
+    drv->Close(drv->ctx, fd);
+}
+
 TEST(vfs_9p_local, Read_ReturnsServerContent) {
     char buf[64] = {0};
     int fd = drv->Open(drv->ctx, "/" SRV_FILE_NAME, VFS_O_RDONLY);
@@ -329,6 +339,7 @@ TEST(vfs_9p_local, Write_LandsOnTheServer) {
 TEST_GROUP_RUNNER(vfs_9p_local) {
     RUN_TEST_CASE(vfs_9p_local, Open_WalksToFile);
     RUN_TEST_CASE(vfs_9p_local, Open_UnknownPath_ReturnsEio);
+    RUN_TEST_CASE(vfs_9p_local, Open_AfterAnError_KeepsTheSession);
     RUN_TEST_CASE(vfs_9p_local, Read_ReturnsServerContent);
     RUN_TEST_CASE(vfs_9p_local, Stat_ReportsFileSize);
     RUN_TEST_CASE(vfs_9p_local, Write_LandsOnTheServer);
