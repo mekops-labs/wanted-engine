@@ -447,13 +447,11 @@ static int proc(C9aux *a) {
         break;
     }
 
+    if (!FD_ISSET(a->f, &r))
+        return -1;
+
     ctx = &a->c;
-    if (FD_ISSET(a->f, &r)) {
-        c9proc(ctx);
-    } else {
-        // const char *path[] = {NULL};
-        // c9walk(ctx, &tag, 0, 0, path);
-    }
+    c9proc(ctx);
 
     return 0;
 }
@@ -550,6 +548,8 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
             if (a->flags & CONN_ATTACHED)
                 break;
         }
+        if (!(a->flags & CONN_ATTACHED))
+            return -EIO;
 
         d->fildes[0].opened = 0;
     }
@@ -687,9 +687,9 @@ static int _Read(vfs_driver_ctx_t d, int fd, void *buf, size_t nbyte) {
         return -EISDIR;
     }
 
-    c9read(&a->c, &a->tag, fd, d->fildes[fd].currOff, nbyte);
-    wrsend(a);
-    proc(a);
+    if (c9read(&a->c, &a->tag, fd, d->fildes[fd].currOff, nbyte) != 0 ||
+        wrsend(a) != 0 || proc(a) != 0)
+        return -EIO;
 
     if (a->flags & CONN_ERROR) {
         a->flags &= ~CONN_ERROR;
@@ -719,9 +719,9 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
         return -EISDIR;
     }
 
-    c9write(&a->c, &a->tag, fd, d->fildes[fd].currOff, buf, nbyte);
-    wrsend(a);
-    proc(a);
+    if (c9write(&a->c, &a->tag, fd, d->fildes[fd].currOff, buf, nbyte) != 0 ||
+        wrsend(a) != 0 || proc(a) != 0)
+        return -EIO;
 
     if (a->flags & CONN_ERROR) {
         a->flags &= ~CONN_ERROR;
