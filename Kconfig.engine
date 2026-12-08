@@ -803,7 +803,6 @@ config WANTED_MAX_WAPPS
 
 config WANTED_MAX_WAPP_IMAGE_KB
 	int "Registry flash per wapp (KiB)"
-	depends on WANTED_TARGET_ESP_IDF
 	default 160
 	range 64 1024
 	help
