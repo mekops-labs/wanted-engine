@@ -433,27 +433,19 @@ static C9aux *srv(const char *s, struct vfs_driver_ctx_t *ctx) {
     return c;
 }
 
+/* Dial once and send Tversion. A server that is not up fails the open at
+ * once with -EAGAIN; the caller decides whether to retry. */
 static C9aux *start(vfs_driver_ctx_t ctx) {
-    C9aux *a = NULL;
+    C9aux *a;
     C9tag tag;
-    int i;
 
-    for (i = 0; i < 10; i++) {
-        if ((a = srv(ctx->conf, ctx)) != NULL) {
-            a->c.r = ctxprocR;
-            if (c9version(&a->c, &tag, MSIZE) != 0 || wrsend(a) != 0) {
-                dropLink(a);
-                return NULL;
-            }
-            return a;
-        }
-        WappBurstWaitBegin();
-        sleep(1);
-        WappBurstWaitEnd();
-    }
-
-    if (a == NULL)
+    if ((a = srv(ctx->conf, ctx)) == NULL)
         return NULL;
+    a->c.r = ctxprocR;
+    if (c9version(&a->c, &tag, MSIZE) != 0 || wrsend(a) != 0) {
+        dropLink(a);
+        return NULL;
+    }
 
     return a;
 }

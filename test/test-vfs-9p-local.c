@@ -654,6 +654,18 @@ TEST(vfs_9p_local, HangupDuringRead_ReturnsEio) {
     TEST_ASSERT_EQUAL_INT(-EIO, drv->Read(drv->ctx, fd, buf, sizeof(buf)));
 }
 
+/* No server on the socket: the open fails at once instead of redialling. */
+TEST(vfs_9p_local, Open_WithNoServer_FailsAtOnce) {
+    vfs_driver_t *none = Vfs9PInit(NULL, "unix:///tmp/wanted-9p-nobody.sock");
+    TEST_ASSERT_NOT_NULL(none);
+    unlink("/tmp/wanted-9p-nobody.sock");
+
+    time_t t0 = time(NULL);
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, none->Open(none->ctx, "/x", VFS_O_RDONLY));
+    TEST_ASSERT_LESS_OR_EQUAL_INT(1, (int)(time(NULL) - t0));
+    none->Destroy(none);
+}
+
 TEST_GROUP_RUNNER(vfs_9p_local) {
     RUN_TEST_CASE(vfs_9p_local, Open_WalksToFile);
     RUN_TEST_CASE(vfs_9p_local, Open_UnknownPath_ReturnsEio);
@@ -679,4 +691,5 @@ TEST_GROUP_RUNNER(vfs_9p_local) {
     RUN_TEST_CASE(vfs_9p_local, Unlink_RemovesTheFileAndKeepsTheRoot);
     RUN_TEST_CASE(vfs_9p_local, Disconnect_FailsFastAndDropsOpenFiles);
     RUN_TEST_CASE(vfs_9p_local, HangupDuringRead_ReturnsEio);
+    RUN_TEST_CASE(vfs_9p_local, Open_WithNoServer_FailsAtOnce);
 }
