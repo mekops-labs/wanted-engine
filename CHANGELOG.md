@@ -1,6 +1,27 @@
 Changelog
 =========
 
+0.39.1 (2026-12-08)
+-------------------
+
+### Fixed
+
+- A requested `stop` ends the wapp in `exited` with `exit_code` at `-1`
+  (`WAPP_EXIT_CODE_NONE`). Execution watchdog aborts and traps still end in
+  `failure`.
+- `wapp_data_t.stopRequested` is read and reset under `wappTeardownLock`.
+- ESP-IDF configure rejects a `wapps` partition that is not a 64 KiB multiple or
+  that leaves no room for the persist partition.
+- The classic ESP32 defconfig sets `CONFIG_WANTED_MAX_WAPP_IMAGE_KB` to 192
+  (a 960 KiB page-aligned `wapps` partition). The partition table moves, and
+  existing boards require a serial reflash.
+
+### Changed
+
+- Added `WantedWappAbort()` and `PlatformWappAbort()`; the execution watchdog
+  ends a wapp through `PlatformWappAbort()`.
+- `CONFIG_WANTED_MAX_WAPP_IMAGE_KB` is restricted to ESP-IDF targets.
+
 0.39.0 (2026-12-05)
 -------------------
 
