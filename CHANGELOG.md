@@ -20,7 +20,6 @@ Changelog
 
 - Added `WantedWappAbort()` and `PlatformWappAbort()`; the execution watchdog
   ends a wapp through `PlatformWappAbort()`.
-- `CONFIG_WANTED_MAX_WAPP_IMAGE_KB` is restricted to ESP-IDF targets.
 
 0.39.0 (2026-12-05)
 -------------------
