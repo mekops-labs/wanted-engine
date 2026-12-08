@@ -32,6 +32,11 @@
 #define FID_FREE 0
 #define FID_ROOT 1
 #define FID_FILE 2
+#define FID_MADE 3
+
+/* The file a client creates: one name, one small body. */
+#define MADE_CAP 64
+#define MADE_NAME_CAP 32
 
 TEST_GROUP(vfs_9p_local);
 
@@ -49,10 +54,15 @@ struct C9aux {
     uint8_t fids[FID_MAX];
     char body[sizeof(SRV_FILE_BODY)];
     size_t bodyLen;
+    int madeExists;
+    char madeName[MADE_NAME_CAP];
+    char madeBody[MADE_CAP];
+    size_t madeLen;
 };
 
 static const C9qid rootQid = {1, 0, C9qtdir};
 static const C9qid fileQid = {2, 0, C9qtfile};
+static const C9qid madeQid = {3, 0, C9qtfile};
 
 static uint8_t *srvBegin(C9ctx *ctx, uint32_t size) {
     struct C9aux *a = ctx->aux;
@@ -140,19 +150,55 @@ static void srvT(C9ctx *ctx, C9t *t) {
             qids[0] = (C9qid *)&fileQid;
             qids[1] = NULL;
             s9walk(ctx, t->tag, qids);
+        } else if (a->madeExists &&
+                   strcmp(t->walk.wname[0], a->madeName) == 0 &&
+                   t->walk.wname[1] == NULL) {
+            a->fids[t->walk.newfid % FID_MAX] = FID_MADE;
+            qids[0] = (C9qid *)&madeQid;
+            qids[1] = NULL;
+            s9walk(ctx, t->tag, qids);
         } else {
             s9error(ctx, t->tag, "no such file");
         }
         break;
 
     case Topen:
-        if (a->fids[t->fid % FID_MAX] == FID_FILE)
+        if (a->fids[t->fid % FID_MAX] == FID_FILE) {
+            if (t->open.mode & C9trunc)
+                a->bodyLen = 0;
             s9open(ctx, t->tag, &fileQid, 0);
-        else
+        } else if (a->fids[t->fid % FID_MAX] == FID_MADE) {
+            if (t->open.mode & C9trunc)
+                a->madeLen = 0;
+            s9open(ctx, t->tag, &madeQid, 0);
+        } else {
             s9open(ctx, t->tag, &rootQid, 0);
+        }
+        break;
+
+    case Tcreate:
+        if (a->fids[t->fid % FID_MAX] != FID_ROOT || a->madeExists ||
+            strlen(t->create.name) >= MADE_NAME_CAP) {
+            s9error(ctx, t->tag, "cannot create");
+            break;
+        }
+        strcpy(a->madeName, t->create.name);
+        a->madeExists = 1;
+        a->madeLen = 0;
+        a->fids[t->fid % FID_MAX] = FID_MADE;
+        s9create(ctx, t->tag, &madeQid, 0);
         break;
 
     case Tread:
+        if (a->fids[t->fid % FID_MAX] == FID_MADE) {
+            n = t->read.offset >= a->madeLen
+                    ? 0
+                    : (uint32_t)(a->madeLen - t->read.offset);
+            if (n > t->read.size)
+                n = t->read.size;
+            s9read(ctx, t->tag, a->madeBody + t->read.offset, n);
+            break;
+        }
         if (a->fids[t->fid % FID_MAX] != FID_FILE) {
             s9read(ctx, t->tag, a->body, 0);
             break;
@@ -168,6 +214,16 @@ static void srvT(C9ctx *ctx, C9t *t) {
         break;
 
     case Twrite:
+        if (a->fids[t->fid % FID_MAX] == FID_MADE) {
+            n = t->write.size;
+            if (t->write.offset + n > MADE_CAP)
+                n = (uint32_t)(MADE_CAP - t->write.offset);
+            memcpy(a->madeBody + t->write.offset, t->write.data, n);
+            if (t->write.offset + n > a->madeLen)
+                a->madeLen = t->write.offset + n;
+            s9write(ctx, t->tag, n);
+            break;
+        }
         n = t->write.size;
         if (t->write.offset + n > a->bodyLen)
             n = (uint32_t)(a->bodyLen - t->write.offset);
@@ -177,9 +233,15 @@ static void srvT(C9ctx *ctx, C9t *t) {
 
     case Tstat:
         memset(&st, 0, sizeof(st));
-        st.qid = fileQid;
-        st.size = a->bodyLen;
-        st.name = (char *)SRV_FILE_NAME;
+        if (a->fids[t->fid % FID_MAX] == FID_MADE) {
+            st.qid = madeQid;
+            st.size = a->madeLen;
+            st.name = a->madeName;
+        } else {
+            st.qid = fileQid;
+            st.size = a->bodyLen;
+            st.name = (char *)SRV_FILE_NAME;
+        }
         st.uid = (char *)"";
         st.gid = (char *)"";
         st.muid = (char *)"";
@@ -336,6 +398,70 @@ TEST(vfs_9p_local, Write_LandsOnTheServer) {
     drv->Close(drv->ctx, fd);
 }
 
+TEST(vfs_9p_local, Create_MakesAFileThatReadsBack) {
+    static const char body[] = "created";
+    char buf[32] = {0};
+    int fd = drv->Open(drv->ctx, "/made", VFS_O_WRONLY | VFS_O_CREAT);
+    TEST_ASSERT_GREATER_THAN_INT(0, fd);
+    TEST_ASSERT_EQUAL_INT((int)strlen(body),
+                          drv->Write(drv->ctx, fd, body, strlen(body)));
+    TEST_ASSERT_EQUAL_INT(0, drv->Close(drv->ctx, fd));
+
+    fd = drv->Open(drv->ctx, "/made", VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_THAN_INT(0, fd);
+    TEST_ASSERT_EQUAL_INT((int)strlen(body),
+                          drv->Read(drv->ctx, fd, buf, sizeof(buf) - 1));
+    TEST_ASSERT_EQUAL_STRING(body, buf);
+    drv->Close(drv->ctx, fd);
+}
+
+TEST(vfs_9p_local, Create_OnAnExistingFile_OpensItUntouched) {
+    char buf[64] = {0};
+    int fd = drv->Open(drv->ctx, "/" SRV_FILE_NAME, VFS_O_RDWR | VFS_O_CREAT);
+    TEST_ASSERT_GREATER_THAN_INT(0, fd);
+    TEST_ASSERT_EQUAL_INT((int)strlen(SRV_FILE_BODY),
+                          drv->Read(drv->ctx, fd, buf, sizeof(buf) - 1));
+    TEST_ASSERT_EQUAL_STRING(SRV_FILE_BODY, buf);
+    drv->Close(drv->ctx, fd);
+}
+
+TEST(vfs_9p_local, Create_Exclusive_FailsOnAnExistingFile) {
+    TEST_ASSERT_EQUAL_INT(-EEXIST,
+                          drv->Open(drv->ctx, "/" SRV_FILE_NAME,
+                                    VFS_O_WRONLY | VFS_O_CREAT | VFS_O_EXCL));
+}
+
+TEST(vfs_9p_local, Create_InAMissingDirectory_ReturnsEio) {
+    TEST_ASSERT_EQUAL_INT(
+        -EIO, drv->Open(drv->ctx, "/no/dir/x", VFS_O_WRONLY | VFS_O_CREAT));
+}
+
+TEST(vfs_9p_local, Create_KeepsTheSessionAfterAFailure) {
+    TEST_ASSERT_EQUAL_INT(
+        -EIO, drv->Open(drv->ctx, "/no/dir/x", VFS_O_WRONLY | VFS_O_CREAT));
+    int fd = drv->Open(drv->ctx, "/made", VFS_O_WRONLY | VFS_O_CREAT);
+    TEST_ASSERT_GREATER_THAN_INT(0, fd);
+    drv->Close(drv->ctx, fd);
+}
+
+TEST(vfs_9p_local, Truncate_EmptiesAnExistingFile) {
+    vfs_stat_t st;
+    int fd = drv->Open(drv->ctx, "/" SRV_FILE_NAME, VFS_O_WRONLY | VFS_O_TRUNC);
+    TEST_ASSERT_GREATER_THAN_INT(0, fd);
+    TEST_ASSERT_EQUAL_INT(0, drv->Stat(drv->ctx, fd, &st));
+    TEST_ASSERT_EQUAL_UINT32(0, st.size);
+    drv->Close(drv->ctx, fd);
+}
+
+TEST(vfs_9p_local, OpenWithoutTruncate_KeepsTheBody) {
+    vfs_stat_t st;
+    int fd = drv->Open(drv->ctx, "/" SRV_FILE_NAME, VFS_O_WRONLY);
+    TEST_ASSERT_GREATER_THAN_INT(0, fd);
+    TEST_ASSERT_EQUAL_INT(0, drv->Stat(drv->ctx, fd, &st));
+    TEST_ASSERT_EQUAL_UINT32((uint32_t)strlen(SRV_FILE_BODY), st.size);
+    drv->Close(drv->ctx, fd);
+}
+
 TEST_GROUP_RUNNER(vfs_9p_local) {
     RUN_TEST_CASE(vfs_9p_local, Open_WalksToFile);
     RUN_TEST_CASE(vfs_9p_local, Open_UnknownPath_ReturnsEio);
@@ -343,4 +469,11 @@ TEST_GROUP_RUNNER(vfs_9p_local) {
     RUN_TEST_CASE(vfs_9p_local, Read_ReturnsServerContent);
     RUN_TEST_CASE(vfs_9p_local, Stat_ReportsFileSize);
     RUN_TEST_CASE(vfs_9p_local, Write_LandsOnTheServer);
+    RUN_TEST_CASE(vfs_9p_local, Create_MakesAFileThatReadsBack);
+    RUN_TEST_CASE(vfs_9p_local, Create_OnAnExistingFile_OpensItUntouched);
+    RUN_TEST_CASE(vfs_9p_local, Create_Exclusive_FailsOnAnExistingFile);
+    RUN_TEST_CASE(vfs_9p_local, Create_InAMissingDirectory_ReturnsEio);
+    RUN_TEST_CASE(vfs_9p_local, Create_KeepsTheSessionAfterAFailure);
+    RUN_TEST_CASE(vfs_9p_local, Truncate_EmptiesAnExistingFile);
+    RUN_TEST_CASE(vfs_9p_local, OpenWithoutTruncate_KeepsTheBody);
 }

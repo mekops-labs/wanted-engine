@@ -59,6 +59,9 @@ enum conn_state {
     CONN_DISCONNECTED = 0x4, /* transport torn down */
 };
 
+/* Permission bits sent with Tcreate for a new regular file. */
+#define CREATE_PERM 0644u
+
 /* Per-mount open-file table: each 9P mount reserves this many fd slots. */
 #define MAX_OPENED_FILES 10
 
@@ -366,6 +369,11 @@ static void ctxprocR(C9ctx *ctx, C9r *r) {
         a->lastQid = r->qid[0];
         break;
 
+    case Rcreate:
+        DEBUG_TRACE("Rcreate");
+        a->lastQid = r->qid[0];
+        break;
+
     case Rclunk:
         DEBUG_TRACE("Rclunk");
         break;
@@ -524,6 +532,53 @@ static int _Destroy(struct vfs_driver_t *d) {
     return 0;
 }
 
+/* Wait for the reply to the request just queued. An Rerror is -EIO. */
+static int exchange(C9aux *a) {
+    if (wrsend(a) != 0 || proc(a) != 0)
+        return -EIO;
+    if (a->flags & CONN_ERROR) {
+        a->flags &= ~CONN_ERROR;
+        return -EIO;
+    }
+    return 0;
+}
+
+static void clunkFid(C9aux *a, int fd) {
+    c9clunk(&a->c, &a->tag, fd);
+    (void)exchange(a);
+}
+
+static C9mode openMode(vfs_oflags_t flags) {
+    C9mode mode = C9read;
+
+    if (flags & VFS_O_RDWR)
+        mode = C9rdwr;
+    else if (flags & VFS_O_WRONLY)
+        mode = C9write;
+    if ((flags & VFS_O_TRUNC) && mode != C9read)
+        mode = (C9mode)(mode | C9trunc);
+
+    return mode;
+}
+
+/* Create p[n-1] in its parent directory; fd then holds the new open file. */
+static int createFile(C9aux *a, int fd, const char *p[C9maxpathel + 1], int n,
+                      vfs_oflags_t flags) {
+    const char *name = p[n - 1];
+    C9mode mode = (flags & VFS_O_RDWR) ? C9rdwr : C9write;
+
+    p[n - 1] = NULL;
+    if (c9walk(&a->c, &a->tag, 0, fd, p) != 0 || exchange(a) != 0)
+        return -EIO;
+    if (c9create(&a->c, &a->tag, fd, name, CREATE_PERM, mode) != 0 ||
+        exchange(a) != 0) {
+        clunkFid(a, fd);
+        return -EIO;
+    }
+
+    return 0;
+}
+
 static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
     C9aux *a = &d->aux;
 
@@ -533,7 +588,8 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
 
     memcpy(buf, path, strlen(path) + 1);
 
-    if (splitPath(buf, p) < 0)
+    int n = splitPath(buf, p);
+    if (n < 0)
         return -ENAMETOOLONG;
 
     // version/auth/attach
@@ -572,30 +628,25 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
     if (newFd < 0)
         return newFd;
 
-    if (c9walk(&a->c, &a->tag, 0, newFd, p) != 0 || wrsend(a) != 0 ||
-        proc(a) != 0)
-        return -EIO;
+    bool created = false;
+    if (c9walk(&a->c, &a->tag, 0, newFd, p) != 0 || exchange(a) != 0) {
+        int rc;
 
-    if (a->flags & CONN_ERROR) {
-        a->flags &= ~CONN_ERROR;
-        return -EIO;
+        if (!(flags & VFS_O_CREAT) || n == 0)
+            return -EIO;
+        rc = createFile(a, newFd, p, n, flags);
+        if (rc != 0)
+            return rc;
+        created = true;
+    } else if ((flags & (VFS_O_CREAT | VFS_O_EXCL)) ==
+               (VFS_O_CREAT | VFS_O_EXCL)) {
+        clunkFid(a, newFd);
+        return -EEXIST;
     }
 
-    C9mode mode;
-    if (flags & VFS_O_RDWR) {
-        mode = C9rdwr;
-    } else if (flags & VFS_O_WRONLY) {
-        mode = C9write;
-    } else {
-        mode = C9read;
-    }
-
-    if (c9open(&a->c, &a->tag, newFd, mode) != 0 || wrsend(a) != 0 ||
-        proc(a) != 0)
-        return -EIO;
-
-    if (a->flags & CONN_ERROR) {
-        a->flags &= ~CONN_ERROR;
+    if (!created && (c9open(&a->c, &a->tag, newFd, openMode(flags)) != 0 ||
+                     exchange(a) != 0)) {
+        clunkFid(a, newFd);
         return -EIO;
     }
 
