@@ -46,9 +46,9 @@
 #define WAPP_MAX_ENV_LEN 128
 #endif
 
-/* Sentinel exit code for a wapp that has no WASI exit code: a wapp that traps
- * never reaches proc_exit, and a wapp that has not exited yet has no code. The
- * exit_code field is authoritative only when status == EXITED. */
+/* Sentinel exit code for a wapp that has no WASI exit code (a requested
+ * stop, a trap, or a run still in progress). Authoritative only when
+ * status == EXITED. */
 #define WAPP_EXIT_CODE_NONE (-1)
 
 struct wamrData_t;
@@ -109,14 +109,13 @@ typedef struct wapp_data_t {
     vfs_ctx_t vfs;
     struct wamrData_t *wamr;
     int lastStatus;
-    /* WASI exit code from the run, or WAPP_EXIT_CODE_NONE on a trap.
-     * Authoritative only when the slot's status is EXITED. Lives in each
-     * platform's persistent wapp slot, so it survives the run. */
+    /* WASI exit code, or WAPP_EXIT_CODE_NONE on a stop or trap. Authoritative
+     * only when status is EXITED; lives in the platform's persistent slot. */
     int32_t exit_code;
     /* Set once teardown begins; WantedWappTerminate then touches nothing. */
     bool ending;
-    /* Set by WantedWappTerminate: the abort that follows is a stop, not a
-     * trap. Cleared when a run starts. */
+    /* Set by WantedWappTerminate so a requested stop ends cleanly. Cleared at
+     * run start. */
     bool stopRequested;
 } wapp_data_t;
 
@@ -137,8 +136,8 @@ typedef struct wapp_state_t {
     uint8_t id;
     char version[WAPP_MAX_VERSION_LEN]; /* image version tag */
     status_t status;
-    /* WASI exit code, or WAPP_EXIT_CODE_NONE when the wapp trapped or has not
-     * exited. Authoritative only when status == EXITED. */
+    /* WASI exit code, or WAPP_EXIT_CODE_NONE on a stop, trap, or active run
+     * (authoritative only when status == EXITED). */
     int32_t exit_code;
     /* WASM linear-memory accounting for a running instance, sampled by the
      * platform from the live WAMR instance (zero for a slot with no
@@ -183,6 +182,9 @@ void WantedWappStop(wapp_data_t *ctx);
  *  unwinds through WantedWappStop(). Safe against a concurrent teardown; a
  *  NULL ctx or a wapp already tearing down is a no-op. */
 void WantedWappTerminate(wapp_data_t *ctx);
+
+/** Same as WantedWappTerminate(), marking the unwind as a fault (FAILURE). */
+void WantedWappAbort(wapp_data_t *ctx);
 
 /** The supervisor descriptor, built on first call from the config or the
  *  compiled-in default, and re-read first when a reload is armed. NULL when

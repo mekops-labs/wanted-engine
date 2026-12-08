@@ -66,15 +66,14 @@ TEST(wanted_api, runWithNamedSocketGrant) {
 }
 
 #define TAR_BLOCK 512
-#define TAR_MAX_WASM 256
 
 /* One-entry ustar layer holding `wasm` as app.wasm. */
-static size_t buildLayer(unsigned char *out, const unsigned char *wasm,
-                         size_t len) {
+static void buildLayer(unsigned char *out, const unsigned char *wasm,
+                       size_t len) {
     unsigned sum = 0;
     size_t i;
 
-    memset(out, 0, 2 * TAR_BLOCK);
+    memset(out, 0, 3 * TAR_BLOCK);
     memcpy(out, "app.wasm", 8);
     memcpy(out + 100, "0000644", 7);
     snprintf((char *)out + 124, 12, "%011o", (unsigned)len);
@@ -89,7 +88,6 @@ static size_t buildLayer(unsigned char *out, const unsigned char *wasm,
     snprintf((char *)out + 148, 7, "%06o", sum);
     out[155] = ' ';
     memcpy(out + TAR_BLOCK, wasm, len);
-    return 2 * TAR_BLOCK + TAR_BLOCK;
 }
 
 /* (func (export "entry") (param i32) <body>) */
@@ -124,48 +122,86 @@ static void *runWapp(void *arg) {
     run_t *r = arg;
 
     r->ret = WantedWappRun(&r->ctx);
+    r->ctx.lastStatus = r->ret;
+    WantedWappStop(&r->ctx);
     atomic_store(&r->done, true);
     return NULL;
 }
 
-static void startRun(run_t *r, const unsigned char *wasm, size_t len) {
-    memset(r, 0, sizeof(*r));
+static void prepareWapp(run_t *r, const char *name, const unsigned char *wasm,
+                        size_t len) {
+    memset(&r->wapp, 0, sizeof(r->wapp));
     buildLayer(r->layer, wasm, len);
     r->wapp.layers[0] = r->layer;
     r->wapp.layer_lens[0] = sizeof(r->layer);
     r->wapp.layer_cnt = 1;
-    strcpy(r->wapp.name, "spin");
+    strcpy(r->wapp.name, name);
     strcpy(r->wapp.cfg.console[0].name, "null");
     strcpy(r->wapp.cfg.console[1].name, "null");
     strcpy(r->wapp.cfg.console[2].name, "null");
     r->ctx.id = 0;
     r->ctx.wapp = &r->wapp;
+    atomic_store(&r->done, false);
+}
+
+static void startRun(run_t *r, const char *name, const unsigned char *wasm,
+                     size_t len) {
+    memset(r, 0, sizeof(*r));
+    prepareWapp(r, name, wasm, len);
+}
+
+static void runAndSignal(run_t *r, void (*signalFn)(wapp_data_t *)) {
+    pthread_t t;
+
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&t, NULL, runWapp, r));
+    /* The abort is lost if it lands before the call starts; repeat it. */
+    for (int i = 0; i < 1000 && !atomic_load(&r->done); i++) {
+        usleep(10000);
+        signalFn(&r->ctx);
+    }
+    TEST_ASSERT_TRUE(atomic_load(&r->done));
+    TEST_ASSERT_EQUAL_INT(0, pthread_join(t, NULL));
 }
 
 /* A requested stop ends the run cleanly, with no exit code. */
 TEST(wanted_api, aRequestedStopIsNotATrap) {
     static run_t r;
-    pthread_t t;
 
-    startRun(&r, spinWasm, sizeof(spinWasm));
-    TEST_ASSERT_EQUAL_INT(0, pthread_create(&t, NULL, runWapp, &r));
-    /* The abort is lost if it lands before the call starts; repeat it. */
-    for (int i = 0; i < 1000 && !atomic_load(&r.done); i++) {
-        usleep(10000);
-        WantedWappTerminate(&r.ctx);
-    }
-    TEST_ASSERT_TRUE(atomic_load(&r.done));
-    TEST_ASSERT_EQUAL_INT(0, pthread_join(t, NULL));
+    startRun(&r, "spin", spinWasm, sizeof(spinWasm));
+    runAndSignal(&r, WantedWappTerminate);
     TEST_ASSERT_EQUAL_INT(0, r.ret);
     TEST_ASSERT_EQUAL_INT32(WAPP_EXIT_CODE_NONE, r.ctx.exit_code);
-    WantedWappStop(&r.ctx);
+}
+
+/* A fault/watchdog abort reports failure, with no exit code. */
+TEST(wanted_api, anAbortReportsFailure) {
+    static run_t r;
+
+    startRun(&r, "spin", spinWasm, sizeof(spinWasm));
+    runAndSignal(&r, WantedWappAbort);
+    TEST_ASSERT_EQUAL_INT(-1, r.ret);
+    TEST_ASSERT_EQUAL_INT32(WAPP_EXIT_CODE_NONE, r.ctx.exit_code);
 }
 
 /* A trap with no stop requested still reports failure. */
 TEST(wanted_api, aTrapStillFails) {
     static run_t r;
 
-    startRun(&r, trapWasm, sizeof(trapWasm));
+    startRun(&r, "trap", trapWasm, sizeof(trapWasm));
+    TEST_ASSERT_EQUAL_INT(-1, WantedWappRun(&r.ctx));
+    TEST_ASSERT_EQUAL_INT32(WAPP_EXIT_CODE_NONE, r.ctx.exit_code);
+}
+
+/* Reusing a previously stopped context clears stopRequested before the run. */
+TEST(wanted_api, trapAfterStopStillFails) {
+    static run_t r;
+
+    startRun(&r, "spin", spinWasm, sizeof(spinWasm));
+    runAndSignal(&r, WantedWappTerminate);
+    TEST_ASSERT_EQUAL_INT(0, r.ret);
+    TEST_ASSERT_EQUAL_INT32(WAPP_EXIT_CODE_NONE, r.ctx.exit_code);
+
+    prepareWapp(&r, "trap", trapWasm, sizeof(trapWasm));
     TEST_ASSERT_EQUAL_INT(-1, WantedWappRun(&r.ctx));
     TEST_ASSERT_EQUAL_INT32(WAPP_EXIT_CODE_NONE, r.ctx.exit_code);
 }
@@ -174,5 +210,7 @@ TEST_GROUP_RUNNER(wanted_api) {
     RUN_TEST_CASE(wanted_api, runSimpleWasm);
     RUN_TEST_CASE(wanted_api, runWithNamedSocketGrant);
     RUN_TEST_CASE(wanted_api, aRequestedStopIsNotATrap);
+    RUN_TEST_CASE(wanted_api, anAbortReportsFailure);
     RUN_TEST_CASE(wanted_api, aTrapStillFails);
+    RUN_TEST_CASE(wanted_api, trapAfterStopStillFails);
 }

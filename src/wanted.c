@@ -103,6 +103,20 @@ static void setEnding(wapp_data_t *ctx, bool ending) {
     PlatformMutexUnlock(wappTeardownLock);
 }
 
+static void resetRunState(wapp_data_t *ctx) {
+    PlatformMutexLock(wappTeardownLock);
+    ctx->ending = false;
+    ctx->stopRequested = false;
+    PlatformMutexUnlock(wappTeardownLock);
+}
+
+static bool isStopRequested(wapp_data_t *ctx) {
+    PlatformMutexLock(wappTeardownLock);
+    bool stop = ctx->stopRequested;
+    PlatformMutexUnlock(wappTeardownLock);
+    return stop;
+}
+
 /* Per-slot label used to auto-name a `pipe` console's pipe (<wapp>.<slot>). */
 static const char *const CONSOLE_SLOT[] = {"in", "out", "err"};
 
@@ -628,8 +642,7 @@ int WantedWappRun(wapp_data_t *ctx) {
      * so a trap, or a launch that fails first, stays distinguishable. A pipe
      * console with `eof=ok` reads it when the wapp's VFS goes. */
     ctx->exit_code = WAPP_EXIT_CODE_NONE;
-    ctx->stopRequested = false;
-    setEnding(ctx, false);
+    resetRunState(ctx);
 
     if (ensureWamrInit() < 0)
         return -1;
@@ -1048,7 +1061,7 @@ int WantedWappRun(wapp_data_t *ctx) {
              * proc_exit recorded the code on the wasi context. */
             DEBUG_TRACE("normal exit via proc_exit");
             ctx->exit_code = wasiCtx->exit_code;
-        } else if (ctx->stopRequested && exc &&
+        } else if (isStopRequested(ctx) && exc &&
                    strstr(exc, "terminated by user") != NULL) {
             /* A requested stop leaves no exit code, like a trap, but ends
              * cleanly. */
@@ -1126,12 +1139,13 @@ void WantedWappStop(wapp_data_t *ctx) {
     wasm_runtime_destroy_thread_env();
 }
 
-void WantedWappTerminate(wapp_data_t *ctx) {
+static void terminateWapp(wapp_data_t *ctx, bool requested) {
     if (ctx == NULL)
         return;
     PlatformMutexLock(wappTeardownLock);
     if (!ctx->ending) {
-        ctx->stopRequested = true;
+        if (requested)
+            ctx->stopRequested = true;
         /* The terminate flag ends the WASM call at its next instruction; the
          * wake and the ready stop end a blocked host call. */
         if (ctx->wamr != NULL && ctx->wamr->instance != NULL)
@@ -1141,6 +1155,10 @@ void WantedWappTerminate(wapp_data_t *ctx) {
     }
     PlatformMutexUnlock(wappTeardownLock);
 }
+
+void WantedWappTerminate(wapp_data_t *ctx) { terminateWapp(ctx, true); }
+
+void WantedWappAbort(wapp_data_t *ctx) { terminateWapp(ctx, false); }
 
 /* Reload state. Single bytes are atomic on every target; `volatile` keeps the
  * run loop from caching a value the supervisor's thread changed. `reloadArmed`
