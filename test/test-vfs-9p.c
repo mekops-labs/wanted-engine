@@ -123,9 +123,11 @@ TEST(vfs_9p_driver, ReadDir_BadFd_ReturnsEbadf) {
         -EBADF, drv->ReadDir(drv->ctx, -1, buf, sizeof(buf), &cookie, &used));
 }
 
-TEST(vfs_9p_driver, Unlink_BadFd_ReturnsEbadf) {
-    TEST_ASSERT_EQUAL_INT(-EBADF, drv->Unlink(drv->ctx, 11, "/x"));
-    TEST_ASSERT_EQUAL_INT(-EBADF, drv->Unlink(drv->ctx, -1, "/x"));
+/* A mount gets fd -1 from the VFS, so the fd is ignored; with no session the
+ * unlink fails. */
+TEST(vfs_9p_driver, Unlink_WithoutASession_ReturnsEio) {
+    TEST_ASSERT_EQUAL_INT(-EIO, drv->Unlink(drv->ctx, 11, "/x"));
+    TEST_ASSERT_EQUAL_INT(-EIO, drv->Unlink(drv->ctx, -1, "/x"));
 }
 
 TEST_GROUP_RUNNER(vfs_9p_driver) {
@@ -142,5 +144,5 @@ TEST_GROUP_RUNNER(vfs_9p_driver) {
     RUN_TEST_CASE(vfs_9p_driver, Read_BadFd_ReturnsEbadf);
     RUN_TEST_CASE(vfs_9p_driver, Write_BadFd_ReturnsEbadf);
     RUN_TEST_CASE(vfs_9p_driver, ReadDir_BadFd_ReturnsEbadf);
-    RUN_TEST_CASE(vfs_9p_driver, Unlink_BadFd_ReturnsEbadf);
+    RUN_TEST_CASE(vfs_9p_driver, Unlink_WithoutASession_ReturnsEio);
 }

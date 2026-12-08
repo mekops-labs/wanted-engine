@@ -52,6 +52,9 @@ static int _Unlink(vfs_driver_ctx_t d, int fd, const char *path);
  * count[4]. The read data begins at this offset within rBuf. */
 #define RREAD_HDR_LEN 7u
 
+/* Largest read or write count: what fits one message after its header. */
+#define IO_MAX (MSIZE - 24u)
+
 /* Connection state, held as a bitmask in C9aux.flags. */
 enum conn_state {
     CONN_ERROR = 0x1,        /* last response was an Rerror */
@@ -85,6 +88,9 @@ typedef struct C9aux {
     C9stat lastStat;
     uint8_t haveStat;
     C9qid lastQid;
+    int numqid;      /* qids in the last Rwalk */
+    uint32_t wCnt;   /* bytes the last Rwrite accepted */
+    uint8_t replied; /* a reply was parsed by the last proc() */
     C9ctx c;
     C9tag tag;
 } C9aux;
@@ -137,24 +143,34 @@ static vfs_filetype_t convert9pFiletype(C9qt t) {
     return VFS_FILETYPE_REGULAR_FILE;
 }
 
+/* Close the transport after a failure; the session must be dialled again. */
+static void dropLink(C9aux *a) {
+    a->flags &= ~CONN_ATTACHED;
+    if (a->f >= 0)
+        close(a->f);
+    a->f = -1;
+    a->wOff = 0;
+}
+
 static int wrsend(C9aux *a) {
     uint32_t n;
     int w;
 
+    if (a->f < 0) {
+        a->wOff = 0;
+        return -1;
+    }
     for (n = 0; n < a->wOff; n += w) {
         WappBurstWaitBegin();
         w = write(a->f, a->wBuf + n, a->wOff - n);
         int saved = errno;
         WappBurstWaitEnd();
         if (w <= 0) {
-            errno = saved;
-            if (errno == EINTR)
+            if (w < 0 && saved == EINTR) {
+                w = 0;
                 continue;
-            if (errno != EPIPE) { /* remote end closed */
-                perror("write");
-                a->flags &= ~CONN_ATTACHED;
-                close(a->f);
             }
+            dropLink(a);
             return -1;
         }
     }
@@ -194,20 +210,23 @@ static uint8_t *ctxread(C9ctx *ctx, uint32_t size, int *err) {
 
     a = ctx->aux;
     *err = 0;
+    if (a->f < 0 || size > sizeof(a->rBuf)) {
+        *err = -1;
+        return NULL;
+    }
     for (n = 0; n < size; n += r) {
         WappBurstWaitBegin();
         r = read(a->f, a->rBuf + n, size - n);
         int saved = errno;
         WappBurstWaitEnd();
         if (r <= 0) {
-            errno = saved;
-            if (errno == EINTR)
+            if (r < 0 && saved == EINTR) {
+                r = 0;
                 continue;
-            if (errno != EPIPE) { /* remote end closed */
-                perror("read");
-                a->flags &= ~CONN_ATTACHED;
-                close(a->f);
             }
+            /* EOF or an error: the peer is gone. */
+            dropLink(a);
+            *err = -1;
             return NULL;
         }
     }
@@ -339,6 +358,7 @@ static void ctxprocR(C9ctx *ctx, C9r *r) {
     C9tag tag;
 
     a = ctx->aux;
+    a->replied = 1;
     switch (r->type) {
     case Rversion:
         DEBUG_TRACE("Rversion");
@@ -352,7 +372,13 @@ static void ctxprocR(C9ctx *ctx, C9r *r) {
         break;
 
     case Rwalk:
-        DEBUG_TRACE("Rwalk");
+        DEBUG_TRACE("Rwalk: %d", r->numqid);
+        a->numqid = r->numqid;
+        break;
+
+    case Rwrite:
+        DEBUG_TRACE("Rwrite: %lu", (unsigned long)r->write.size);
+        a->wCnt = r->write.size;
         break;
 
     case Rread:
@@ -415,8 +441,10 @@ static C9aux *start(vfs_driver_ctx_t ctx) {
     for (i = 0; i < 10; i++) {
         if ((a = srv(ctx->conf, ctx)) != NULL) {
             a->c.r = ctxprocR;
-            c9version(&a->c, &tag, MSIZE);
-            wrsend(a);
+            if (c9version(&a->c, &tag, MSIZE) != 0 || wrsend(a) != 0) {
+                dropLink(a);
+                return NULL;
+            }
             return a;
         }
         WappBurstWaitBegin();
@@ -435,6 +463,8 @@ static int proc(C9aux *a) {
     fd_set r, e;
     C9ctx *ctx;
 
+    if (a->f < 0)
+        return -1;
     FD_ZERO(&r);
     FD_SET(a->f, &r);
     FD_ZERO(&e);
@@ -459,7 +489,11 @@ static int proc(C9aux *a) {
         return -1;
 
     ctx = &a->c;
-    c9proc(ctx);
+    a->replied = 0;
+    /* ctxprocR sets replied from inside c9proc. */
+    /* cppcheck-suppress knownConditionTrueFalse */
+    if (c9proc(ctx) != 0 || !a->replied)
+        return -1;
 
     return 0;
 }
@@ -486,6 +520,7 @@ vfs_driver_t *Vfs9PInit(const wapp_t *wapp, const char *opt) {
     }
 
     memset(driver->ctx, 0, sizeof(struct vfs_driver_ctx_t));
+    driver->ctx->aux.f = -1; /* no transport until the first open */
 
     driver->ctx->conf = (char *)WantedMalloc(strlen(opt) + 1);
     if (NULL == driver->ctx->conf) {
@@ -521,9 +556,8 @@ static int _Destroy(struct vfs_driver_t *d) {
     if (a->flags & CONN_ATTACHED) {
         c9clunk(&a->c, &a->tag, 0);
         wrsend(a);
-
-        close(a->f);
     }
+    dropLink(a);
 
     WantedFree(d->ctx->conf);
     WantedFree(d->ctx);
@@ -532,10 +566,29 @@ static int _Destroy(struct vfs_driver_t *d) {
     return 0;
 }
 
-/* Wait for the reply to the request just queued. An Rerror is -EIO. */
-static int exchange(C9aux *a) {
-    if (wrsend(a) != 0 || proc(a) != 0)
-        return -EIO;
+/* Drop the session and every open file: a reply that comes late must not be
+ * taken as the answer to a later request. */
+static void teardown(vfs_driver_ctx_t d) {
+    dropLink(&d->aux);
+    d->aux.flags = 0;
+    for (int i = 0; i < MAX_OPENED_FILES; i++)
+        d->fildes[i].opened = 0;
+}
+
+/* Send the queued request and wait for its reply. Returns 0, -EIO on an
+ * Rerror, or -ENOTCONN when the link failed and the session was dropped. */
+static int exchange(vfs_driver_ctx_t d) {
+    C9aux *a = &d->aux;
+
+    if (!(a->flags & CONN_ATTACHED) || a->f < 0) {
+        a->wOff = 0;
+        return -ENOTCONN;
+    }
+    a->flags &= ~CONN_ERROR;
+    if (wrsend(a) != 0 || proc(a) != 0) {
+        teardown(d);
+        return -ENOTCONN;
+    }
     if (a->flags & CONN_ERROR) {
         a->flags &= ~CONN_ERROR;
         return -EIO;
@@ -543,36 +596,60 @@ static int exchange(C9aux *a) {
     return 0;
 }
 
-static void clunkFid(C9aux *a, int fd) {
-    c9clunk(&a->c, &a->tag, fd);
-    (void)exchange(a);
+static void clunkFid(vfs_driver_ctx_t d, int fd) {
+    if (c9clunk(&d->aux.c, &d->aux.tag, fd) == 0)
+        (void)exchange(d);
+}
+
+/* Walk fid 0 to fd along the n names of p. A walk that stops short creates no
+ * fid on the server and is -ENOENT; an Rerror is -EIO. */
+static int walkTo(vfs_driver_ctx_t d, int fd, const char *p[C9maxpathel + 1],
+                  int n) {
+    C9aux *a = &d->aux;
+    int rc;
+
+    a->numqid = -1;
+    if (c9walk(&a->c, &a->tag, 0, fd, p) != 0)
+        return -EIO;
+    if ((rc = exchange(d)) != 0)
+        return rc;
+    return a->numqid == n ? 0 : -ENOENT;
 }
 
 static C9mode openMode(vfs_oflags_t flags) {
-    C9mode mode = C9read;
+    unsigned mode = C9read;
 
     if (flags & VFS_O_RDWR)
         mode = C9rdwr;
     else if (flags & VFS_O_WRONLY)
         mode = C9write;
     if ((flags & VFS_O_TRUNC) && mode != C9read)
-        mode = (C9mode)(mode | C9trunc);
+        mode |= C9trunc;
 
-    return mode;
+    /* c9 takes the 9P mode byte, flag bits included, as a C9mode. */
+    /* NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange) */
+    return (C9mode)mode;
 }
 
 /* Create p[n-1] in its parent directory; fd then holds the new open file. */
-static int createFile(C9aux *a, int fd, const char *p[C9maxpathel + 1], int n,
+static int createFile(vfs_driver_ctx_t d, int fd,
+                      const char *p[C9maxpathel + 1], int n,
                       vfs_oflags_t flags) {
+    C9aux *a = &d->aux;
     const char *name = p[n - 1];
-    C9mode mode = (flags & VFS_O_RDWR) ? C9rdwr : C9write;
+    int rc;
 
     p[n - 1] = NULL;
-    if (c9walk(&a->c, &a->tag, 0, fd, p) != 0 || exchange(a) != 0)
+    if (walkTo(d, fd, p, n - 1) != 0)
         return -EIO;
-    if (c9create(&a->c, &a->tag, fd, name, CREATE_PERM, mode) != 0 ||
-        exchange(a) != 0) {
-        clunkFid(a, fd);
+    if (c9create(&a->c, &a->tag, fd, name, CREATE_PERM,
+                 openMode(flags & ~VFS_O_TRUNC)) != 0) {
+        clunkFid(d, fd);
+        return -EIO;
+    }
+    if ((rc = exchange(d)) != 0) {
+        if (rc != -ENOTCONN)
+            clunkFid(d, fd);
         return -EIO;
     }
 
@@ -584,7 +661,7 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
 
     const char *p[C9maxpathel + 1] = {NULL};
     char buf[strlen(path) + 1];
-    int newFd;
+    int newFd, rc;
 
     memcpy(buf, path, strlen(path) + 1);
 
@@ -604,16 +681,17 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
             if (a->flags & CONN_ATTACHED)
                 break;
         }
-        if (!(a->flags & CONN_ATTACHED))
+        if (!(a->flags & CONN_ATTACHED)) {
+            teardown(d);
             return -EIO;
+        }
 
         d->fildes[0].opened = 0;
     }
 
     if (!d->fildes[0].opened) {
-        c9open(&a->c, &a->tag, 0, C9read);
-        wrsend(a);
-        proc(a);
+        if (c9open(&a->c, &a->tag, 0, C9read) != 0 || exchange(d) != 0)
+            return -EIO;
 
         d->fildes[0].opened = 1;
         d->fildes[0].currOff = 0;
@@ -629,25 +707,32 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
         return newFd;
 
     bool created = false;
-    if (c9walk(&a->c, &a->tag, 0, newFd, p) != 0 || exchange(a) != 0) {
-        int rc;
-
+    rc = walkTo(d, newFd, p, n);
+    if (rc == -ENOTCONN)
+        return -EIO;
+    if (rc != 0) {
         if (!(flags & VFS_O_CREAT) || n == 0)
             return -EIO;
-        rc = createFile(a, newFd, p, n, flags);
+        rc = createFile(d, newFd, p, n, flags);
         if (rc != 0)
             return rc;
         created = true;
     } else if ((flags & (VFS_O_CREAT | VFS_O_EXCL)) ==
                (VFS_O_CREAT | VFS_O_EXCL)) {
-        clunkFid(a, newFd);
+        clunkFid(d, newFd);
         return -EEXIST;
     }
 
-    if (!created && (c9open(&a->c, &a->tag, newFd, openMode(flags)) != 0 ||
-                     exchange(a) != 0)) {
-        clunkFid(a, newFd);
-        return -EIO;
+    if (!created) {
+        if (c9open(&a->c, &a->tag, newFd, openMode(flags)) != 0) {
+            clunkFid(d, newFd);
+            return -EIO;
+        }
+        if ((rc = exchange(d)) != 0) {
+            if (rc != -ENOTCONN)
+                clunkFid(d, newFd);
+            return -EIO;
+        }
     }
 
     d->fildes[newFd].opened = 1;
@@ -677,12 +762,13 @@ static int _Close(vfs_driver_ctx_t d, int fd) {
     if (fd >= MAX_OPENED_FILES || fd < 0)
         return -EBADF;
 
-    if (fd != 0) {
-        c9clunk(&a->c, &a->tag, fd);
-        wrsend(a);
-        proc(a);
-        d->fildes[fd].opened = 0;
-    }
+    if (fd == 0)
+        return 0;
+    if (!d->fildes[fd].opened)
+        return -EBADF;
+    if (c9clunk(&a->c, &a->tag, fd) == 0)
+        (void)exchange(d);
+    d->fildes[fd].opened = 0;
 
     return 0;
 }
@@ -698,13 +784,8 @@ static int _Stat(vfs_driver_ctx_t d, int fd, vfs_stat_t *stat) {
         return -EBADF;
 
     a->haveStat = 0;
-    if (c9stat(&a->c, &a->tag, fd) != 0 || wrsend(a) != 0 || proc(a) != 0)
+    if (c9stat(&a->c, &a->tag, fd) != 0 || exchange(d) != 0)
         return -EIO;
-
-    if (a->flags & CONN_ERROR) {
-        a->flags &= ~CONN_ERROR;
-        return -EIO;
-    }
 
     if (!a->haveStat)
         return -EIO;
@@ -738,16 +819,15 @@ static int _Read(vfs_driver_ctx_t d, int fd, void *buf, size_t nbyte) {
         return -EISDIR;
     }
 
+    if (nbyte > IO_MAX)
+        nbyte = IO_MAX;
     if (c9read(&a->c, &a->tag, fd, d->fildes[fd].currOff, nbyte) != 0 ||
-        wrsend(a) != 0 || proc(a) != 0)
+        exchange(d) != 0)
         return -EIO;
-
-    if (a->flags & CONN_ERROR) {
-        a->flags &= ~CONN_ERROR;
-        return -EIO;
-    }
 
     r = a->rCnt;
+    if (r > nbyte)
+        return -EIO; /* more than asked for: a broken or hostile server */
     b = &a->rBuf[RREAD_HDR_LEN];
 
     memcpy(buf, b, r);
@@ -770,18 +850,18 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
         return -EISDIR;
     }
 
+    if (nbyte > IO_MAX)
+        nbyte = IO_MAX;
+    a->wCnt = 0;
     if (c9write(&a->c, &a->tag, fd, d->fildes[fd].currOff, buf, nbyte) != 0 ||
-        wrsend(a) != 0 || proc(a) != 0)
+        exchange(d) != 0)
+        return -EIO;
+    if (a->wCnt > nbyte)
         return -EIO;
 
-    if (a->flags & CONN_ERROR) {
-        a->flags &= ~CONN_ERROR;
-        return -EIO;
-    }
+    d->fildes[fd].currOff += a->wCnt;
 
-    d->fildes[fd].currOff += nbyte;
-
-    return nbyte;
+    return (int)a->wCnt;
 }
 
 static int _Seek(vfs_driver_ctx_t d, int fd, long off, vfs_whence_t whence,
@@ -830,9 +910,8 @@ static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
         return -EBADF;
 
     do {
-        c9read(&a->c, &a->tag, fd, off, MSIZE - RREAD_HDR_LEN);
-        wrsend(a);
-        proc(a);
+        if (c9read(&a->c, &a->tag, fd, off, IO_MAX) != 0 || exchange(d) != 0)
+            return -EIO;
         if (a->rCnt < 7)
             break;
         b = &a->rBuf[RREAD_HDR_LEN];
@@ -877,36 +956,35 @@ static int _Unlink(vfs_driver_ctx_t d, int fd, const char *path) {
     C9aux *a = &d->aux;
 
     DEBUG_TRACE("9p Unlink: %d, %s", fd, path);
-
-    if (fd >= MAX_OPENED_FILES || fd < 0)
-        return -EBADF;
+    /* A mount gets fd -1 and a path from its root. */
+    (void)fd;
 
     const char *p[C9maxpathel + 1] = {NULL};
     char buf[strlen(path) + 1];
-    int newFd = fd;
 
     memcpy(buf, path, strlen(path) + 1);
 
-    if (splitPath(buf, p) < 0)
+    int n = splitPath(buf, p);
+    if (n < 0)
         return -ENAMETOOLONG;
+    if (n == 0)
+        return -EINVAL;
+    if (!(a->flags & CONN_ATTACHED))
+        return -EIO;
 
-    c9walk(&a->c, &a->tag, 0, newFd, p);
-    wrsend(a);
-    proc(a);
+    int newFd = findFirstClosedFd(d);
+    if (newFd < 0)
+        return newFd;
 
-    if (a->flags & CONN_ERROR) {
-        a->flags &= ~CONN_ERROR;
+    if (walkTo(d, newFd, p, n) != 0)
+        return -EIO;
+    /* Tremove clunks the fid whether or not the file goes. */
+    if (c9remove(&a->c, &a->tag, newFd) != 0) {
+        clunkFid(d, newFd);
         return -EIO;
     }
-
-    c9remove(&a->c, &a->tag, newFd);
-    wrsend(a);
-    proc(a);
-
-    if (a->flags & CONN_ERROR) {
-        a->flags &= ~CONN_ERROR;
+    if (exchange(d) != 0)
         return -EIO;
-    }
 
     return 0;
 }
