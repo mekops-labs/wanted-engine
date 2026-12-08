@@ -139,6 +139,7 @@ int PlatformWappStart(wapp_t *wapp);
  * CONFIG_WANTED_WASM_WORKER_STACK_SIZE after the platform's own flooring. */
 size_t PlatformWorkerStackSize(void);
 int PlatformWappStop(const char *name);
+int PlatformWappAbort(const char *name);
 
 /* A descriptor a blocking wait watches beside the one it is serving. Raising it
  * ends that wait, which is how a stop reaches a wapp parked in a host call.

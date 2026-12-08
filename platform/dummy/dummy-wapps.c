@@ -102,16 +102,20 @@ int PlatformWappStart(wapp_t *app) {
     return 0;
 }
 
-int PlatformWappStop(const char *name) {
+static int endWapp(const char *name, status_t status) {
     if (!name)
         return -EINVAL;
 
     int idx = state_find(name);
     if (idx < 0)
         return -ENOENT;
-    g_state[idx].status = EXITED;
+    g_state[idx].status = status;
     return 0;
 }
+
+int PlatformWappStop(const char *name) { return endWapp(name, EXITED); }
+
+int PlatformWappAbort(const char *name) { return endWapp(name, FAILURE); }
 
 int PlatformWappRelease(const char *name) {
     if (!name)

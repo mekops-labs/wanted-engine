@@ -134,8 +134,10 @@ The waits a wapp can enter:
 | `uart` transmit drain before a line-rate change | a cap of 1 s |
 
 A stopped wapp answers `-EINTR` from the call it was in, unwinds, and the
-terminate flag is honoured. A supervisor that sees a wapp still `RUNNING` after
-a stop is looking at a defect, not at a slow teardown.
+terminate flag is honoured. The slot then reads `exited` with `exit_code` at
+the sentinel; a trap or an execution-watchdog abort reads `failure`. A supervisor
+that sees a wapp still `RUNNING` after a stop is looking at a defect, not at a
+slow teardown.
 
 ## Wapp namespace
 
@@ -191,7 +193,7 @@ stateDiagram-v2
     not_started --> starting: start
     starting --> running
     running --> exited: stop / clean exit (any code via proc_exit)
-    running --> failure: trap
+    running --> failure: trap / watchdog
     created --> [*]: delete
     not_started --> [*]: delete
     exited --> [*]: delete
@@ -208,8 +210,8 @@ stateDiagram-v2
 | `not_started` | A configured reservation, ready to start: `config` has been written but the wapp has not been launched. (A name the engine doesn't know has no namespace at all — its nodes return `-ENOENT` rather than a state token.) |
 | `starting` | Launch issued, instantiation in progress. |
 | `running` | Executing. |
-| `exited` | Terminated cleanly — `stop`, or a `proc_exit`/return from the wapp. The exit code (zero **or** non-zero) is on the `exit_code` node. |
-| `failure` | Terminated by a trap (illegal instruction, OOB access, `unreachable`) — no WASI exit code exists; `exit_code` reads the sentinel. |
+| `exited` | Terminated cleanly — `stop`, or a `proc_exit`/return from the wapp. The exit code (zero **or** non-zero) is on the `exit_code` node; after a `stop` it reads the sentinel. |
+| `failure` | Terminated by a trap (illegal instruction, OOB access, `unreachable`) or by the execution watchdog — no WASI exit code exists; `exit_code` reads the sentinel. |
 
 ## Launch-config schema
 

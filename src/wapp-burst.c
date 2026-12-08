@@ -228,12 +228,12 @@ unsigned WappBurstEnded(uint8_t id) {
     return ended;
 }
 
-/* Ended the way a stop ends a wapp, which also breaks a blocked host call. */
+/* Ended as a fault, which also breaks a blocked host call. */
 static void endRun(wapp_data_t *ctx, const char *name, int64_t ranNs) {
     (void)ctx;
     LOG_ERROR("wapp '%s' ran %ld ms without waiting; ending it", name,
               (long)(ranNs / NS_PER_MS));
-    PlatformWappStop(name);
+    PlatformWappAbort(name);
 }
 
 static int64_t scanPeriodMs(int64_t budgetNs) {

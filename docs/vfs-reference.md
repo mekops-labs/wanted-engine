@@ -59,7 +59,7 @@ A read-only namespace exposing system state. Privileged entries are visible only
 | `/proc/wapps/<name>/image` | r | yes | The registry image the instance runs. |
 | `/proc/wapps/<name>/version` | r | yes | The image's version tag (opaque string). |
 | `/proc/wapps/<name>/id` | r | yes | Engine-assigned wapp id (decimal). |
-| `/proc/wapps/<name>/exit_code` | r | yes | WASI exit code (authoritative when `state == exited`; else the sentinel `-1`). |
+| `/proc/wapps/<name>/exit_code` | r | yes | WASI exit code (authoritative when `state == exited`; `-1` after a requested `stop`, a trap, or while running). |
 | `/proc/wapps/<name>/memory` | r | yes | Per-wapp WASM linear-memory accounting: `linear_cur` / `linear_max` (bytes) and `pages_cur` / `pages_max`. |
 | `/proc/memory` | r | yes | `heap_used` / `heap_total`, via `PlatformMemoryStats`; `store_free` / `store_total`; `wasm_pages_free` — WASM linear-memory pages the engine can still commit: every loaded wapp's headroom to its own ceiling, plus the full per-wapp ceiling for each free wapp slot. An image that declares its max equal to its initial memory reaches its ceiling as it instantiates and contributes no headroom, so the free slots are usually the whole figure. An uncapped build (`wasm_max_pages: 0`) counts no slot capacity — there is no page count to count. |
 | `/proc/clock_quality` | r | no | `clock_quality:\t<0-3>` — the system clock's calibration: 0 hardware RTC, 1 SNTP, 2 simple (server or manual), 3 uncalibrated. |

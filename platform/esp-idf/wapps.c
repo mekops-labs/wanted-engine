@@ -185,7 +185,7 @@ int PlatformWappStart(wapp_t *wapp) {
     return 0;
 }
 
-int PlatformWappStop(const char *name) {
+static int stopWapp(const char *name, bool abort) {
     int slot;
 
     /* Hold state_mtx across the match and terminate so the worker cannot be
@@ -208,12 +208,19 @@ int PlatformWappStop(const char *name) {
     /* Cooperative stop: set the terminate flag so wasm_runtime_call_wasm
      * returns false at the next instruction boundary, then raise the wake
      * descriptor so a blocked host call ends and that boundary is reached. */
-    WantedWappTerminate((wapp_data_t *)&state.threads[slot].data);
+    if (abort)
+        WantedWappAbort((wapp_data_t *)&state.threads[slot].data);
+    else
+        WantedWappTerminate((wapp_data_t *)&state.threads[slot].data);
 
     pthread_mutex_unlock(&state_mtx);
 
     return 0;
 }
+
+int PlatformWappStop(const char *name) { return stopWapp(name, false); }
+
+int PlatformWappAbort(const char *name) { return stopWapp(name, true); }
 
 int PlatformWappRelease(const char *name) {
     int slot;
