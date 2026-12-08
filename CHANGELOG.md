@@ -1,6 +1,23 @@
 Changelog
 =========
 
+0.39.2 (2026-12-08)
+-------------------
+
+### Fixed
+
+- The `9p` client honours `O_CREAT`, `O_EXCL` and `O_TRUNC` in any existing
+  directory. Opening a missing file no longer hangs.
+- A `9p` timeout, closed connection or malformed reply fails with `-EIO` and
+  drops the session; open files then fail instead of returning stale data.
+- A `9p` error reply no longer fails the next request or detaches the mount.
+- A `9p` file created read-only can be read.
+- `9p` reads and writes move at most one message; a write returns the count
+  the server accepted, and a read reply longer than the request is `-EIO`.
+- `unlink` works on a `9p` mount.
+- A `9p` open with no server listening returns `-EAGAIN` at once instead of
+  retrying for 10 s, and a failed attach no longer leaks its socket.
+
 0.39.1 (2026-12-08)
 -------------------
 
