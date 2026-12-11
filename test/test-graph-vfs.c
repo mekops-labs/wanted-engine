@@ -239,6 +239,16 @@ TEST(graph_grant, OutOfRangeLimitsFailTheLaunch) {
     EXPECT_REJECTED("screens=main,layers=1,list=64,images=1,image_bytes=0");
     EXPECT_REJECTED("screens=main,layers=2,list=64/63");
     EXPECT_REJECTED("screens=main,layers=2,list=65537/64");
+    EXPECT_REJECTED("screens=main,layers=2,list=64/65537");
+}
+
+TEST(graph_grant, MoreSizesThanTheMostLayersFailTheLaunch) {
+    char grant[256];
+    snprintf(grant, sizeof(grant), "screens=main,layers=%d,list=64",
+             CONFIG_WANTED_GRAPH_MAX_LAYERS);
+    for (int i = 0; i < CONFIG_WANTED_GRAPH_MAX_LAYERS; i++)
+        snprintf(grant + strlen(grant), sizeof(grant) - strlen(grant), "/64");
+    EXPECT_REJECTED(grant);
 }
 
 TEST(graph_grant, EachLayerTakesTheListSizeTheGrantGivesIt) {
@@ -950,6 +960,7 @@ TEST_GROUP_RUNNER(graph_grant) {
     RUN_TEST_CASE(graph_grant, MalformedGrantsFailTheLaunch);
     RUN_TEST_CASE(graph_grant, TheLargestGrantListsItsLayersAndGrids);
     RUN_TEST_CASE(graph_grant, OutOfRangeLimitsFailTheLaunch);
+    RUN_TEST_CASE(graph_grant, MoreSizesThanTheMostLayersFailTheLaunch);
     RUN_TEST_CASE(graph_grant, EachLayerTakesTheListSizeTheGrantGivesIt);
     RUN_TEST_CASE(graph_grant, ScreenNameRules);
     RUN_TEST_CASE(graph_grant, OnlyRgb565ScreensAreGranted);
