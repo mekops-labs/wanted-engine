@@ -148,7 +148,7 @@ static void updateLayer(graph_t *g, graph_layer_t *l, const graph_res_t *res,
     l->paint = p;
     /* The bins give the layer's rows too, so the list is walked once. */
     l->nBins = visible ? GraphRasterBin(&p, res, l->live, l->liveLen, l->bins,
-                                        (g->cfg.listBytes / 16) + 1)
+                                        (l->cap / 16) + 1)
                        : 0;
     l->binned = true;
     l->visible = l->nBins > 0;
@@ -265,7 +265,7 @@ int GraphFrameRender(graph_t *g, const graph_sink_t *sink) {
                 continue;
             if (!l->binned) {
                 l->nBins = GraphRasterBin(&l->paint, &res, l->live, l->liveLen,
-                                          l->bins, (g->cfg.listBytes / 16) + 1);
+                                          l->bins, (l->cap / 16) + 1);
                 l->binned = true;
             }
             GraphRasterBinned(&s, &l->paint, &res, l->live, l->bins, l->nBins);

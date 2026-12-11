@@ -219,6 +219,12 @@ TEST(graph_grant, MalformedGrantsFailTheLaunch) {
     EXPECT_REJECTED("screens=,layers=1,list=64");
     EXPECT_REJECTED("screens=main,layers=x,list=64");
     EXPECT_REJECTED("screens=main,layers=-1,list=64");
+    EXPECT_REJECTED("screens=main,layers=1,list=64,list=64");
+    EXPECT_REJECTED("screens=main,layers=2,list=64/");
+    EXPECT_REJECTED("screens=main,layers=2,list=/64");
+    EXPECT_REJECTED("screens=main,layers=2,list=64//64");
+    EXPECT_REJECTED("screens=main,layers=2,list=64/64/64");
+    EXPECT_REJECTED("screens=main,layers=3,list=64/64");
 }
 
 TEST(graph_grant, OutOfRangeLimitsFailTheLaunch) {
@@ -231,6 +237,27 @@ TEST(graph_grant, OutOfRangeLimitsFailTheLaunch) {
     EXPECT_REJECTED("screens=main,layers=1,list=64,images=1");
     EXPECT_REJECTED("screens=main,layers=1,list=64,grids=1");
     EXPECT_REJECTED("screens=main,layers=1,list=64,images=1,image_bytes=0");
+    EXPECT_REJECTED("screens=main,layers=2,list=64/63");
+    EXPECT_REJECTED("screens=main,layers=2,list=65537/64");
+}
+
+TEST(graph_grant, EachLayerTakesTheListSizeTheGrantGivesIt) {
+    uint8_t buf[128];
+    graph_bld_t b;
+    GraphBldBegin(&b, buf, sizeof(buf), 0, 2, 1);
+    for (int i = 0; i < 4; i++)
+        GraphBldRect(&b, RED, 0, GRAPH_BLD_Q(i), GRAPH_BLD_Q(i), GRAPH_BLD_Q(4),
+                     GRAPH_BLD_Q(4));
+    long n = GraphBldEnd(&b);
+    TEST_ASSERT_GREATER_THAN(64, n);
+    TEST_ASSERT_LESS_OR_EQUAL(128, n);
+    TEST_ASSERT_TRUE(attachGraph(&gp, "screens=main,layers=2,list=64/128"));
+    TEST_ASSERT_EQUAL_INT(
+        -ENOSPC,
+        writeBytes(&gp, "/dev/graph/main/layers/0/list", buf, (size_t)n));
+    TEST_ASSERT_EQUAL_INT(
+        (int)n,
+        writeBytes(&gp, "/dev/graph/main/layers/1/list", buf, (size_t)n));
 }
 
 TEST(graph_grant, ScreenNameRules) {
@@ -897,6 +924,7 @@ TEST_GROUP_RUNNER(graph_grant) {
     RUN_TEST_CASE(graph_grant, MalformedGrantsFailTheLaunch);
     RUN_TEST_CASE(graph_grant, TheLargestGrantListsItsLayersAndGrids);
     RUN_TEST_CASE(graph_grant, OutOfRangeLimitsFailTheLaunch);
+    RUN_TEST_CASE(graph_grant, EachLayerTakesTheListSizeTheGrantGivesIt);
     RUN_TEST_CASE(graph_grant, ScreenNameRules);
     RUN_TEST_CASE(graph_grant, OnlyRgb565ScreensAreGranted);
     RUN_TEST_CASE(graph_grant, ASecondOwnerFailsItsLaunch);

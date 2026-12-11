@@ -32,6 +32,7 @@ typedef struct graph_layer_t {
     graph_rect_t stagedClip;
     graph_rect_t sigClip; /* what the last frame drew */
     float sigM[6];
+    uint32_t cap; /* bytes in live and staged */
     uint32_t liveLen;
     uint32_t stagedLen;
     uint32_t gen; /* counts live list swaps */

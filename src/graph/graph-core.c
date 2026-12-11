@@ -34,6 +34,7 @@ graph_t *GraphNew(const graph_cfg_t *cfg) {
     if (g == NULL)
         return NULL;
     g->cfg = *cfg;
+    g->cfg.layerBytes = NULL;
     g->layers = zalloc(sizeof(graph_layer_t) * cfg->layers);
     g->images = zalloc(sizeof(graph_image_t) * cfg->images);
     g->imageViews = zalloc(sizeof(graph_img_t) * cfg->images);
@@ -65,9 +66,10 @@ graph_t *GraphNew(const graph_cfg_t *cfg) {
     }
     for (unsigned i = 0; ok && i < cfg->layers; i++) {
         graph_layer_t *l = &g->layers[i];
-        l->live = WantedMalloc(cfg->listBytes);
-        l->staged = WantedMalloc(cfg->listBytes);
-        l->bins = WantedMalloc(sizeof(graph_bin_t) * (cfg->listBytes / 16 + 1));
+        l->cap = cfg->layerBytes != NULL ? cfg->layerBytes[i] : cfg->listBytes;
+        l->live = WantedMalloc(l->cap);
+        l->staged = WantedMalloc(l->cap);
+        l->bins = WantedMalloc(sizeof(graph_bin_t) * (l->cap / 16 + 1));
         ok = l->live != NULL && l->staged != NULL && l->bins != NULL;
         GraphXfDefault(&l->liveXf);
         GraphXfDefault(&l->stagedXf);
@@ -184,7 +186,7 @@ static size_t putLine(char *out, size_t cap, const char *line) {
 int GraphLayerList(graph_t *g, unsigned layer, const uint8_t *data,
                    size_t len) {
     graph_layer_t *l = &g->layers[layer];
-    graph_list_limits_t lim = {g->cfg.listBytes, g->cfg.images, g->cfg.grids};
+    graph_list_limits_t lim = {l->cap, g->cfg.images, g->cfg.grids};
     int rc = GraphListValidate(data, len, &lim);
     if (rc < 0)
         return rc;
