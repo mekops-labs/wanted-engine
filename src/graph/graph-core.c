@@ -35,6 +35,8 @@ graph_t *GraphNew(const graph_cfg_t *cfg) {
         return NULL;
     g->cfg = *cfg;
     g->cfg.layerBytes = NULL;
+    if (cfg->layerBytes != NULL)
+        g->cfg.listBytes = 0; /* only each layer's cap holds its size */
     g->layers = zalloc(sizeof(graph_layer_t) * cfg->layers);
     g->images = zalloc(sizeof(graph_image_t) * cfg->images);
     g->imageViews = zalloc(sizeof(graph_img_t) * cfg->images);

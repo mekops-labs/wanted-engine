@@ -18,7 +18,7 @@ typedef struct graph_cfg_t {
     uint8_t layers;
     uint8_t images;
     uint8_t grids;
-    uint32_t listBytes; /* each layer's list, unless layerBytes is set */
+    uint32_t listBytes; /* each layer's list; 0 after GraphNew if layerBytes */
     uint32_t imageBytes;
     uint32_t gridCells;
     uint8_t stripRows;
