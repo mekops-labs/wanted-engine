@@ -758,7 +758,7 @@ static void onReleased(void *arg) {
 }
 
 static graph_claim_t claimOf(const char *screen) {
-    graph_claim_t c = {screen, 2, 1024, 1, 1024, 1, 40, onReleased, NULL};
+    graph_claim_t c = {screen, 2, 1024, 1, 1024, 1, 40, onReleased, NULL, NULL};
     return c;
 }
 
@@ -795,6 +795,32 @@ TEST(graph_native, ClaimErrors) {
     c.listBytes = 8;
     TEST_ASSERT_NULL(GraphClaim(&c, &err));
     TEST_ASSERT_EQUAL_INT(-EINVAL, err);
+    static const uint32_t tooSmall[] = {1024, 8};
+    c = claimOf("main");
+    c.layerBytes = tooSmall;
+    TEST_ASSERT_NULL(GraphClaim(&c, &err));
+    TEST_ASSERT_EQUAL_INT(-EINVAL, err);
+}
+
+TEST(graph_native, EachLayerTakesTheListSizeTheClaimGivesIt) {
+    static const uint32_t sizes[] = {64, 128};
+    uint8_t buf[128];
+    graph_bld_t b;
+    int err = 0;
+    GraphBldBegin(&b, buf, sizeof(buf), 0, 2, 1);
+    for (int i = 0; i < 4; i++)
+        GraphBldRect(&b, RED, 0, GRAPH_BLD_Q(i), GRAPH_BLD_Q(i), GRAPH_BLD_Q(4),
+                     GRAPH_BLD_Q(4));
+    long n = GraphBldEnd(&b);
+    TEST_ASSERT_GREATER_THAN(64, n);
+    TEST_ASSERT_LESS_OR_EQUAL(128, n);
+    graph_claim_t c = claimOf("main");
+    c.layerBytes = sizes;
+    graph_client_t *cl = GraphClaim(&c, &err);
+    TEST_ASSERT_NOT_NULL(cl);
+    TEST_ASSERT_EQUAL_INT(-ENOSPC, GraphClientList(cl, 0, buf, (size_t)n));
+    TEST_ASSERT_EQUAL_INT(0, GraphClientList(cl, 1, buf, (size_t)n));
+    GraphRelease(cl);
 }
 
 TEST(graph_native, ADrawsThroughTheSameNodesAsAGrant) {
@@ -965,6 +991,7 @@ TEST_GROUP_RUNNER(graph_sink) {
 
 TEST_GROUP_RUNNER(graph_native) {
     RUN_TEST_CASE(graph_native, ClaimErrors);
+    RUN_TEST_CASE(graph_native, EachLayerTakesTheListSizeTheClaimGivesIt);
     RUN_TEST_CASE(graph_native, ADrawsThroughTheSameNodesAsAGrant);
     RUN_TEST_CASE(graph_native, AGrantTakesTheScreenOverAndTheClientIsNotified);
     RUN_TEST_CASE(graph_native, AnFbWriterTakesTheScreenOverToo);

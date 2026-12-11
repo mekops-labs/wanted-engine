@@ -456,9 +456,9 @@ static void clientRelease(graph_inst_t *in) {
 graph_client_t *GraphClaim(const graph_claim_t *claim, int *err) {
     int dummy;
     int *e = err != NULL ? err : &dummy;
-    inst_cfg_t c = {claim->screen, claim->layers,   claim->listBytes,
-                    NULL,          claim->images,   claim->imageBytes,
-                    claim->grids,  claim->gridCells};
+    inst_cfg_t c = {claim->screen,     claim->layers,   claim->listBytes,
+                    claim->layerBytes, claim->images,   claim->imageBytes,
+                    claim->grids,      claim->gridCells};
     graph_inst_t *in = NULL;
 
     *e = newInst(&c, &in);

@@ -55,6 +55,8 @@ typedef struct graph_claim_t {
      * The client then holds nothing but memory; GraphRelease frees it. */
     void (*Released)(void *arg);
     void *arg;
+    /* NULL, or `layers` list sizes, one per layer, in place of listBytes. */
+    const uint32_t *layerBytes;
 } graph_claim_t;
 
 /* Claim a free screen and start drawing it. NULL with `*err` set: -ENOENT,

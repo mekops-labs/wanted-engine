@@ -646,9 +646,10 @@ the sink. Version 1 renders `rgb565` screens only.
 
 **Native clients.** Engine or board code can own a free screen through
 `GraphClaim` and draw with the same lists, transforms and limits through the
-`GraphClient*` calls. A `graph` or `fb` writer grant on that screen takes it
-over: the client's release callback runs, its later calls return `-ENODEV`, and
-the grant starts from an empty screen.
+`GraphClient*` calls. A claim sizes the lists as `list=` does: `listBytes` for
+every layer, or `layerBytes`, one size per layer. A `graph` or `fb` writer
+grant on that screen takes it over: the client's release callback runs, its
+later calls return `-ENODEV`, and the grant starts from an empty screen.
 `FbScreenOwner` reports a screen's owner, `FB_OWNER_NONE` when it is free; a
 claim that follows can still lose to a grant that starts in between.
 
