@@ -574,11 +574,12 @@ commit on screen, or an empty screen.
 
 **Display list.** One write replaces a layer's whole staged list. The engine
 checks it during the write: `-EINVAL` for a malformed list, `-ENOSPC` for one
-longer than that layer's `list=` size, and in both cases the staged list is unchanged. A list is
-an 8-byte header (`G`, `L`, version 1, flags with bit 0 for anti-aliasing, a
-u16 record count, two zero bytes) and records, all little-endian. A record
-starts with opcode, a zero byte, and its length in bytes, a multiple of 4.
-Coordinates are signed 32-bit values in 1/16 pixel; colours are RGB565.
+longer than that layer's `list=` size, and in both cases the staged list is
+unchanged. A list is an 8-byte header (`G`, `L`, version 1, flags with bit 0
+for anti-aliasing, a u16 record count, two zero bytes) and records, all
+little-endian. A record starts with opcode, a zero byte, and its length in
+bytes, a multiple of 4. Coordinates are signed 32-bit values in 1/16 pixel;
+colours are RGB565.
 
 | Opcode | Primitive |
 |---|---|
