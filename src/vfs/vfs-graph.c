@@ -965,8 +965,11 @@ vfs_driver_t *VfsGraphInit(const wapp_t *wapp, const char *options) {
                     g.list[0],         g.lists > 1 ? g.list : NULL,
                     (uint8_t)g.images, g.imageBytes,
                     (uint8_t)g.grids,  g.gridCells};
-    if (newInst(&c, &in) < 0)
+    int rc = newInst(&c, &in);
+    if (rc < 0) {
+        DEBUG_TRACE("graph grant on %s failed: %d", g.screen, rc);
         return NULL;
+    }
 
     vfs_driver_t *driver = WantedMalloc(sizeof(*driver));
     struct vfs_driver_ctx_t *ctx = WantedMalloc(sizeof(*ctx));
