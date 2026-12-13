@@ -19,6 +19,11 @@ Unreleased
   onto itself, and no longer traps the wapp on its stack.
 - A `graph` grant that fails to install traces the reason.
 
+### Changed
+
+- The bundled Sheriff is v0.19.5. A failed wapp is retried after 5, 10 and
+  20 s, then once per sync interval.
+
 0.39.2 (2026-12-08)
 -------------------
 
