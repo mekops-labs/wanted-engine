@@ -294,7 +294,8 @@ int wsh_write(char **args)
 int wsh_cp(char **args)
 {
     int src, dest;
-    unsigned char buf[4096];
+    /* Static: the linked stack is 4 KiB, and this buffer would overflow it. */
+    static unsigned char buf[4096];
     ssize_t cnt;
 
     if (args[1] == NULL || args[2] == NULL) {
@@ -309,29 +310,52 @@ int wsh_cp(char **args)
         return 1;
     }
 
-    dest = open(args[2], O_CREAT | O_WRONLY, 00777);
-    if (dest < 0) {
-        fputs("cp: ", stderr);
-        perror(args[2]);
+    struct stat st_src, st_dst;
+    if (strcmp(args[1], args[2]) == 0 ||
+        (stat(args[2], &st_dst) == 0 && fstat(src, &st_src) == 0 &&
+         st_src.st_dev == st_dst.st_dev && st_src.st_ino == st_dst.st_ino &&
+         st_src.st_ino != 0)) {
+        fputs("cp: source and dest are the same file\n", stderr);
+        close(src);
         return 1;
     }
 
-    while((cnt = read(src, buf, 4096))) {
+    dest = open(args[2], O_CREAT | O_WRONLY | O_TRUNC, 00777);
+    if (dest < 0) {
+        fputs("cp: ", stderr);
+        perror(args[2]);
+        close(src);
+        return 1;
+    }
+
+    while ((cnt = read(src, buf, sizeof(buf))) != 0) {
         if (cnt < 0) {
             fputs("cp: ", stderr);
             perror(args[1]);
             break;
         }
-        cnt = write(dest, buf, cnt);
-
-        if (cnt < 0) {
-            fputs("cp: ", stderr);
-            perror(args[2]);
-            break;
+        ssize_t done = 0;
+        while (done < cnt) {
+            ssize_t w = write(dest, buf + done, (size_t)(cnt - done));
+            if (w < 0) {
+                fputs("cp: ", stderr);
+                perror(args[2]);
+                break;
+            }
+            if (w == 0) {
+                fputs("cp: short write\n", stderr);
+                break;
+            }
+            done += w;
         }
+        if (done < cnt)
+            break;
     }
 
-    close(dest);
+    if (close(dest) < 0) {
+        fputs("cp: ", stderr);
+        perror(args[2]);
+    }
     close(src);
 
     return 1;
