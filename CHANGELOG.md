@@ -1,6 +1,24 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Added
+
+- A `graph` grant's `list=` takes one size per layer, separated by `/`, and a
+  native claim takes them as `layerBytes`.
+
+### Fixed
+
+- `/dev/ed25519` buffers the message to its size, from 1 KiB up to 64 KiB, so
+  an open no longer needs a free 64 KiB block. A write it cannot buffer fails
+  with `-ENOMEM`.
+- `/dev/ed25519` checks the message length before it takes header bytes.
+- The `wsh` `cp` command replaces the destination file, refuses to copy a file
+  onto itself, and no longer traps the wapp on its stack.
+- A `graph` grant that fails to install traces the reason.
+
 0.39.2 (2026-12-08)
 -------------------
 
