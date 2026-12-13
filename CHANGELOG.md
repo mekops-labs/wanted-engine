@@ -1,6 +1,19 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Fixed
+
+- The `make` wrapper runs its containers as the calling user under every
+  podman version.
+
+### Changed
+
+- `make build` builds an ESP-IDF board in the published
+  `registry.gitlab.com/mekops/wanted/wanted-engine/esp-idf` image.
+
 0.39.3 (2026-12-13)
 -------------------
 

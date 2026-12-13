@@ -9,13 +9,13 @@ Just run it without parameters. Your `$PWD` needs to be set in the root director
 
 ## Building the image for multiple platforms
 
-Both toolchain images (this one and `wapp-sdk`, below) are built and pushed with
+The toolchain images (this one, `wapp-sdk` and `esp-idf`, below) are built and pushed with
 `docker/publish-images.sh`, which builds a real **manifest list**, verifies each
 platform leg actually runs, and pushes only if given an authfile:
 
 ```sh
-docker/publish-images.sh                        # build + verify both, no push
-docker/publish-images.sh -a ~/auth.json          # ... and push both
+docker/publish-images.sh                        # build + verify all three, no push
+docker/publish-images.sh -a ~/auth.json          # ... and push all three
 docker/publish-images.sh -a ~/auth.json build    # just this image
 ```
 
@@ -147,25 +147,31 @@ toolchains and sources `export.sh` from its own entrypoint; this image only
 adds `just`, so it builds through the same `just build` entry point as every
 other target.
 
-Build:
+Built and pushed the same way as the main image, as
+`registry.gitlab.com/mekops/wanted/wanted-engine/esp-idf`, via
+`docker/publish-images.sh -a <authfile> esp-idf` (see above). `make build`
+pulls it for an ESP-IDF board; `ESP_IDF_IMAGE=...` overrides it. Bump the
+`LABEL version=` when changing the image.
 
-```sh
-podman build -f docker/Containerfile.esp-idf -t wanted-esp-idf docker/
-```
-
-Cross-build (no hardware needed) — run `just` as the container *command*, not
-via `--entrypoint`, so the base entrypoint sources `export.sh` and `idf.py`
-lands on `PATH`:
-
-```sh
-podman run --rm --userns=keep-id -v "$PWD:/src" -w /src wanted-esp-idf just build
-```
+`make build` runs `just` as the container *command*, not via `--entrypoint`, so
+the base entrypoint sources `export.sh` and `idf.py` lands on `PATH`.
 
 Which chip is built is the engine's configuration: `make esp32` builds the
 classic part, `make` with `target esp-idf` + `WANTED_TARGET_ESP_IDF_CHIP=esp32s3`
 the S3. Flashing/monitoring runs on the **host** (host `esptool` talks to the
 serial device directly), so no `--device` or serial-group plumbing is needed
 inside the container.
+
+### Changelog
+
+#### 0.3.0
+
+- publish as a multi-arch manifest (`amd64` + `arm64`), with `just` pinned by
+  version and per-arch SHA-256
+
+#### 0.2.0
+
+- add `just`
 
 ## RP2350 cross-build + debug image (`Containerfile.rp2350`)
 

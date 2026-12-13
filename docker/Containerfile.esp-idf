@@ -20,7 +20,8 @@
 # already gives for the other images. No gosu UID-remap entrypoint is layered on;
 # the base's env-sourcing entrypoint is preserved.
 #
-# Build:  podman build -f docker/Containerfile.esp-idf -t wanted-esp-idf docker/
+# Published as registry.gitlab.com/mekops/wanted/wanted-engine/esp-idf by
+# docker/publish-images.sh, which `make build` pulls for ESP-IDF boards.
 #
 # Firmware is built in-container (idf.py build); flashing/monitoring is done from
 # the host (host esptool talks to /dev/ttyACM0 directly), so no --device or
@@ -37,13 +38,26 @@ FROM docker.io/espressif/idf:release-v5.3
 #
 # Run it as the container *command*, not via --entrypoint: the base entrypoint
 # sources $IDF_PATH/export.sh, and bypassing it leaves idf.py off PATH.
-#   podman run --rm --userns=keep-id -v "$PWD:/src" -w /src wanted-esp-idf just build
-RUN curl -fsSL https://github.com/casey/just/releases/download/1.36.0/just-1.36.0-x86_64-unknown-linux-musl.tar.gz \
-    | tar -xz -C /usr/local/bin just
+ARG JUST_VERSION=1.36.0
+ARG JUST_SHA256_AMD64=bc7c9f377944f8de9cd0418b11d2955adebfa25a488c0b5e3dd2d2c0e9d732da
+ARG JUST_SHA256_ARM64=bb3886b15e2cbcb9c0eb19956297d36de4eaef45b89d3f5fa5d1fc4ed3b5b51d
+ARG TARGETARCH
+RUN set -eux; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in \
+      amd64) jarch=x86_64;  sha=$JUST_SHA256_AMD64 ;; \
+      arm64) jarch=aarch64; sha=$JUST_SHA256_ARM64 ;; \
+      *) echo "no just build for arch=$arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/just.tar.gz \
+      "https://github.com/casey/just/releases/download/${JUST_VERSION}/just-${JUST_VERSION}-${jarch}-unknown-linux-musl.tar.gz"; \
+    echo "${sha}  /tmp/just.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/just.tar.gz -C /usr/local/bin just; \
+    rm /tmp/just.tar.gz
 
 LABEL maintainer="mek.xgt@gmail.com"
 LABEL org.opencontainers.image.title="wanted-engine-esp-idf-build"
 LABEL org.opencontainers.image.description="ESP-IDF (ESP32-S3) build toolchain for the WANTED engine."
-LABEL version="0.2.0"
+LABEL version="0.3.0"
 
 WORKDIR /src

@@ -13,7 +13,9 @@
 #   make build BUILD_DIR=build-dbg DEFCONFIG=tiny
 #   make build BOARD_DIR=../my-board DEFCONFIG=my_board
 
-RUNNER_CMD ?= podman run --userns=keep-id
+# --user: podman 4 runs a keep-id container as the image's USER otherwise,
+# and that user cannot write the mounts.
+RUNNER_CMD ?= podman run --userns=keep-id --user $(shell id -u):$(shell id -g)
 IMAGE     ?= registry.gitlab.com/mekops/wanted/wanted-engine/build
 WAPP_SDK_IMG ?= registry.gitlab.com/mekops/wanted/wanted-engine/wapp-sdk
 BUILD_DIR ?= build
@@ -165,7 +167,7 @@ wapp-shell: ## open an interactive shell in the wapp-sdk container
 # ESP32 (classic, ESP-IDF) uses a distinct ESP-IDF toolchain image; ESP32_PORT/
 # BAUD are shared with rp2350's sibling vars in spirit but named for esptool's
 # -p/-b flags directly.
-ESP_IDF_IMAGE ?= localhost/wanted-esp-idf
+ESP_IDF_IMAGE ?= registry.gitlab.com/mekops/wanted/wanted-engine/esp-idf
 ESP32_PORT    ?= /dev/ttyUSB0
 ESP32_BAUD    ?= 460800
 # Unlike $(JUST)'s xtensa-NuttX image, this base image's own entrypoint

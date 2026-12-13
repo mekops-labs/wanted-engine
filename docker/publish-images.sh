@@ -28,8 +28,9 @@
 #                             beside the .bin, else build/.config.
 #
 #   docker/publish-images.sh                          # build + verify, no push
-#   docker/publish-images.sh -a ~/auth.json           # ... and push both
+#   docker/publish-images.sh -a ~/auth.json           # ... and push all three
 #   docker/publish-images.sh -a ~/auth.json wapp-sdk  # just the wapp SDK image
+#   docker/publish-images.sh -a ~/auth.json esp-idf   # just the ESP-IDF image
 #   docker/publish-images.sh -a ~/auth.json openwrt-sdk-aarch64  # amd64 only
 #   docker/publish-images.sh -a ~/auth.json -b rp2350 -i wanted.bin firmware
 #   docker/publish-images.sh -b rp2350 -i wanted.bin -c nowifi firmware
@@ -44,7 +45,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CONTEXT=$ROOT/docker
 
 usage() {
-    echo "usage: docker/publish-images.sh [-a AUTHFILE] [-p] [-k] [-b BOARD -i BIN [-C CONFIG]] [build|wapp-sdk|openwrt-sdk-aarch64|firmware ...]" >&2
+    echo "usage: docker/publish-images.sh [-a AUTHFILE] [-p] [-k] [-b BOARD -i BIN [-C CONFIG]] [build|wapp-sdk|esp-idf|openwrt-sdk-aarch64|firmware ...]" >&2
     exit 2
 }
 
@@ -75,7 +76,7 @@ set -- "${args[@]}"
 
 images=("$@")
 if [ ${#images[@]} -eq 0 ]; then
-    images=(build wapp-sdk)
+    images=(build wapp-sdk esp-idf)
 fi
 
 if [ -n "$authfile" ] && [ ! -f "$authfile" ]; then
@@ -117,8 +118,9 @@ containerfile_for() {
     case $1 in
         build)    echo "docker/Dockerfile" ;;
         wapp-sdk) echo "docker/Containerfile.wapp-sdk" ;;
+        esp-idf)  echo "docker/Containerfile.esp-idf" ;;
         openwrt-sdk-aarch64) echo "docker/Containerfile.openwrt-sdk-aarch64" ;;
-        *)        echo "FAIL: unknown image '$1' (want: build, wapp-sdk, openwrt-sdk-aarch64, firmware)" >&2; return 1 ;;
+        *)        echo "FAIL: unknown image '$1' (want: build, wapp-sdk, esp-idf, openwrt-sdk-aarch64, firmware)" >&2; return 1 ;;
     esac
 }
 
