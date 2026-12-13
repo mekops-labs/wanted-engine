@@ -19,6 +19,8 @@ static const char id[] = {'E', 'd', '2', '5'};
 /* Longest message a single verification accepts. The message is buffered in
  * engine memory until the verdict read, so this bounds the per-stream cost. */
 #define ED25519_MAX_MSG_LEN ((size_t)64 * 1024)
+/* First message buffer; it doubles as the message grows, up to the cap. */
+#define ED25519_MIN_MSG_CAP ((size_t)1024)
 
 #define ED25519_HDR_LEN (PLATFORM_ED25519_KEY_LEN + PLATFORM_ED25519_SIG_LEN)
 
@@ -32,6 +34,7 @@ struct vfs_driver_ctx_t {
     bool sealed; /* verdict computed; stream accepts no more writes */
     uint8_t hdr[ED25519_HDR_LEN];
     uint8_t *msg;
+    size_t msg_cap;
     size_t written; /* total bytes accepted, header included */
     char verdict[ED25519_VERDICT_MAX];
     size_t verdict_len;
@@ -104,9 +107,6 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
         return -EBUSY;
 
     reset(d);
-    d->msg = WantedMalloc(ED25519_MAX_MSG_LEN);
-    if (d->msg == NULL)
-        return -ENOMEM;
     d->in_use = true;
     return 0;
 }
@@ -130,6 +130,28 @@ static int _Stat(vfs_driver_ctx_t d, int fd, vfs_stat_t *stat) {
     stat->dev = *(const uint32_t *)(id);
     stat->filetype = VFS_FILETYPE_CHARACTER_DEVICE;
     stat->size = (uint32_t)d->verdict_len;
+    return 0;
+}
+
+/* Make room for `need` message bytes; the old contents are kept. */
+static int grow(vfs_driver_ctx_t d, size_t need) {
+    if (need <= d->msg_cap)
+        return 0;
+    size_t cap =
+        d->msg_cap < ED25519_MIN_MSG_CAP ? ED25519_MIN_MSG_CAP : d->msg_cap;
+    while (cap < need)
+        cap *= 2;
+    if (cap > ED25519_MAX_MSG_LEN)
+        cap = ED25519_MAX_MSG_LEN;
+    uint8_t *msg = WantedMalloc(cap);
+    if (msg == NULL)
+        return -ENOMEM;
+    if (d->msg != NULL) {
+        memcpy(msg, d->msg, d->written - ED25519_HDR_LEN);
+        WantedFree(d->msg);
+    }
+    d->msg = msg;
+    d->msg_cap = cap;
     return 0;
 }
 
@@ -160,6 +182,9 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
         size_t msg_len = d->written - ED25519_HDR_LEN;
         if (left > ED25519_MAX_MSG_LEN - msg_len)
             return -EFBIG;
+        int r = grow(d, msg_len + left);
+        if (r != 0)
+            return r;
         memcpy(d->msg + msg_len, in, left);
         d->written += left;
     }

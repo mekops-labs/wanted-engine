@@ -266,7 +266,10 @@ the signature, and everything after is the message (streamed in any chunking,
 up to 64 KiB). `read` returns the verdict as a text token — `ok` when the
 signature verifies, `fail` when it does not — and seals the stream. Reading
 before the 96-byte key+signature header is complete fails with `-EINVAL`; one
-verification is in flight at a time per wapp (second open: `-EBUSY`).
+verification is in flight at a time per wapp (second open: `-EBUSY`). The
+engine buffers the message in memory sized to it, from 1 KiB, doubling as it
+grows; a write it cannot buffer fails with `-ENOMEM`, and one past 64 KiB with
+`-EFBIG`.
 
 The engine holds no keys: the wapp supplies the public key it trusts, so key
 custody stays with the caller and the engine only runs the curve arithmetic —
