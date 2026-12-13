@@ -97,6 +97,13 @@ static const char *resolveConsole(const char *name, const char *fallback) {
 /* Orders WantedWappTerminate against the worker freeing what it touches. */
 static platform_mutex_t *wappTeardownLock;
 
+/* Called from WantedStart and WantedWappRun, so a direct caller (a test) of
+ * WantedWappRun gets the lock too. */
+static void ensureTeardownLock(void) {
+    if (wappTeardownLock == NULL)
+        wappTeardownLock = PlatformMutexNew();
+}
+
 static void setEnding(wapp_data_t *ctx, bool ending) {
     PlatformMutexLock(wappTeardownLock);
     ctx->ending = ending;
@@ -641,6 +648,7 @@ int WantedWappRun(wapp_data_t *ctx) {
     /* exit_code is authoritative only on a clean exit; default to the sentinel
      * so a trap, or a launch that fails first, stays distinguishable. A pipe
      * console with `eof=ok` reads it when the wapp's VFS goes. */
+    ensureTeardownLock();
     ctx->exit_code = WAPP_EXIT_CODE_NONE;
     resetRunState(ctx);
 
@@ -1507,8 +1515,7 @@ int WantedStart(const char *cfg, size_t cfgLen) {
     LogStoreUptimeInit();
     LogStorePersistInit(LogStore());
     RegistryInit();
-    if (wappTeardownLock == NULL)
-        wappTeardownLock = PlatformMutexNew();
+    ensureTeardownLock();
     PlatformThreadCaptureBase();
     WappBurstInit();
 

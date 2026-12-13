@@ -18,6 +18,8 @@ Unreleased
 - The `wsh` `cp` command replaces the destination file, refuses to copy a file
   onto itself, and no longer traps the wapp on its stack.
 - A `graph` grant that fails to install traces the reason.
+- `WantedWappTerminate()` no longer races the teardown when `WantedWappRun()`
+  runs without `WantedStart()`.
 
 ### Changed
 
