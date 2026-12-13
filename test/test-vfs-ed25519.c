@@ -79,6 +79,24 @@ TEST(vfs_ed25519, MessageOverCapRejected) {
     TEST_ASSERT_EQUAL(0, TRY_DRV(drv, Close, fd));
 }
 
+TEST(vfs_ed25519, MessageGrowsToCap) {
+    static uint8_t buf[HDR_LEN + 1000];
+    size_t fed = 0;
+
+    int fd = TRY_DRV(drv, Open, "", 0);
+    TEST_ASSERT_EQUAL((int)sizeof(buf),
+                      TRY_DRV(drv, Write, fd, buf, sizeof(buf)));
+    fed += 1000;
+    while (fed + 999 <= 64 * 1024) {
+        TEST_ASSERT_EQUAL(999, TRY_DRV(drv, Write, fd, buf, 999));
+        fed += 999;
+    }
+    size_t rest = 64 * 1024 - fed;
+    TEST_ASSERT_EQUAL((int)rest, TRY_DRV(drv, Write, fd, buf, rest));
+    TEST_ASSERT_EQUAL(-EFBIG, TRY_DRV(drv, Write, fd, buf, 1));
+    TEST_ASSERT_EQUAL(0, TRY_DRV(drv, Close, fd));
+}
+
 TEST(vfs_ed25519, SubPathRejected) {
     TEST_ASSERT_EQUAL(-ENOENT, TRY_DRV(drv, Open, "sub", 0));
 }
@@ -90,11 +108,36 @@ TEST(vfs_ed25519, OpsWithoutOpenRejected) {
     TEST_ASSERT_EQUAL(-EBADF, TRY_DRV(drv, Close, 0));
 }
 
+TEST(vfs_ed25519, EmptyMessageReachesBackend) {
+    uint8_t hdr[HDR_LEN] = {0};
+    char verdict[8];
+
+    int fd = TRY_DRV(drv, Open, "", 0);
+    TEST_ASSERT_EQUAL(HDR_LEN, TRY_DRV(drv, Write, fd, hdr, HDR_LEN));
+    TEST_ASSERT_EQUAL(-ENOSYS,
+                      TRY_DRV(drv, Read, fd, verdict, sizeof(verdict)));
+    TEST_ASSERT_EQUAL(0, TRY_DRV(drv, Close, fd));
+}
+
+TEST(vfs_ed25519, OversizedSpanningWriteLeavesStateUntouched) {
+    static uint8_t big[HDR_LEN + 64 * 1024 + 1];
+    char verdict[8];
+
+    int fd = TRY_DRV(drv, Open, "", 0);
+    TEST_ASSERT_EQUAL(-EFBIG, TRY_DRV(drv, Write, fd, big, sizeof(big)));
+    TEST_ASSERT_EQUAL(-EINVAL,
+                      TRY_DRV(drv, Read, fd, verdict, sizeof(verdict)));
+    TEST_ASSERT_EQUAL(0, TRY_DRV(drv, Close, fd));
+}
+
 TEST_GROUP_RUNNER(vfs_ed25519) {
     RUN_TEST_CASE(vfs_ed25519, ReadBeforeFullHeaderRejected);
     RUN_TEST_CASE(vfs_ed25519, BackendErrorPropagates);
     RUN_TEST_CASE(vfs_ed25519, SingleStreamPerMount);
     RUN_TEST_CASE(vfs_ed25519, MessageOverCapRejected);
+    RUN_TEST_CASE(vfs_ed25519, MessageGrowsToCap);
     RUN_TEST_CASE(vfs_ed25519, SubPathRejected);
     RUN_TEST_CASE(vfs_ed25519, OpsWithoutOpenRejected);
+    RUN_TEST_CASE(vfs_ed25519, EmptyMessageReachesBackend);
+    RUN_TEST_CASE(vfs_ed25519, OversizedSpanningWriteLeavesStateUntouched);
 }
