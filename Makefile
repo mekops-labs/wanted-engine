@@ -167,7 +167,7 @@ wapp-shell: ## open an interactive shell in the wapp-sdk container
 # ESP32 (classic, ESP-IDF) uses a distinct ESP-IDF toolchain image; ESP32_PORT/
 # BAUD are shared with rp2350's sibling vars in spirit but named for esptool's
 # -p/-b flags directly.
-ESP_IDF_IMAGE ?= localhost/wanted-esp-idf
+ESP_IDF_IMAGE ?= registry.gitlab.com/mekops/wanted/wanted-engine/esp-idf
 ESP32_PORT    ?= /dev/ttyUSB0
 ESP32_BAUD    ?= 460800
 # Unlike $(JUST)'s xtensa-NuttX image, this base image's own entrypoint
