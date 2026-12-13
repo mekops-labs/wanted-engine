@@ -807,7 +807,14 @@ TEST(graph_native, ClaimErrors) {
     TEST_ASSERT_EQUAL_INT(-EINVAL, err);
     static const uint32_t tooSmall[] = {1024, 8};
     c = claimOf("main");
+    c.listBytes = 0;
     c.layerBytes = tooSmall;
+    TEST_ASSERT_NULL(GraphClaim(&c, &err));
+    TEST_ASSERT_EQUAL_INT(-EINVAL, err);
+    static const uint32_t tooBig[] = {1024, 65537};
+    c = claimOf("main");
+    c.listBytes = 0;
+    c.layerBytes = tooBig;
     TEST_ASSERT_NULL(GraphClaim(&c, &err));
     TEST_ASSERT_EQUAL_INT(-EINVAL, err);
 }
@@ -825,6 +832,7 @@ TEST(graph_native, EachLayerTakesTheListSizeTheClaimGivesIt) {
     TEST_ASSERT_GREATER_THAN(64, n);
     TEST_ASSERT_LESS_OR_EQUAL(128, n);
     graph_claim_t c = claimOf("main");
+    c.listBytes = 0;
     c.layerBytes = sizes;
     graph_client_t *cl = GraphClaim(&c, &err);
     TEST_ASSERT_NOT_NULL(cl);

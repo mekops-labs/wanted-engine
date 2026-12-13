@@ -309,13 +309,16 @@ typedef struct inst_cfg_t {
 static int checkCfg(const inst_cfg_t *c) {
     if (c->layers < 1 || c->layers > CONFIG_WANTED_GRAPH_MAX_LAYERS ||
         c->images > CONFIG_WANTED_GRAPH_MAX_IMAGES ||
-        c->grids > CONFIG_WANTED_GRAPH_MAX_GRIDS || c->listBytes < LIST_MIN ||
-        c->listBytes > LIST_MAX || c->imageBytes > POOL_MAX ||
+        c->grids > CONFIG_WANTED_GRAPH_MAX_GRIDS || c->imageBytes > POOL_MAX ||
         c->gridCells > CELLS_MAX)
         return -EINVAL;
-    for (unsigned i = 0; c->layerBytes != NULL && i < c->layers; i++) {
-        if (c->layerBytes[i] < LIST_MIN || c->layerBytes[i] > LIST_MAX)
-            return -EINVAL;
+    if (c->layerBytes != NULL) {
+        for (unsigned i = 0; i < c->layers; i++) {
+            if (c->layerBytes[i] < LIST_MIN || c->layerBytes[i] > LIST_MAX)
+                return -EINVAL;
+        }
+    } else if (c->listBytes < LIST_MIN || c->listBytes > LIST_MAX) {
+        return -EINVAL;
     }
     if ((c->images > 0 && c->imageBytes == 0) ||
         (c->grids > 0 && c->gridCells == 0))
@@ -974,6 +977,7 @@ vfs_driver_t *VfsGraphInit(const wapp_t *wapp, const char *options) {
     vfs_driver_t *driver = WantedMalloc(sizeof(*driver));
     struct vfs_driver_ctx_t *ctx = WantedMalloc(sizeof(*ctx));
     if (driver == NULL || ctx == NULL) {
+        DEBUG_TRACE("graph grant on %s failed: %d", g.screen, -ENOMEM);
         WantedFree(driver);
         WantedFree(ctx);
         freeInst(in);
@@ -999,14 +1003,18 @@ vfs_driver_t *VfsGraphInit(const wapp_t *wapp, const char *options) {
     driver->Poll = _Poll;
     driver->ReadDir = _ReadDir;
 
-    if (FbScreenClaim(in->screen, FB_OWNER_GRAPH, in->sink == NULL, NULL,
-                      NULL) < 0) {
+    rc =
+        FbScreenClaim(in->screen, FB_OWNER_GRAPH, in->sink == NULL, NULL, NULL);
+    if (rc < 0) {
+        DEBUG_TRACE("graph claim on %s failed: %d", g.screen, rc);
         freeInst(in);
         WantedFree(ctx);
         WantedFree(driver);
         return NULL;
     }
-    if (startInst(in) < 0) {
+    rc = startInst(in);
+    if (rc < 0) {
+        DEBUG_TRACE("graph start on %s failed: %d", g.screen, rc);
         FbScreenRelease(in->screen, FB_OWNER_GRAPH);
         freeInst(in);
         WantedFree(ctx);
