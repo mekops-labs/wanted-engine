@@ -168,26 +168,29 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
     if (d->sealed)
         return -EINVAL;
 
+    size_t take = 0;
     if (d->written < ED25519_HDR_LEN) {
-        size_t take = ED25519_HDR_LEN - d->written;
+        take = ED25519_HDR_LEN - d->written;
         if (take > left)
             take = left;
-        memcpy(d->hdr + d->written, in, take);
-        d->written += take;
-        in += take;
-        left -= take;
     }
+    size_t msg_left = left - take;
+    size_t msg_len =
+        d->written > ED25519_HDR_LEN ? d->written - ED25519_HDR_LEN : 0;
 
-    if (left > 0) {
-        size_t msg_len = d->written - ED25519_HDR_LEN;
-        if (left > ED25519_MAX_MSG_LEN - msg_len)
+    if (msg_left > 0) {
+        if (msg_left > ED25519_MAX_MSG_LEN - msg_len)
             return -EFBIG;
-        int r = grow(d, msg_len + left);
+        int r = grow(d, msg_len + msg_left);
         if (r != 0)
             return r;
-        memcpy(d->msg + msg_len, in, left);
-        d->written += left;
     }
+
+    if (take > 0)
+        memcpy(d->hdr + d->written, in, take);
+    if (msg_left > 0)
+        memcpy(d->msg + msg_len, in + take, msg_left);
+    d->written += nbyte;
 
     return (int)nbyte;
 }
