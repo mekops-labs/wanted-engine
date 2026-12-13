@@ -18,7 +18,7 @@
 #define WANTED_CTL         WANTED_BASE "/ctl"          /* root create/launch */
 #define WANTED_WAPPS       WANTED_BASE "/wapps"        /* wapp enumeration   */
 #define WANTED_WAPP_CTL    WANTED_WAPPS "/%s/ctl"      /* per-wapp verb node */
-#define WANTED_WAPP_CONFIG WANTED_WAPPS "/%s/config"   /* per-wapp config node */
+#define WANTED_WAPP_CONFIG WANTED_WAPPS "/%s/config"   /* per-wapp config    */
 #define WANTED_WAPP_STATE  WANTED_WAPPS "/%s/state"    /* per-wapp state     */
 #define WANTED_WAPP_FIELD  WANTED_WAPPS "/%s/%s"       /* per-wapp read node */
 
@@ -93,11 +93,7 @@ static void fprint_int(int num, FILE *f){
   Builtin function implementations.
 */
 
-/**
-   @brief Bultin command: change directory.
-   @param args List of args.  args[0] is "cd".  args[1] is the directory.
-   @return Always returns 1, to continue executing.
- */
+/* Builtin `cd`: change to the directory in args[1]. Returns 1 to continue. */
 int wsh_cd(char **args)
 {
     if (args[1] == NULL) {
@@ -110,11 +106,7 @@ int wsh_cd(char **args)
     return 1;
 }
 
-/**
-   @brief Builtin command: print help.
-   @param args List of args.  Not examined.
-   @return Always returns 1, to continue executing.
- */
+/* Builtin `help`: list the commands. Returns 1 to continue. */
 int wsh_help(char **args)
 {
     int i;
@@ -128,11 +120,7 @@ int wsh_help(char **args)
     return 1;
 }
 
-/**
-   @brief Builtin command: exit.
-   @param args List of args.  Not examined.
-   @return Always returns 0, to terminate execution.
- */
+/* Builtin `exit`: returns 0, which ends the shell loop. */
 int wsh_exit(char **args)
 {
     return 0;
@@ -408,10 +396,7 @@ static int wanted_write(const char *path, const char *payload)
     return n;
 }
 
-/**
-   @brief Register a wapp's control namespace via the root control node.
-   @param args args[1] is the wapp name.
- */
+/* Register the control namespace of wapp args[1] via the root control node. */
 int wsh_create(char **args)
 {
     char payload[64];
@@ -429,12 +414,8 @@ int wsh_create(char **args)
     return 1;
 }
 
-/**
-   @brief Release a wapp slot via the root control node, so its namespace leaves
-          wapps/ and its nodes return ENOENT again. A running wapp is rejected;
-          stop it first.
-   @param args args[1] is the wapp name.
- */
+/* Release the slot of wapp args[1] via the root control node; its nodes
+ * return ENOENT again. A running wapp is rejected: stop it first. */
 int wsh_delete(char **args)
 {
     char payload[64];
@@ -452,11 +433,8 @@ int wsh_delete(char **args)
     return 1;
 }
 
-/**
-   @brief Buffer a wapp's JSON launch config at wapps/<name>/config.
-   @param args args[1] is the wapp name; args[2..] are the JSON config tokens,
-          re-joined with single spaces (the shell splits the line on whitespace).
- */
+/* Buffer wapp args[1]'s JSON launch config at wapps/<name>/config; args[2..]
+ * are rejoined with single spaces, since the shell splits on whitespace. */
 int wsh_set_config(char **args)
 {
     char path[128];
@@ -493,12 +471,8 @@ int wsh_set_config(char **args)
     return 1;
 }
 
-/**
-   @brief Launch a wapp via its own control node. Identity is the path, so the
-          verb is the bare "start"; the launch config (args/envs/drivers) must
-          have been written to wapps/<name>/config beforehand.
-   @param args args[1] is the wapp name.
- */
+/* Launch wapp args[1] with the bare `start` verb on its own control node;
+ * its launch config must already be in wapps/<name>/config. */
 int wsh_start(char **args)
 {
     char path[128];
@@ -516,10 +490,7 @@ int wsh_start(char **args)
     return 1;
 }
 
-/**
-   @brief Stop a wapp via its per-wapp control node.
-   @param args args[1] is the wapp name.
- */
+/* Stop wapp args[1] via its per-wapp control node. */
 int wsh_stop(char **args)
 {
     char path[128];
@@ -537,10 +508,8 @@ int wsh_stop(char **args)
     return 1;
 }
 
-/**
-   @brief Report wapp state. With a name, print that wapp's state/version/id;
-          without one, list every wapp under wapps/ with its state.
- */
+/* With a name in args[1], print its state, version and id; without one,
+ * list every wapp under wapps/ with its state. */
 int wsh_status(char **args)
 {
     char path[160];
@@ -607,10 +576,8 @@ static void wsh_stop_children(void)
     closedir(dr);
 }
 
-/**
-   @brief Drain child wapps, then ask the engine to power off. Returns 0 so the
-          shell loop exits; the engine stops without respawning the supervisor.
- */
+/* Stop the child wapps, then ask the engine to power off. Returns 0 so the
+ * shell loop exits; the engine does not respawn the supervisor. */
 int wsh_poweroff(char **args)
 {
     (void)args;
@@ -623,11 +590,8 @@ int wsh_poweroff(char **args)
     return 0;
 }
 
-/**
-   @brief Drain child wapps, then ask the engine to reboot (host re-exec / board
-          reset). Returns 0 so the shell loop exits; this wsh instance is not
-          respawned.
- */
+/* Stop the child wapps, then ask the engine to reboot (host re-exec or board
+ * reset). Returns 0 so the shell loop exits; this instance is not respawned. */
 int wsh_reboot(char **args)
 {
     (void)args;
