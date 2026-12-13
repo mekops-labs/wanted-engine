@@ -90,7 +90,6 @@ typedef struct graph_inst_t {
     uint16_t width;
     uint16_t height;
     uint8_t layers, images, grids;
-    uint32_t listBytes;
     uint16_t *strips[2];
     /* Counters, under `lock`. */
     uint32_t frames;
@@ -300,6 +299,7 @@ typedef struct inst_cfg_t {
     const char *screen;
     uint8_t layers;
     uint32_t listBytes;
+    const uint32_t *layerBytes; /* NULL, or one list size per layer */
     uint8_t images;
     uint32_t imageBytes;
     uint8_t grids;
@@ -309,10 +309,17 @@ typedef struct inst_cfg_t {
 static int checkCfg(const inst_cfg_t *c) {
     if (c->layers < 1 || c->layers > CONFIG_WANTED_GRAPH_MAX_LAYERS ||
         c->images > CONFIG_WANTED_GRAPH_MAX_IMAGES ||
-        c->grids > CONFIG_WANTED_GRAPH_MAX_GRIDS || c->listBytes < LIST_MIN ||
-        c->listBytes > LIST_MAX || c->imageBytes > POOL_MAX ||
+        c->grids > CONFIG_WANTED_GRAPH_MAX_GRIDS || c->imageBytes > POOL_MAX ||
         c->gridCells > CELLS_MAX)
         return -EINVAL;
+    if (c->layerBytes != NULL) {
+        for (unsigned i = 0; i < c->layers; i++) {
+            if (c->layerBytes[i] < LIST_MIN || c->layerBytes[i] > LIST_MAX)
+                return -EINVAL;
+        }
+    } else if (c->listBytes < LIST_MIN || c->listBytes > LIST_MAX) {
+        return -EINVAL;
+    }
     if ((c->images > 0 && c->imageBytes == 0) ||
         (c->grids > 0 && c->gridCells == 0))
         return -EINVAL;
@@ -351,7 +358,6 @@ static int newInst(const inst_cfg_t *c, graph_inst_t **out) {
     in->layers = c->layers;
     in->images = c->images;
     in->grids = c->grids;
-    in->listBytes = c->listBytes;
     in->hz = frameHz(in->sink);
     in->lock = PlatformMutexNew();
     in->ready = PlatformReadyNew();
@@ -369,7 +375,8 @@ static int newInst(const inst_cfg_t *c, graph_inst_t **out) {
                        c->gridCells,
                        CONFIG_WANTED_GRAPH_STRIP_ROWS,
                        CONFIG_WANTED_GRAPH_EXTRAPOLATE_MS,
-                       {NULL, NULL}};
+                       {NULL, NULL},
+                       c->layerBytes};
     if (in->sink != NULL && in->sink->ops->StripAlloc != NULL) {
         size_t bytes = (size_t)w * CONFIG_WANTED_GRAPH_STRIP_ROWS * 2;
         for (int i = 0; i < 2; i++) {
@@ -452,9 +459,9 @@ static void clientRelease(graph_inst_t *in) {
 graph_client_t *GraphClaim(const graph_claim_t *claim, int *err) {
     int dummy;
     int *e = err != NULL ? err : &dummy;
-    inst_cfg_t c = {claim->screen,   claim->layers,     claim->listBytes,
-                    claim->images,   claim->imageBytes, claim->grids,
-                    claim->gridCells};
+    inst_cfg_t c = {claim->screen,     claim->layers,   claim->listBytes,
+                    claim->layerBytes, claim->images,   claim->imageBytes,
+                    claim->grids,      claim->gridCells};
     graph_inst_t *in = NULL;
 
     *e = newInst(&c, &in);
@@ -639,7 +646,9 @@ int GraphClientGridScroll(graph_client_t *c, unsigned grid, int lines) {
 
 typedef struct grant_t {
     char screen[FB_NAME_MAX + 1];
-    uint32_t layers, list, images, imageBytes, grids, gridCells;
+    uint32_t layers, images, imageBytes, grids, gridCells;
+    uint32_t list[CONFIG_WANTED_GRAPH_MAX_LAYERS]; /* `lists` sizes */
+    unsigned lists;
     unsigned seen;
 } grant_t;
 
@@ -675,12 +684,12 @@ static uint32_t *numberField(grant_t *g, const char *key, unsigned *bit) {
         const char *key;
         unsigned bit;
     } keys[] = {
-        {OPT_LAYERS, SEEN_LAYERS}, {OPT_LIST, SEEN_LIST},
-        {OPT_IMAGES, SEEN_IMAGES}, {OPT_IMAGE_BYTES, SEEN_IMAGE_BYTES},
-        {OPT_GRIDS, SEEN_GRIDS},   {OPT_GRID_CELLS, SEEN_GRID_CELLS},
+        {OPT_LAYERS, SEEN_LAYERS},           {OPT_IMAGES, SEEN_IMAGES},
+        {OPT_IMAGE_BYTES, SEEN_IMAGE_BYTES}, {OPT_GRIDS, SEEN_GRIDS},
+        {OPT_GRID_CELLS, SEEN_GRID_CELLS},
     };
-    uint32_t *fields[] = {&g->layers,     &g->list,  &g->images,
-                          &g->imageBytes, &g->grids, &g->gridCells};
+    uint32_t *fields[] = {&g->layers, &g->images, &g->imageBytes, &g->grids,
+                          &g->gridCells};
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
         if (strcmp(keys[i].key, key) == 0) {
             *bit = keys[i].bit;
@@ -688,6 +697,26 @@ static uint32_t *numberField(grant_t *g, const char *key, unsigned *bit) {
         }
     }
     return NULL;
+}
+
+/* `list=`: one size for every layer, or one per layer separated by '/'. */
+static bool takeLists(grant_t *g, const char *v, size_t len) {
+    const char *end = v + len;
+
+    if ((g->seen & SEEN_LIST) != 0)
+        return false;
+    g->seen |= SEEN_LIST;
+    for (;;) {
+        const char *s = memchr(v, '/', (size_t)(end - v));
+        const char *e = s != NULL ? s : end;
+        if (g->lists == CONFIG_WANTED_GRAPH_MAX_LAYERS ||
+            !parseNum(v, (size_t)(e - v), &g->list[g->lists]))
+            return false;
+        g->lists++;
+        if (s == NULL)
+            return true;
+        v = s + 1;
+    }
 }
 
 /* Take one `key=value` option; false for an unknown, repeated or bad one. */
@@ -710,6 +739,8 @@ static bool takeOption(grant_t *g, const char *p, size_t len) {
         g->seen |= SEEN_SCREENS;
         return true;
     }
+    if (strcmp(key, OPT_LIST) == 0)
+        return takeLists(g, value, vlen);
     uint32_t *field = numberField(g, key, &bit);
     if (field == NULL || (g->seen & bit) != 0)
         return false;
@@ -737,6 +768,8 @@ static int parseGrant(grant_t *g, const char *options) {
         (SEEN_SCREENS | SEEN_LAYERS | SEEN_LIST))
         return -EINVAL;
     if (g->layers > UINT8_MAX || g->images > UINT8_MAX || g->grids > UINT8_MAX)
+        return -EINVAL;
+    if (g->lists != 1 && g->lists != g->layers)
         return -EINVAL;
     return 0;
 }
@@ -931,15 +964,20 @@ vfs_driver_t *VfsGraphInit(const wapp_t *wapp, const char *options) {
         DEBUG_TRACE("graph grant is malformed");
         return NULL;
     }
-    inst_cfg_t c = {g.screen,          (uint8_t)g.layers, g.list,
-                    (uint8_t)g.images, g.imageBytes,      (uint8_t)g.grids,
-                    g.gridCells};
-    if (newInst(&c, &in) < 0)
+    inst_cfg_t c = {g.screen,          (uint8_t)g.layers,
+                    g.list[0],         g.lists > 1 ? g.list : NULL,
+                    (uint8_t)g.images, g.imageBytes,
+                    (uint8_t)g.grids,  g.gridCells};
+    int rc = newInst(&c, &in);
+    if (rc < 0) {
+        DEBUG_TRACE("graph grant on %s failed: %d", g.screen, rc);
         return NULL;
+    }
 
     vfs_driver_t *driver = WantedMalloc(sizeof(*driver));
     struct vfs_driver_ctx_t *ctx = WantedMalloc(sizeof(*ctx));
     if (driver == NULL || ctx == NULL) {
+        DEBUG_TRACE("graph grant on %s failed: %d", g.screen, -ENOMEM);
         WantedFree(driver);
         WantedFree(ctx);
         freeInst(in);
@@ -965,14 +1003,18 @@ vfs_driver_t *VfsGraphInit(const wapp_t *wapp, const char *options) {
     driver->Poll = _Poll;
     driver->ReadDir = _ReadDir;
 
-    if (FbScreenClaim(in->screen, FB_OWNER_GRAPH, in->sink == NULL, NULL,
-                      NULL) < 0) {
+    rc =
+        FbScreenClaim(in->screen, FB_OWNER_GRAPH, in->sink == NULL, NULL, NULL);
+    if (rc < 0) {
+        DEBUG_TRACE("graph claim on %s failed: %d", g.screen, rc);
         freeInst(in);
         WantedFree(ctx);
         WantedFree(driver);
         return NULL;
     }
-    if (startInst(in) < 0) {
+    rc = startInst(in);
+    if (rc < 0) {
+        DEBUG_TRACE("graph start on %s failed: %d", g.screen, rc);
         FbScreenRelease(in->screen, FB_OWNER_GRAPH);
         freeInst(in);
         WantedFree(ctx);
@@ -1274,8 +1316,6 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
         return -EBADF;
     switch (f->node) {
     case N_LIST:
-        if (nbyte > d->in->listBytes)
-            return -ENOSPC;
         PlatformMutexLock(d->in->lock);
         rc = GraphLayerList(d->in->core, f->idx, buf, nbyte);
         PlatformMutexUnlock(d->in->lock);

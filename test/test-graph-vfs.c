@@ -219,6 +219,12 @@ TEST(graph_grant, MalformedGrantsFailTheLaunch) {
     EXPECT_REJECTED("screens=,layers=1,list=64");
     EXPECT_REJECTED("screens=main,layers=x,list=64");
     EXPECT_REJECTED("screens=main,layers=-1,list=64");
+    EXPECT_REJECTED("screens=main,layers=1,list=64,list=64");
+    EXPECT_REJECTED("screens=main,layers=2,list=64/");
+    EXPECT_REJECTED("screens=main,layers=2,list=/64");
+    EXPECT_REJECTED("screens=main,layers=2,list=64//64");
+    EXPECT_REJECTED("screens=main,layers=2,list=64/64/64");
+    EXPECT_REJECTED("screens=main,layers=3,list=64/64");
 }
 
 TEST(graph_grant, OutOfRangeLimitsFailTheLaunch) {
@@ -231,6 +237,37 @@ TEST(graph_grant, OutOfRangeLimitsFailTheLaunch) {
     EXPECT_REJECTED("screens=main,layers=1,list=64,images=1");
     EXPECT_REJECTED("screens=main,layers=1,list=64,grids=1");
     EXPECT_REJECTED("screens=main,layers=1,list=64,images=1,image_bytes=0");
+    EXPECT_REJECTED("screens=main,layers=2,list=64/63");
+    EXPECT_REJECTED("screens=main,layers=2,list=65537/64");
+    EXPECT_REJECTED("screens=main,layers=2,list=64/65537");
+}
+
+TEST(graph_grant, MoreSizesThanTheMostLayersFailTheLaunch) {
+    char grant[256];
+    snprintf(grant, sizeof(grant), "screens=main,layers=%d,list=64",
+             CONFIG_WANTED_GRAPH_MAX_LAYERS);
+    for (int i = 0; i < CONFIG_WANTED_GRAPH_MAX_LAYERS; i++)
+        snprintf(grant + strlen(grant), sizeof(grant) - strlen(grant), "/64");
+    EXPECT_REJECTED(grant);
+}
+
+TEST(graph_grant, EachLayerTakesTheListSizeTheGrantGivesIt) {
+    uint8_t buf[128];
+    graph_bld_t b;
+    GraphBldBegin(&b, buf, sizeof(buf), 0, 2, 1);
+    for (int i = 0; i < 4; i++)
+        GraphBldRect(&b, RED, 0, GRAPH_BLD_Q(i), GRAPH_BLD_Q(i), GRAPH_BLD_Q(4),
+                     GRAPH_BLD_Q(4));
+    long n = GraphBldEnd(&b);
+    TEST_ASSERT_GREATER_THAN(64, n);
+    TEST_ASSERT_LESS_OR_EQUAL(128, n);
+    TEST_ASSERT_TRUE(attachGraph(&gp, "screens=main,layers=2,list=64/128"));
+    TEST_ASSERT_EQUAL_INT(
+        -ENOSPC,
+        writeBytes(&gp, "/dev/graph/main/layers/0/list", buf, (size_t)n));
+    TEST_ASSERT_EQUAL_INT(
+        (int)n,
+        writeBytes(&gp, "/dev/graph/main/layers/1/list", buf, (size_t)n));
 }
 
 TEST(graph_grant, ScreenNameRules) {
@@ -731,7 +768,7 @@ static void onReleased(void *arg) {
 }
 
 static graph_claim_t claimOf(const char *screen) {
-    graph_claim_t c = {screen, 2, 1024, 1, 1024, 1, 40, onReleased, NULL};
+    graph_claim_t c = {screen, 2, 1024, 1, 1024, 1, 40, onReleased, NULL, NULL};
     return c;
 }
 
@@ -768,6 +805,40 @@ TEST(graph_native, ClaimErrors) {
     c.listBytes = 8;
     TEST_ASSERT_NULL(GraphClaim(&c, &err));
     TEST_ASSERT_EQUAL_INT(-EINVAL, err);
+    static const uint32_t tooSmall[] = {1024, 8};
+    c = claimOf("main");
+    c.listBytes = 0;
+    c.layerBytes = tooSmall;
+    TEST_ASSERT_NULL(GraphClaim(&c, &err));
+    TEST_ASSERT_EQUAL_INT(-EINVAL, err);
+    static const uint32_t tooBig[] = {1024, 65537};
+    c = claimOf("main");
+    c.listBytes = 0;
+    c.layerBytes = tooBig;
+    TEST_ASSERT_NULL(GraphClaim(&c, &err));
+    TEST_ASSERT_EQUAL_INT(-EINVAL, err);
+}
+
+TEST(graph_native, EachLayerTakesTheListSizeTheClaimGivesIt) {
+    static const uint32_t sizes[] = {64, 128};
+    uint8_t buf[128];
+    graph_bld_t b;
+    int err = 0;
+    GraphBldBegin(&b, buf, sizeof(buf), 0, 2, 1);
+    for (int i = 0; i < 4; i++)
+        GraphBldRect(&b, RED, 0, GRAPH_BLD_Q(i), GRAPH_BLD_Q(i), GRAPH_BLD_Q(4),
+                     GRAPH_BLD_Q(4));
+    long n = GraphBldEnd(&b);
+    TEST_ASSERT_GREATER_THAN(64, n);
+    TEST_ASSERT_LESS_OR_EQUAL(128, n);
+    graph_claim_t c = claimOf("main");
+    c.listBytes = 0;
+    c.layerBytes = sizes;
+    graph_client_t *cl = GraphClaim(&c, &err);
+    TEST_ASSERT_NOT_NULL(cl);
+    TEST_ASSERT_EQUAL_INT(-ENOSPC, GraphClientList(cl, 0, buf, (size_t)n));
+    TEST_ASSERT_EQUAL_INT(0, GraphClientList(cl, 1, buf, (size_t)n));
+    GraphRelease(cl);
 }
 
 TEST(graph_native, ADrawsThroughTheSameNodesAsAGrant) {
@@ -897,6 +968,8 @@ TEST_GROUP_RUNNER(graph_grant) {
     RUN_TEST_CASE(graph_grant, MalformedGrantsFailTheLaunch);
     RUN_TEST_CASE(graph_grant, TheLargestGrantListsItsLayersAndGrids);
     RUN_TEST_CASE(graph_grant, OutOfRangeLimitsFailTheLaunch);
+    RUN_TEST_CASE(graph_grant, MoreSizesThanTheMostLayersFailTheLaunch);
+    RUN_TEST_CASE(graph_grant, EachLayerTakesTheListSizeTheGrantGivesIt);
     RUN_TEST_CASE(graph_grant, ScreenNameRules);
     RUN_TEST_CASE(graph_grant, OnlyRgb565ScreensAreGranted);
     RUN_TEST_CASE(graph_grant, ASecondOwnerFailsItsLaunch);
@@ -937,6 +1010,7 @@ TEST_GROUP_RUNNER(graph_sink) {
 
 TEST_GROUP_RUNNER(graph_native) {
     RUN_TEST_CASE(graph_native, ClaimErrors);
+    RUN_TEST_CASE(graph_native, EachLayerTakesTheListSizeTheClaimGivesIt);
     RUN_TEST_CASE(graph_native, ADrawsThroughTheSameNodesAsAGrant);
     RUN_TEST_CASE(graph_native, AGrantTakesTheScreenOverAndTheClientIsNotified);
     RUN_TEST_CASE(graph_native, AnFbWriterTakesTheScreenOverToo);

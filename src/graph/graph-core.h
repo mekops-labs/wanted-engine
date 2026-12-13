@@ -18,7 +18,7 @@ typedef struct graph_cfg_t {
     uint8_t layers;
     uint8_t images;
     uint8_t grids;
-    uint32_t listBytes;
+    uint32_t listBytes; /* each layer's list; 0 after GraphNew if layerBytes */
     uint32_t imageBytes;
     uint32_t gridCells;
     uint8_t stripRows;
@@ -26,6 +26,8 @@ typedef struct graph_cfg_t {
     /* Two strips of stripRows * width pixels the sink can send from, or
      * NULL to take them from the engine heap. */
     uint16_t *stripMem[2];
+    /* NULL, or `layers` list sizes, one per layer; read by GraphNew only. */
+    const uint32_t *layerBytes;
 } graph_cfg_t;
 
 /* Where rendered rows go. `Send` waits for the previous send, then starts

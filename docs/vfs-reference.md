@@ -549,11 +549,15 @@ of range fails the launch.
 |---|---|---|
 | `screens=<name>` | exactly one registered `rgb565` screen | |
 | `layers=<n>` | layers, drawn in order, 0 first | 1 to `CONFIG_WANTED_GRAPH_MAX_LAYERS` |
-| `list=<bytes>` | size of one layer's list | 64 to 65,536 |
+| `list=<bytes>[/<bytes>...]` | one list size for every layer, or one per layer in order | 64 to 65,536 each |
 | `images=<n>` | images; needs `image_bytes=` | 0 to `CONFIG_WANTED_GRAPH_MAX_IMAGES` |
 | `image_bytes=<bytes>` | pixel pool shared by the images | up to 16 MiB |
 | `grids=<n>` | text grids; needs `grid_cells=` | 0 to `CONFIG_WANTED_GRAPH_MAX_GRIDS` |
 | `grid_cells=<n>` | cell pool shared by the grids | up to 1,048,576 |
+
+`list=` with more than one size needs exactly `layers=` sizes:
+`layers=3,list=16384/2048/2048` gives layer 0 a 16,384-byte list. A layer's
+lists and row bins take about 2.4 times its size.
 
 The engine allocates everything at launch, including a second copy of each
 list, transform, opacity, clip and the grid cells; a launch that cannot
@@ -570,11 +574,12 @@ commit on screen, or an empty screen.
 
 **Display list.** One write replaces a layer's whole staged list. The engine
 checks it during the write: `-EINVAL` for a malformed list, `-ENOSPC` for one
-longer than `list=`, and in both cases the staged list is unchanged. A list is
-an 8-byte header (`G`, `L`, version 1, flags with bit 0 for anti-aliasing, a
-u16 record count, two zero bytes) and records, all little-endian. A record
-starts with opcode, a zero byte, and its length in bytes, a multiple of 4.
-Coordinates are signed 32-bit values in 1/16 pixel; colours are RGB565.
+longer than that layer's `list=` size, and in both cases the staged list is
+unchanged. A list is an 8-byte header (`G`, `L`, version 1, flags with bit 0
+for anti-aliasing, a u16 record count, two zero bytes) and records, all
+little-endian. A record starts with opcode, a zero byte, and its length in
+bytes, a multiple of 4. Coordinates are signed 32-bit values in 1/16 pixel;
+colours are RGB565.
 
 | Opcode | Primitive |
 |---|---|
@@ -642,9 +647,10 @@ the sink. Version 1 renders `rgb565` screens only.
 
 **Native clients.** Engine or board code can own a free screen through
 `GraphClaim` and draw with the same lists, transforms and limits through the
-`GraphClient*` calls. A `graph` or `fb` writer grant on that screen takes it
-over: the client's release callback runs, its later calls return `-ENODEV`, and
-the grant starts from an empty screen.
+`GraphClient*` calls. A claim sizes the lists as `list=` does: `listBytes` for
+every layer, or `layerBytes`, one size per layer. A `graph` or `fb` writer
+grant on that screen takes it over: the client's release callback runs, its
+later calls return `-ENODEV`, and the grant starts from an empty screen.
 `FbScreenOwner` reports a screen's owner, `FB_OWNER_NONE` when it is free; a
 claim that follows can still lose to a grant that starts in between.
 
