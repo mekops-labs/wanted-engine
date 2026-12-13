@@ -41,9 +41,10 @@ ENVS = -e BUILD_DIR=$(BUILD_DIR) -e DEFCONFIG=$(DEFCONFIG) \
 # interactive targets below already do — fine under rootless podman.
 JUST = $(RUNNER_CMD) --rm -v "$(CURDIR):/src:Z" $(BOARD_MOUNT) -w /src $(ENVS) --entrypoint=just $(IMAGE)
 
-# Wasm targets dispatch to the wapp-sdk image, not $(IMAGE); it has no `just`,
-# so they run its plain Makefiles directly.
-WAPP_RUN = $(RUNNER_CMD) --rm -v "$(CURDIR):/src:Z" -w /src --entrypoint=/bin/sh $(WAPP_SDK_IMG) -c
+# Wasm targets run the wapp-sdk image's plain Makefiles (it has no `just`),
+# with the Zig cache in the checkout: the image's own belongs to its USER.
+WAPP_RUN = $(RUNNER_CMD) --rm -v "$(CURDIR):/src:Z" -w /src \
+	-e ZIG_GLOBAL_CACHE_DIR=/src/.zig-cache --entrypoint=/bin/sh $(WAPP_SDK_IMG) -c
 
 .DEFAULT_GOAL := help
 

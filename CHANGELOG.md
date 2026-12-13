@@ -8,6 +8,8 @@ Unreleased
 
 - The `make` wrapper runs its containers as the calling user under every
   podman version.
+- The `make` wrapper's wasm builds keep the Zig cache in the checkout, so
+  they run as any user.
 
 ### Changed
 
