@@ -13,7 +13,9 @@
 #   make build BUILD_DIR=build-dbg DEFCONFIG=tiny
 #   make build BOARD_DIR=../my-board DEFCONFIG=my_board
 
-RUNNER_CMD ?= podman run --userns=keep-id
+# --user: podman 4 runs a keep-id container as the image's USER otherwise,
+# and that user cannot write the mounts.
+RUNNER_CMD ?= podman run --userns=keep-id --user $(shell id -u):$(shell id -g)
 IMAGE     ?= registry.gitlab.com/mekops/wanted/wanted-engine/build
 WAPP_SDK_IMG ?= registry.gitlab.com/mekops/wanted/wanted-engine/wapp-sdk
 BUILD_DIR ?= build

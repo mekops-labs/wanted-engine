@@ -1,6 +1,14 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Fixed
+
+- The `make` wrapper runs its containers as the calling user under every
+  podman version.
+
 0.39.3 (2026-12-13)
 -------------------
 
