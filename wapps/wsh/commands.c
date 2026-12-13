@@ -310,6 +310,16 @@ int wsh_cp(char **args)
         return 1;
     }
 
+    struct stat st_src, st_dst;
+    if (strcmp(args[1], args[2]) == 0 ||
+        (stat(args[2], &st_dst) == 0 && fstat(src, &st_src) == 0 &&
+         st_src.st_dev == st_dst.st_dev && st_src.st_ino == st_dst.st_ino &&
+         st_src.st_ino != 0)) {
+        fputs("cp: source and dest are the same file\n", stderr);
+        close(src);
+        return 1;
+    }
+
     dest = open(args[2], O_CREAT | O_WRONLY | O_TRUNC, 00777);
     if (dest < 0) {
         fputs("cp: ", stderr);
@@ -327,9 +337,13 @@ int wsh_cp(char **args)
         ssize_t done = 0;
         while (done < cnt) {
             ssize_t w = write(dest, buf + done, (size_t)(cnt - done));
-            if (w <= 0) {
+            if (w < 0) {
                 fputs("cp: ", stderr);
                 perror(args[2]);
+                break;
+            }
+            if (w == 0) {
+                fputs("cp: short write\n", stderr);
                 break;
             }
             done += w;
@@ -338,7 +352,10 @@ int wsh_cp(char **args)
             break;
     }
 
-    close(dest);
+    if (close(dest) < 0) {
+        fputs("cp: ", stderr);
+        perror(args[2]);
+    }
     close(src);
 
     return 1;
