@@ -22,7 +22,8 @@ config WANTED_ESP_CPU_STATS
     help
         Turns on the FreeRTOS trace facility and run-time statistics, which
         the execution watchdog samples to leave out the time a wapp spends
-        preempted. They cost RAM and a counter read at each task switch.
-        Without it a wapp's run is wall time.
+        preempted, and which /proc/cpu and /proc/wapps/<name>/cpu report.
+        They cost RAM and a counter read at each task switch. Without it a
+        wapp's run is wall time, /proc/cpu is absent and a wapp's cpu reads -1.
 
 endmenu
