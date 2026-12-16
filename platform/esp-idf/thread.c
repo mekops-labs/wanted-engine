@@ -117,10 +117,12 @@ int PlatformCpuStats(char *out, size_t cap) {
         return -EOVERFLOW; /* more tasks than CPU_TASKS_MAX */
     for (UBaseType_t i = 0; i < n && len >= 0 && (size_t)len < cap; i++) {
         BaseType_t core = xTaskGetCoreID(tasks[i].xHandle);
-        int w = snprintf(out + len, cap - (size_t)len, "%s\t%d\t%llu\n",
+        /* The task number tells apart tasks that share a name. */
+        int w = snprintf(out + len, cap - (size_t)len, "%s\t%d\t%llu\t%u\n",
                          tasks[i].pcTaskName,
                          core == tskNO_AFFINITY ? -1 : (int)core,
-                         (unsigned long long)tasks[i].ulRunTimeCounter);
+                         (unsigned long long)tasks[i].ulRunTimeCounter,
+                         (unsigned)tasks[i].xTaskNumber);
         if (w < 0)
             return -EIO;
         len += w;

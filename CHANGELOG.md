@@ -7,7 +7,8 @@ Unreleased
 ### Added
 
 - `/proc/wapps/<name>/cpu` reports the CPU time the wapp's thread has run.
-- `/proc/cpu` lists every scheduler task's run time and core on ESP-IDF.
+- `/proc/cpu` lists every scheduler task's run time, core and task number on
+  ESP-IDF.
 
 ### Changed
 

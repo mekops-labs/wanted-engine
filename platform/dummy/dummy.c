@@ -50,7 +50,7 @@ void PlatformMemoryStats(size_t *heap_used, size_t *heap_total) {
 int PlatformCpuStats(char *out, size_t cap) {
     if (out == NULL || cap == 0)
         return 0;
-    int n = snprintf(out, cap, "uptime_us:\t5000000\nIDLE0\t0\t4000000\n");
+    int n = snprintf(out, cap, "uptime_us:\t5000000\nIDLE0\t0\t4000000\t1\n");
     return n < 0 ? -EIO : n;
 }
 
