@@ -181,6 +181,9 @@ int PlatformWappRelease(const char *name);
 void PlatformWappLoop(void);
 int PlatformWappGetState(wapp_state_t *apps, size_t appsLen);
 void PlatformMemoryStats(size_t *heap_used, size_t *heap_total);
+/* The scheduler's per-task run times as text, see docs/vfs-reference.md;
+ * the length, or -ENOTSUP where the platform keeps none. */
+int PlatformCpuStats(char *out, size_t cap);
 
 /* Free/total bytes of the store backing the registry and volumes — flash on a
  * board, a filesystem on a host. 0 when the platform cannot report it. */

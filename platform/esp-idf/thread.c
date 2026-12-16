@@ -4,8 +4,10 @@
  * asks for. The stack stays in internal RAM. The caller's pthread config is
  * put back, so its later threads do not inherit this one's. */
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <esp_pthread.h>
@@ -100,6 +102,34 @@ int64_t PlatformThreadCpuNs(plat_cpu_clock_t *c) {
     return c != NULL && c->valid ? sampleTask(c) : -1;
 }
 
+/* One read lists at most this many tasks. */
+#define CPU_TASKS_MAX 32
+
+int PlatformCpuStats(char *out, size_t cap) {
+    if (out == NULL || cap == 0)
+        return 0;
+    TaskStatus_t tasks[CPU_TASKS_MAX];
+    UBaseType_t n = uxTaskGetSystemState(tasks, CPU_TASKS_MAX, NULL);
+    int len = snprintf(out, cap, "uptime_us:\t%lld\n",
+                       (long long)esp_timer_get_time());
+
+    if (n == 0)
+        return -EOVERFLOW; /* more tasks than CPU_TASKS_MAX */
+    for (UBaseType_t i = 0; i < n && len >= 0 && (size_t)len < cap; i++) {
+        BaseType_t core = xTaskGetCoreID(tasks[i].xHandle);
+        int w = snprintf(out + len, cap - (size_t)len, "%s\t%d\t%llu\n",
+                         tasks[i].pcTaskName,
+                         core == tskNO_AFFINITY ? -1 : (int)core,
+                         (unsigned long long)tasks[i].ulRunTimeCounter);
+        if (w < 0)
+            return -EIO;
+        len += w;
+    }
+    if (len < 0)
+        return -EIO;
+    return (size_t)len < cap ? len : (int)cap - 1;
+}
+
 #else
 
 void PlatformThreadCpuClock(plat_cpu_clock_t *out) {
@@ -110,6 +140,12 @@ void PlatformThreadCpuClock(plat_cpu_clock_t *out) {
 int64_t PlatformThreadCpuNs(plat_cpu_clock_t *c) {
     (void)c;
     return -1;
+}
+
+int PlatformCpuStats(char *out, size_t cap) {
+    (void)out;
+    (void)cap;
+    return -ENOTSUP;
 }
 
 #endif

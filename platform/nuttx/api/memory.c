@@ -27,6 +27,12 @@ void PlatformMemoryStats(size_t *heap_used, size_t *heap_total) {
     }
 }
 
+int PlatformCpuStats(char *out, size_t cap) {
+    (void)out;
+    (void)cap;
+    return -ENOTSUP;
+}
+
 const char *PlatformName(void) { return "nuttx"; }
 
 bool PlatformClockIsHosted(void) { return false; }

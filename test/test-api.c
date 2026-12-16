@@ -206,6 +206,31 @@ TEST(wanted_api, trapAfterStopStillFails) {
     TEST_ASSERT_EQUAL_INT32(WAPP_EXIT_CODE_NONE, r.ctx.exit_code);
 }
 
+/* A running wapp's thread clock advances; a finished run's reads -1. */
+TEST(wanted_api, cpuTimeFollowsTheRun) {
+    static run_t r;
+    wapp_state_t st;
+    pthread_t t;
+
+    startRun(&r, "spin", spinWasm, sizeof(spinWasm));
+    TEST_ASSERT_EQUAL_INT(0, pthread_create(&t, NULL, runWapp, &r));
+    st.cpu_us = 0;
+    for (int i = 0; i < 500 && st.cpu_us <= 0; i++) {
+        usleep(10000);
+        WantedWappCpuStats(&r.ctx, true, &st);
+    }
+    TEST_ASSERT_TRUE(st.cpu_us > 0);
+    WantedWappCpuStats(&r.ctx, false, &st);
+    TEST_ASSERT_EQUAL_INT64(-1, st.cpu_us);
+    for (int i = 0; i < 1000 && !atomic_load(&r.done); i++) {
+        WantedWappTerminate(&r.ctx);
+        usleep(10000);
+    }
+    TEST_ASSERT_EQUAL_INT(0, pthread_join(t, NULL));
+    WantedWappCpuStats(&r.ctx, true, &st);
+    TEST_ASSERT_EQUAL_INT64(-1, st.cpu_us);
+}
+
 TEST_GROUP_RUNNER(wanted_api) {
     RUN_TEST_CASE(wanted_api, runSimpleWasm);
     RUN_TEST_CASE(wanted_api, runWithNamedSocketGrant);
@@ -213,4 +238,5 @@ TEST_GROUP_RUNNER(wanted_api) {
     RUN_TEST_CASE(wanted_api, anAbortReportsFailure);
     RUN_TEST_CASE(wanted_api, aTrapStillFails);
     RUN_TEST_CASE(wanted_api, trapAfterStopStillFails);
+    RUN_TEST_CASE(wanted_api, cpuTimeFollowsTheRun);
 }
