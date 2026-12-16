@@ -1161,7 +1161,10 @@ scanning and drops unread reports.
 `peer/ctl` accepts one command per write (optional trailing `\n`):
 
 - `pair open [<seconds>]`: opens the pairing window for 120 s (default) or 10 to
-  600 s.
+  600 s. A connected bonded central is disconnected, and while the window is
+  open a bonded central that reconnects with its stored keys is disconnected
+  again, so a new central can connect. A central that pairs anew is not
+  affected.
 - `pair close`: closes the window and disconnects an unbonded central.
 - `pair confirm` / `pair reject`: answers a waiting numeric comparison shown in
   `peer/state` as `pairing=<code>`.
