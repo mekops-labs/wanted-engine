@@ -603,6 +603,10 @@ A wait resets the run only when it blocks for at least a millisecond, so a loop 
 
 The watchdog scans every quarter of the shortest budget in force, so it ends a run at most a quarter of the default budget plus 50 ms after its budget (`WAPP_BURST_END_LATENCY_MS`). A launch config may set one wapp's budget with `burstMs`, up to `CONFIG_WANTED_WAPP_BURST_MAX_MS`. Keep that ceiling plus the end latency below the platform's task watchdog timeout, or the board resets before the engine ends the wapp; the ESP-IDF build checks it with a 100 ms margin. `CONFIG_WANTED_EXEC_WATCHDOG=n` removes the watchdog.
 
+### ESP-IDF pins a wapp that uses the FPU
+
+ESP-IDF saves FPU registers lazily on its dual-core Xtensa targets, so it pins a task to its current core the first time the task uses the FPU. The engine starts wapp threads unpinned, and a wapp that does floating-point arithmetic, including in interpreted wasm, stays on whichever core it was on at that moment for the rest of its run. A board that pins a busy task of its own to one core at a higher priority than the wapps, such as a display renderer, then gives a wapp that lands there only the time that task leaves. `CONFIG_WANTED_ESP_WAPP_CORE` pins every wapp thread except the supervisor's to one core at creation; -1, the default, leaves them unpinned.
+
 ### The classic ESP32 cannot read flash while a wapp holds PSRAM
 
 On the classic ESP32 an SPI-flash read disables the flash/PSRAM cache globally, and a read issued while another task holds live PSRAM returns corrupt data — LittleFS reports `LFS_ERR_CORRUPT`. This single hardware behaviour shapes three decisions:

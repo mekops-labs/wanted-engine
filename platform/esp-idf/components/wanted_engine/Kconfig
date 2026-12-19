@@ -26,4 +26,15 @@ config WANTED_ESP_CPU_STATS
         They cost RAM and a counter read at each task switch. Without it a
         wapp's run is wall time, /proc/cpu is absent and a wapp's cpu reads -1.
 
+config WANTED_ESP_WAPP_CORE
+    int "Core that wapp threads run on (-1: any)"
+    range -1 1
+    default -1
+    help
+        Pins every wapp's thread except the supervisor's to this core. With
+        -1 a wapp thread is unpinned, but ESP-IDF pins a task to its current
+        core when it first uses the FPU, so a wapp that uses floating point
+        ends up on whichever core it was on. Set it to keep wapps off a core
+        that a busy board task, such as a renderer, holds at a higher priority.
+
 endmenu
