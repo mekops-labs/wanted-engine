@@ -351,7 +351,7 @@ TEST(graph_tree, UngrantedNamesAndNumbersAreEnoent) {
 }
 
 TEST(graph_tree, InfoAndStatsFormats) {
-    char out[128];
+    char out[512];
     TEST_ASSERT_GREATER_THAN(
         0, readNode(&gp, "/dev/graph/main/info", out, sizeof(out)));
     TEST_ASSERT_EQUAL_STRING("64 48 rgb565 60 2 2 1\n", out);
@@ -361,6 +361,11 @@ TEST(graph_tree, InfoAndStatsFormats) {
     TEST_ASSERT_NOT_NULL(strstr(out, " skipped "));
     TEST_ASSERT_NOT_NULL(strstr(out, " render_p95_us "));
     TEST_ASSERT_NOT_NULL(strstr(out, " frame_max_us "));
+    TEST_ASSERT_NOT_NULL(strstr(out, " apply_us "));
+    TEST_ASSERT_NOT_NULL(strstr(out, " send_us "));
+    TEST_ASSERT_NOT_NULL(strstr(out, " rows "));
+    TEST_ASSERT_NOT_NULL(strstr(out, " layer_us 0,"));
+    TEST_ASSERT_EQUAL_INT('\n', out[strlen(out) - 1]);
 }
 
 TEST(graph_tree, ModesOfTheNodes) {

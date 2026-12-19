@@ -33,7 +33,8 @@ static const char id[] = {'G', 'r', 'a', 'p'};
 #define IDLE_SLEEP_NS (10 * NS_PER_MS)
 #define POLL_SLEEP_NS NS_PER_MS
 #define STATS_RING 256
-#define STATS_LINE_MAX 128
+#define STATS_LINE_MAX 512
+#define TEXT_LINE_MAX 256
 #define TEXT_MAX 200
 #define LIST_MIN 64
 #define LIST_MAX 65536
@@ -182,6 +183,8 @@ static uint64_t nowNs(void) {
     PlatformClockGetTime(PLAT_CLOCKID_MONOTONIC, &t);
     return t;
 }
+
+static uint64_t clockUs(void) { return nowNs() / 1000U; }
 
 /* Sleep up to `ns`, at least a millisecond; a stop ends it early. */
 static void waitNs(graph_inst_t *in, uint64_t ns) {
@@ -376,7 +379,8 @@ static int newInst(const inst_cfg_t *c, graph_inst_t **out) {
                        CONFIG_WANTED_GRAPH_STRIP_ROWS,
                        CONFIG_WANTED_GRAPH_EXTRAPOLATE_MS,
                        {NULL, NULL},
-                       c->layerBytes};
+                       c->layerBytes,
+                       clockUs};
     if (in->sink != NULL && in->sink->ops->StripAlloc != NULL) {
         size_t bytes = (size_t)w * CONFIG_WANTED_GRAPH_STRIP_ROWS * 2;
         for (int i = 0; i < 2; i++) {
@@ -1112,22 +1116,38 @@ static int readLine(struct graph_fd_t *f, const char *line, size_t len,
     return (int)n;
 }
 
+static unsigned long long ull(uint64_t v) { return (unsigned long long)v; }
+
 static int readStats(graph_inst_t *in, struct graph_fd_t *f, void *buf,
                      size_t nbyte) {
     char line[STATS_LINE_MAX];
+    graph_prof_t p;
     PlatformMutexLock(in->lock);
+    GraphProfile(in->core, &p);
     int n = snprintf(line, sizeof(line),
-                     "frames %u skipped %u render_p95_us %u frame_max_us %u\n",
+                     "frames %u skipped %u render_p95_us %u frame_max_us %u "
+                     "apply_us %llu prepare_us %llu bin_us %llu clear_us %llu "
+                     "send_us %llu rows %llu layer_us",
                      (unsigned)in->frames, (unsigned)in->skipped,
-                     (unsigned)p95Us(in), (unsigned)in->maxUs);
+                     (unsigned)p95Us(in), (unsigned)in->maxUs, ull(p.applyUs),
+                     ull(p.prepareUs), ull(p.binUs), ull(p.clearUs),
+                     ull(p.sendUs), ull(p.rows));
+    for (unsigned i = 0;
+         i < GRAPH_PROF_LAYERS && n > 0 && (size_t)n < sizeof(line); i++)
+        n += snprintf(line + n, sizeof(line) - (size_t)n, "%c%llu",
+                      i == 0 ? ' ' : ',', ull(p.layerUs[i]));
+    if (n > 0 && (size_t)n < sizeof(line) - 1)
+        line[n++] = '\n';
     PlatformMutexUnlock(in->lock);
-    return n < 0 ? 0 : readLine(f, line, (size_t)n, buf, nbyte);
+    if (n < 0 || (size_t)n >= sizeof(line))
+        return 0;
+    return readLine(f, line, (size_t)n, buf, nbyte);
 }
 
 /* Read a text node whose core getter fills `line`. */
 static int readText(graph_inst_t *in, struct graph_fd_t *f, void *buf,
                     size_t nbyte) {
-    char line[STATS_LINE_MAX * 2];
+    char line[TEXT_LINE_MAX];
     size_t n = 0;
 
     PlatformMutexLock(in->lock);

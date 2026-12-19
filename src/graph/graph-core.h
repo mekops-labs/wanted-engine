@@ -28,7 +28,23 @@ typedef struct graph_cfg_t {
     uint16_t *stripMem[2];
     /* NULL, or `layers` list sizes, one per layer; read by GraphNew only. */
     const uint32_t *layerBytes;
+    /* NULL, or a microsecond clock that times the parts of each frame. */
+    uint64_t (*clockUs)(void);
 } graph_cfg_t;
+
+/* Layers timed apart; a higher layer counts in the last. */
+#define GRAPH_PROF_LAYERS 8
+
+/* Microseconds in each part of rendering, summed over all frames. */
+typedef struct graph_prof_t {
+    uint64_t applyUs;   /* applying commits */
+    uint64_t prepareUs; /* the rest of preparing: poses and damage */
+    uint64_t binUs;     /* sorting layers' records into row bins */
+    uint64_t clearUs;   /* clearing strips no record covers */
+    uint64_t layerUs[GRAPH_PROF_LAYERS]; /* rasterizing each layer */
+    uint64_t sendUs;                     /* in the sink, with its waits */
+    uint64_t rows;                       /* rows rendered */
+} graph_prof_t;
 
 /* Where rendered rows go. `Send` waits for the previous send, then starts
  * sending `rows` rows from `y0`. `Drain` waits for the last send. `Done` gets
@@ -109,6 +125,9 @@ int GraphFramePrepare(graph_t *g, uint64_t nowUs);
  * after -errno, GraphFrameEnd damages the whole screen. */
 int GraphFrameRender(graph_t *g, const graph_sink_t *sink);
 void GraphFrameEnd(graph_t *g);
+/* The part times and rows as of the last GraphFrameEnd. Times stay zero
+ * without a clock. */
+void GraphProfile(const graph_t *g, graph_prof_t *out);
 /* Prepare, render and end in one call. Returns the rows sent or -errno. */
 int GraphFrame(graph_t *g, uint64_t nowUs, const graph_sink_t *sink);
 
