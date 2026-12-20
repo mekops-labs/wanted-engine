@@ -12,6 +12,9 @@ Unreleased
 - A `/proc/cpu` read into a buffer the table does not fit fails with
   `EOVERFLOW`.
 - `CONFIG_WANTED_ESP_WAPP_CORE` pins wapp threads to one core on ESP-IDF.
+- Every platform defines `PlatformCpuStats`, which returns the scheduler's
+  per-task run times or `-ENOTSUP`.
+- `WantedWappCpuStats` fills `wapp_state_t.cpu_us`, a wapp's CPU time.
 - With `CONFIG_WANTED_GRAPH_PROF`, a graph screen's `prof` node reports the time
   spent in each part of rendering and the rows rendered.
 
