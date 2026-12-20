@@ -125,6 +125,10 @@ static bool resourcesDirty(const graph_t *g) {
     return false;
 }
 
+static uint64_t clockUs(const graph_t *g) {
+    return g->cfg.clockUs != NULL ? g->cfg.clockUs() : 0;
+}
+
 static void updateLayer(graph_t *g, graph_layer_t *l, const graph_res_t *res,
                         uint64_t nowUs, bool resDirty) {
     graph_paint_t p;
@@ -146,10 +150,12 @@ static void updateLayer(graph_t *g, graph_layer_t *l, const graph_res_t *res,
         return;
     }
     l->paint = p;
+    uint64_t t = clockUs(g);
     /* The bins give the layer's rows too, so the list is walked once. */
     l->nBins = visible ? GraphRasterBin(&p, res, l->live, l->liveLen, l->bins,
                                         (l->cap / 16) + 1)
                        : 0;
+    g->prof.binUs += clockUs(g) - t;
     l->binned = true;
     l->visible = l->nBins > 0;
     l->by0 = 0;
@@ -173,10 +179,6 @@ static void updateLayer(graph_t *g, graph_layer_t *l, const graph_res_t *res,
     l->sigGen = l->gen;
     l->sigVisible = visible;
     l->known = true;
-}
-
-static uint64_t clockUs(const graph_t *g) {
-    return g->cfg.clockUs != NULL ? g->cfg.clockUs() : 0;
 }
 
 static uint64_t *layerProf(graph_t *g, unsigned layer) {
@@ -206,6 +208,7 @@ int GraphFramePrepare(graph_t *g, uint64_t nowUs) {
     if (g->commitReq != g->commitApplied)
         GraphApplyCommit(g, nowUs);
     uint64_t t1 = clockUs(g);
+    uint64_t bin0 = g->prof.binUs;
     g->prof.applyUs += t1 - t0;
     memset(g->damage, 0, g->cfg.height);
     if (g->fullDamage) {
@@ -229,7 +232,7 @@ int GraphFramePrepare(graph_t *g, uint64_t nowUs) {
         g->damageLast = y;
     }
     g->settled = nowUs > g->settleUs;
-    g->prof.prepareUs += clockUs(g) - t1;
+    g->prof.prepareUs += clockUs(g) - t1 - (g->prof.binUs - bin0);
     g->prof.rows += (uint64_t)rows;
     return rows;
 }
