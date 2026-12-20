@@ -146,8 +146,8 @@ typedef struct wapp_state_t {
     uint32_t mem_pages_max; /* linear-memory page ceiling (per-wapp cap) */
     size_t mem_bytes_cur;   /* mem_pages_cur in bytes */
     size_t mem_bytes_max;   /* mem_pages_max in bytes */
-    /* CPU time the wapp's thread has run since its start; -1 without a clock.
-     */
+    /* CPU time the wapp's thread has run since its start, or -1 with no
+     * clock. */
     int64_t cpu_us;
 } wapp_state_t;
 
