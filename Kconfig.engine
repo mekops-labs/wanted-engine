@@ -34,6 +34,22 @@ config WANTED_WAMR_INTERP_FAST
 
 endchoice
 
+config WANTED_LOG_PERSIST_CAP
+	int "Bytes of the engine's log kept across a reset"
+	default 1024
+	range 0 8192
+	help
+	  Two buffers of this size (previous boot, current) mirrored into
+	  memory a reset does not clear — 8 KiB of RTC memory on ESP32-S3.
+	  0 disables it; lost on power loss.
+
+config WANTED_LOG_CAP
+	int "Bytes retained per wapp log"
+	default 2048
+	range 256 65536
+	help
+	  Most-recent output kept per wapp, times WANTED_MAX_WAPPS.
+
 endmenu
 
 menu "VFS drivers"
@@ -53,34 +69,35 @@ config WANTED_VFS_INFLATE
 	  /dev/inflate: write compressed bytes, read the decompressed stream.
 	  Drags in vendored uzlib and a 32 KiB DEFLATE window.
 
-config WANTED_VFS_SOCKET
+menuconfig WANTED_VFS_SOCKET
 	bool "socket — TCP/UDP and TLS network connections"
 	default y
 	help
 	  Backs the sockets[] section at /net/<name>. Without it a config naming a
 	  socket fails its launch with -ENODEV.
 
+if WANTED_VFS_SOCKET
+
 config WANTED_VFS_SOCKET_TLS
 	bool "secure sockets (TLS)"
-	depends on WANTED_VFS_SOCKET
 	default y
 	help
 	  Adds tcps:// and udps://, backed by OpenSSL (Linux) or mbedTLS
 	  (NuttX/ESP-IDF). Connections are encrypted but unauthenticated —
 	  no certificate verification on any backend.
 
-config WANTED_VFS_SOCKET_LISTEN
+menuconfig WANTED_VFS_SOCKET_LISTEN
 	bool "listening sockets (servers)"
-	depends on WANTED_VFS_SOCKET
 	default n
 	help
 	  Adds the listen role to sockets[]: tcp/tcps accepts (one fd per
 	  connection), udp/udps binds a datagram socket. A launch config
 	  naming "role": "listen" without this fails the wapp's launch.
 
+if WANTED_VFS_SOCKET_LISTEN
+
 config WANTED_VFS_SOCKET_MAX_CONNS
 	int "Accepted connections per listener"
-	depends on WANTED_VFS_SOCKET_LISTEN
 	default 4
 	range 1 32
 	help
@@ -88,9 +105,10 @@ config WANTED_VFS_SOCKET_MAX_CONNS
 	  paid per listening socket. A launch config's max_conns lowers it further;
 	  neither raises it. Accepting past the cap returns -ENFILE.
 
+endif # WANTED_VFS_SOCKET_LISTEN
+
 config WANTED_VFS_SOCKET_UNIX
 	bool "unix — local (AF_UNIX) domain sockets"
-	depends on WANTED_VFS_SOCKET
 	# Hosted platforms only (Linux, OpenWRT): NuttX and ESP-IDF have no
 	# AF_UNIX family. The platform gate lives in the build system, not
 	# here — wanted-autoconf.h is generated from Kconfig.engine read
@@ -106,6 +124,8 @@ config WANTED_VFS_SOCKET_UNIX
 	  Adds unix:// to sockets[]: a bare filesystem path, no port, e.g.
 	  "unix:///run/some.sock". Lets a wapp reach a same-box daemon
 	  directly, no loopback port and no extra process in between.
+
+endif # WANTED_VFS_SOCKET
 
 config WANTED_VFS_SHA256
 	bool "sha256 — streaming digest device"
@@ -128,203 +148,25 @@ config WANTED_VFS_CONFIG
 	help
 	  Mounts a config file into the wapp namespace at a chosen path.
 
-config WANTED_VFS_LOGMOUNT
+menuconfig WANTED_VFS_LOGMOUNT
 	bool "logmount — read-only view of captured wapp logs"
 	default y
 	help
 	  Backs a mounts[] entry named `log`: the per-wapp log rings as a readable
 	  directory. Read side only — the capturing console driver is always in.
 
+if WANTED_VFS_LOGMOUNT
 
 config WANTED_LOGMOUNT_MAX_OPEN
 	int "Concurrent open handles on a log mount"
-	depends on WANTED_VFS_LOGMOUNT
 	default 8
 	range 1 64
 	help
 	  Reader slots in the log mount's fd table.
 
-config WANTED_VFS_GPIO
-	bool "gpio — per-pin digital I/O"
-	default y
-	help
-	  /dev/gpio/<name>/{value,direction}, one subtree per granted pin.
-	  Needs PlatformGpio* — present on ESP-IDF and NuttX, absent on
-	  Linux (grant fails the launch until the libgpiod backing lands).
+endif # WANTED_VFS_LOGMOUNT
 
-config WANTED_VFS_UART
-	bool "uart — serial port"
-	default n
-	help
-	  /dev/uart/<port>/{data,baud,format}, one wapp holds a port
-	  exclusively. Needs PlatformUart* — present on ESP-IDF and Linux,
-	  absent on NuttX (grant fails the launch).
-
-config WANTED_VFS_FB
-	bool "fb — framebuffer"
-	default n
-	help
-	  /dev/fb/<screen>/{info,data,ctl}: pixels written to a file, made
-	  visible by an explicit flush. Screens are the headless in-memory
-	  buffers declared in the system.screens configuration.
-
-config WANTED_VFS_GRAPH
-	bool "graph — retained display list renderer"
-	depends on WANTED_VFS_FB
-	default n
-	help
-	  /dev/graph/<screen>/{info,ctl,stats,layers,images,grids}: a wapp
-	  submits a display list per layer and the engine rasterizes and moves
-	  it at the frame rate. A screen is owned by one graph grant or one fb
-	  writer, never both. Screens are the fb screens.
-
-config WANTED_VFS_FB_OBSERVE
-	bool "fb observers — read-only view of a flushed screen"
-	depends on WANTED_VFS_FB
-	default n
-	help
-	  An `observe` grant reads the last flushed image and the flushed
-	  rectangles from /dev/fb/<screen>/damage. Costs one more copy of the
-	  screen while an observer exists. Without it an `observe` grant fails
-	  the launch.
-
-config WANTED_VFS_INPUT
-	bool "input — keyboard, encoder and text events"
-	default n
-	help
-	  /dev/input/<device>/{events,info}: 8-byte event records read by one
-	  owner per device. Devices are the virtual ones declared in the
-	  system.inputs configuration, fed only through inject.
-
-config WANTED_VFS_INPUT_INJECT
-	bool "input inject — write events into a device"
-	depends on WANTED_VFS_INPUT
-	default n
-	help
-	  An `inject` grant writes event records into a device's queue, where the
-	  owner cannot tell them from real input. For tests and simulators only;
-	  without it an `inject` grant fails the launch.
-
-config WANTED_VFS_LED
-	bool "led — LEDs and backlights"
-	default n
-	help
-	  /dev/led/<name>/{brightness,max_brightness,trigger,idle_ms,idle_level,
-	  ctl}: brightness levels, fades, and the heartbeat and activity
-	  triggers. LEDs on a pin are named in the grant; a board registers the
-	  others by name.
-
-config WANTED_VFS_POWER
-	bool "power — power-mode ladder"
-	default n
-	help
-	  /dev/power/<name>/{policy,mode,event,wake,caps,rails,ctl}: a wapp
-	  declares which of five modes it uses and when to enter them; the engine
-	  runs the timers, the two-phase transitions, and the board's safety
-	  rules. A board registers its device and hooks.
-
-config WANTED_VFS_HAPTIC
-	bool "haptic — vibration motors"
-	default n
-	help
-	  /dev/haptic/<name>/{ctl,effects,busy}: named effects and timed pulses
-	  on a motor. A motor on a pin is named in the grant; a board registers
-	  the others by name. An `observe` grant gets the read-only nodes.
-
-config WANTED_VFS_RTC
-	bool "rtc — wall-clock devices"
-	default n
-	help
-	  /dev/rtc/<name>/{time,status,source}: a wall-clock device as three text
-	  files. The device named `main` sets the engine's system clock at boot
-	  and when a wapp with the `set` grant writes `time`. A board registers
-	  chip devices by name; without one, `main` is a software device that
-	  follows the system clock.
-
-config WANTED_VFS_LORA
-	bool "lora — LoRa radios"
-	default n
-	help
-	  /dev/lora/<name>/{rx,tx,ctl,status}: one owner per radio, frame
-	  records on rx, one frame per tx write. The board registers each radio
-	  with a backing and its bands; the core enforces the bands and the
-	  duty cycle.
-
-config WANTED_VFS_BLE
-	bool "ble — Bluetooth Low Energy"
-	default n
-	help
-	  /dev/ble: the BLE peripheral role behind one grant. The engine owns
-	  the host stack on every platform; the board registers the GATT
-	  table.
-
-config WANTED_BLE_GATT
-	bool "ble peripheral (GATT server and pairing)"
-	depends on WANTED_VFS_BLE
-	default y
-	help
-	  Exposes /dev/ble/peer/{state,ctl,bonds} and /dev/ble/gatt/<name>
-	  for the board-registered GATT table.
-
-config WANTED_BLE_SCAN
-	bool "ble observer (advertising scan)"
-	depends on WANTED_VFS_BLE
-	default n
-	help
-	  Exposes /dev/ble/ctl and /dev/ble/adv for advertising scans.
-
-config WANTED_BLE_CENTRAL
-	bool "ble central (GATT client)"
-	depends on WANTED_VFS_BLE
-	default n
-	help
-	  Exposes /dev/ble/central/ for outgoing BLE connections,
-	  discovery, pairing, and GATT client operations.
-
-config WANTED_BLE_L2CAP
-	bool "ble L2CAP channels"
-	depends on WANTED_VFS_BLE && WANTED_BLE_GATT
-	default n
-	help
-	  Exposes the board-registered L2CAP channels as
-	  /dev/ble/l2cap/<name> files and, with the socket driver, as
-	  "ble://<name>" sockets.
-
-config WANTED_BLE_HOST_PSRAM
-	bool "Place BLE host stack allocations in external RAM"
-	depends on WANTED_VFS_BLE
-	default n
-	help
-	  Selects external RAM allocation for the BLE host stack where the
-	  platform supports it.
-
-config WANTED_VFS_OTA
-	bool "ota — A/B firmware update"
-	default y
-	help
-	  /dev/ota control node plus /dev/ota/slot image sink, over PlatformOta*.
-	  Deselect on a target with no A/B mechanism to update into — an OpenWRT
-	  host is updated by its own package manager, not through this driver.
-
-config WANTED_VFS_WBUS
-	bool "wbus — local message bus"
-	default y
-	help
-	  /dev/wbus/{msg,status}: named objects, method calls with one reply,
-	  and events, routed by the engine under the launch grants. The
-	  engine stamps every sender and never reads a payload. Allocates its
-	  message pool when the first wapp launches. Off in the tiny envelope.
-
-config WANTED_VFS_WANTED
-	bool "wanted — the control-plane namespace"
-	default y
-	help
-	  /dev/wanted: the privileged lifecycle/registry namespace a supervisor
-	  drives. Deselect only for a fixed-function node with no supervisor —
-	  without it nothing can start, stop or install a wapp at runtime.
-
-
-menu "Built-in driver options"
+menu "pipe — named pipes"
 
 config WANTED_PIPE_BUF_SIZE
 	int "Bytes per named pipe"
@@ -359,75 +201,17 @@ config WANTED_PIPE_RUNTIME_GRANTS
 	  a running wapp. Sizes a table inside the wapp's pipe grant, allocated
 	  once at launch.
 
-config WANTED_WBUS_PAYLOAD_MAX
-	int "wbus payload bytes"
-	depends on WANTED_VFS_WBUS
-	default 256
-	range 16 65535
+endmenu
+
+menuconfig WANTED_VFS_GPIO
+	bool "gpio — per-pin digital I/O"
+	default y
 	help
-	  Largest payload of one wbus message. A slot is this plus the
-	  64-byte header.
+	  /dev/gpio/<name>/{value,direction}, one subtree per granted pin.
+	  Needs PlatformGpio* — present on ESP-IDF and NuttX, absent on
+	  Linux (grant fails the launch until the libgpiod backing lands).
 
-config WANTED_WBUS_POOL
-	int "wbus message slots"
-	depends on WANTED_VFS_WBUS
-	default 16
-	range 2 256
-	help
-	  Message slots shared by the whole engine, allocated at the first
-	  grant. A call takes two: the request and its reserved reply.
-
-config WANTED_WBUS_QUEUE
-	int "wbus messages queued per endpoint"
-	depends on WANTED_VFS_WBUS
-	default 8
-	range 1 64
-
-config WANTED_WBUS_PENDING
-	int "wbus calls pending per endpoint"
-	depends on WANTED_VFS_WBUS
-	default 4
-	range 1 16
-	help
-	  Calls an endpoint may have sent without a reply. Also sizes the
-	  engine-wide table of pending calls, endpoints times this.
-
-config WANTED_WBUS_EP_PER_WAPP
-	int "wbus endpoints per wapp"
-	depends on WANTED_VFS_WBUS
-	default 2
-	range 1 8
-
-config WANTED_WBUS_ENDPOINTS
-	int "wbus endpoints in the engine"
-	depends on WANTED_VFS_WBUS
-	default 0
-	range 0 128
-	help
-	  0 means WANTED_MAX_WAPPS plus 2.
-
-config WANTED_WBUS_SUBS
-	int "wbus subscriptions per endpoint"
-	depends on WANTED_VFS_WBUS
-	default 4
-	range 1 16
-
-config WANTED_WBUS_CLAUSES
-	int "wbus clauses per grant"
-	depends on WANTED_VFS_WBUS
-	default 8
-	range 1 16
-	help
-	  Clauses one wapp's wbus grant may list. A longer grant fails the
-	  launch.
-
-config WANTED_WBUS_OBJECTS
-	int "wbus objects in the engine"
-	depends on WANTED_VFS_WBUS
-	default 8
-	range 1 64
-	help
-	  Objects all wapps may serve at once.
+if WANTED_VFS_GPIO
 
 config WANTED_GPIO_MAX_PINS
 	int "Pins per gpio grant"
@@ -437,9 +221,20 @@ config WANTED_GPIO_MAX_PINS
 	  Pins one wapp's gpio grant may name. Sizes a per-wapp table of names
 	  and addresses, and a local array in the driver's readdir.
 
+endif # WANTED_VFS_GPIO
+
+menuconfig WANTED_VFS_UART
+	bool "uart — serial port"
+	default n
+	help
+	  /dev/uart/<port>/{data,baud,format}, one wapp holds a port
+	  exclusively. Needs PlatformUart* — present on ESP-IDF and Linux,
+	  absent on NuttX (grant fails the launch).
+
+if WANTED_VFS_UART
+
 config WANTED_UART_BUF_SIZE
 	int "Bytes per UART ring, each direction"
-	depends on WANTED_VFS_UART
 	default 512
 	range 128 8192
 	help
@@ -447,17 +242,38 @@ config WANTED_UART_BUF_SIZE
 	  receive ring bounds how far a wapp can fall behind a talking peer before
 	  bytes are lost.
 
+endif # WANTED_VFS_UART
+
+menuconfig WANTED_VFS_FB
+	bool "fb — framebuffer"
+	default n
+	help
+	  /dev/fb/<screen>/{info,data,ctl}: pixels written to a file, made
+	  visible by an explicit flush. Screens are the headless in-memory
+	  buffers declared in the system.screens configuration.
+
+if WANTED_VFS_FB
+
 config WANTED_FB_MAX_SCREENS
 	int "Screens the fb driver can hold"
-	depends on WANTED_VFS_FB
 	default 2
 	range 1 8
 	help
 	  Size of the engine-wide screen table.
 
+menuconfig WANTED_VFS_FB_OBSERVE
+	bool "fb observers — read-only view of a flushed screen"
+	default n
+	help
+	  An `observe` grant reads the last flushed image and the flushed
+	  rectangles from /dev/fb/<screen>/damage. Costs one more copy of the
+	  screen while an observer exists. Without it an `observe` grant fails
+	  the launch.
+
+if WANTED_VFS_FB_OBSERVE
+
 config WANTED_FB_MAX_OBSERVERS
 	int "Observers per screen"
-	depends on WANTED_VFS_FB_OBSERVE
 	default 4
 	range 1 16
 	help
@@ -465,34 +281,42 @@ config WANTED_FB_MAX_OBSERVERS
 
 config WANTED_FB_DAMAGE_QUEUE
 	int "Flushed rectangles queued per observer"
-	depends on WANTED_VFS_FB_OBSERVE
 	default 16
 	range 2 256
 	help
 	  An observer that falls behind by more than this many flushes has its
 	  queue replaced by one full-screen rectangle.
 
+endif # WANTED_VFS_FB_OBSERVE
+
+menuconfig WANTED_VFS_GRAPH
+	bool "graph — retained display list renderer"
+	default n
+	help
+	  /dev/graph/<screen>/{info,ctl,stats,layers,images,grids}: a wapp
+	  submits a display list per layer and the engine rasterizes and moves
+	  it at the frame rate. A screen is owned by one graph grant or one fb
+	  writer, never both. Screens are the fb screens.
+
+if WANTED_VFS_GRAPH
+
 config WANTED_GRAPH_MAX_LAYERS
 	int "Layers one graph grant may ask for"
-	depends on WANTED_VFS_GRAPH
 	default 8
 	range 1 32
 
 config WANTED_GRAPH_MAX_IMAGES
 	int "Images one graph grant may ask for"
-	depends on WANTED_VFS_GRAPH
 	default 8
 	range 0 64
 
 config WANTED_GRAPH_MAX_GRIDS
 	int "Text grids one graph grant may ask for"
-	depends on WANTED_VFS_GRAPH
 	default 2
 	range 0 16
 
 config WANTED_GRAPH_STRIP_ROWS
 	int "Rows rendered and sent per strip"
-	depends on WANTED_VFS_GRAPH
 	default 16
 	range 1 64
 	help
@@ -500,39 +324,82 @@ config WANTED_GRAPH_STRIP_ROWS
 
 config WANTED_GRAPH_FRAME_HZ
 	int "Highest graph frame rate"
-	depends on WANTED_VFS_GRAPH
 	default 60
 	range 1 120
 
 config WANTED_GRAPH_EXTRAPOLATE_MS
 	int "Longest a layer moves on its own velocity"
-	depends on WANTED_VFS_GRAPH
 	default 2000
 	range 0 10000
 	help
 	  After a committed transform a layer moves at its velocity for this
 	  long, then holds its last position.
 
+endif # WANTED_VFS_GRAPH
+
+endif # WANTED_VFS_FB
+
+menuconfig WANTED_VFS_INPUT
+	bool "input — keyboard, encoder and text events"
+	default n
+	help
+	  /dev/input/<device>/{events,info}: 8-byte event records read by one
+	  owner per device. Devices are the virtual ones declared in the
+	  system.inputs configuration, fed only through inject.
+
+if WANTED_VFS_INPUT
+
+config WANTED_VFS_INPUT_INJECT
+	bool "input inject — write events into a device"
+	default n
+	help
+	  An `inject` grant writes event records into a device's queue, where the
+	  owner cannot tell them from real input. For tests and simulators only;
+	  without it an `inject` grant fails the launch.
+
 config WANTED_INPUT_MAX_DEVICES
 	int "Devices the input driver can hold"
-	depends on WANTED_VFS_INPUT
 	default 2
 	range 1 8
 	help
 	  Size of the engine-wide device table. Each device holds a 64-event queue.
 
+endif # WANTED_VFS_INPUT
+
+menuconfig WANTED_VFS_LED
+	bool "led — LEDs and backlights"
+	default n
+	help
+	  /dev/led/<name>/{brightness,max_brightness,trigger,idle_ms,idle_level,
+	  ctl}: brightness levels, fades, and the heartbeat and activity
+	  triggers. LEDs on a pin are named in the grant; a board registers the
+	  others by name.
+
+if WANTED_VFS_LED
+
 config WANTED_LED_MAX_DEVICES
 	int "LEDs the led driver can hold"
-	depends on WANTED_VFS_LED
 	default 4
 	range 1 8
 	help
 	  Size of the engine-wide LED table, shared by board devices and the
 	  pin LEDs of live grants.
 
+endif # WANTED_VFS_LED
+
+menuconfig WANTED_VFS_POWER
+	bool "power — power-mode ladder"
+	default n
+	help
+	  /dev/power/<name>/{policy,mode,event,wake,caps,rails,ctl}: a wapp
+	  declares which of five modes it uses and when to enter them; the engine
+	  runs the timers, the two-phase transitions, and the board's safety
+	  rules. A board registers its device and hooks.
+
+if WANTED_VFS_POWER
+
 config WANTED_POWER_MAX_DEVICES
 	int "Devices the power driver can hold"
-	depends on WANTED_VFS_POWER
 	default 1
 	range 1 2
 	help
@@ -540,33 +407,68 @@ config WANTED_POWER_MAX_DEVICES
 
 config WANTED_POWER_MAX_CLIENTS
 	int "Suspend and resume clients"
-	depends on WANTED_VFS_POWER
 	default 8
 	range 1 16
 	help
 	  Drivers and boards that take part in suspend and resume.
 
+endif # WANTED_VFS_POWER
+
+menuconfig WANTED_VFS_HAPTIC
+	bool "haptic — vibration motors"
+	default n
+	help
+	  /dev/haptic/<name>/{ctl,effects,busy}: named effects and timed pulses
+	  on a motor. A motor on a pin is named in the grant; a board registers
+	  the others by name. An `observe` grant gets the read-only nodes.
+
+if WANTED_VFS_HAPTIC
+
 config WANTED_HAPTIC_MAX_DEVICES
 	int "Motors the haptic driver can hold"
-	depends on WANTED_VFS_HAPTIC
 	default 2
 	range 1 4
 	help
 	  Size of the engine-wide motor table, shared by board devices and the
 	  pin motors of live grants.
 
+endif # WANTED_VFS_HAPTIC
+
+menuconfig WANTED_VFS_RTC
+	bool "rtc — wall-clock devices"
+	default n
+	help
+	  /dev/rtc/<name>/{time,status,source}: a wall-clock device as three text
+	  files. The device named `main` sets the engine's system clock at boot
+	  and when a wapp with the `set` grant writes `time`. A board registers
+	  chip devices by name; without one, `main` is a software device that
+	  follows the system clock.
+
+if WANTED_VFS_RTC
+
 config WANTED_RTC_MAX_DEVICES
 	int "Clock devices the rtc driver can hold"
-	depends on WANTED_VFS_RTC
 	default 2
 	range 1 4
 	help
 	  Size of the engine-wide clock device table, shared by board devices and
 	  the software `main`.
 
+endif # WANTED_VFS_RTC
+
+menuconfig WANTED_VFS_LORA
+	bool "lora — LoRa radios"
+	default n
+	help
+	  /dev/lora/<name>/{rx,tx,ctl,status}: one owner per radio, frame
+	  records on rx, one frame per tx write. The board registers each radio
+	  with a backing and its bands; the core enforces the bands and the
+	  duty cycle.
+
+if WANTED_VFS_LORA
+
 config WANTED_LORA_MAX_DEVICES
 	int "Radios the lora driver can hold"
-	depends on WANTED_VFS_LORA
 	default 1
 	range 1 4
 	help
@@ -574,98 +476,56 @@ config WANTED_LORA_MAX_DEVICES
 
 config WANTED_LORA_QUEUE_LEN
 	int "Received frames queued per radio"
-	depends on WANTED_VFS_LORA
 	default 16
 	range 2 64
 	help
 	  Each frame takes about 280 bytes. A full queue drops its oldest frame.
 
-config WANTED_BLE_GATT_RX_QUEUE
-	int "Bytes per GATT write receive queue"
-	depends on WANTED_VFS_BLE
-	default 2048
-	range 64 65536
-	help
-	  Capacity of each writable characteristic's incoming value queue.
-	  It holds at most one value per 8 bytes of capacity.
+endif # WANTED_VFS_LORA
 
-config WANTED_BLE_GATT_TX_QUEUE
-	int "Bytes per GATT read transmit queue"
-	depends on WANTED_VFS_BLE
-	default 2048
-	range 64 65536
+menuconfig WANTED_VFS_BLE
+	bool "ble — Bluetooth Low Energy"
+	default n
 	help
-	  Capacity of each QUEUE-mode readable characteristic's outgoing queue.
-	  It holds at most one value per 8 bytes of capacity.
+	  /dev/ble: the BLE peripheral role behind one grant. The engine owns
+	  the host stack on every platform; the board registers the GATT
+	  table.
 
-config WANTED_BLE_GATT_MAX_SVCS
-	int "Maximum registered GATT services"
-	depends on WANTED_VFS_BLE
-	default 4
-	range 1 16
-	help
-	  Bounds the board-registered GATT service table.
+if WANTED_VFS_BLE
 
-config WANTED_BLE_GATT_MAX_CHRS
-	int "Maximum registered GATT characteristics"
-	depends on WANTED_VFS_BLE
-	default 8
-	range 1 32
+config WANTED_BLE_GATT
+	bool "ble peripheral (GATT server and pairing)"
+	default y
 	help
-	  Bounds total characteristics across all registered GATT services.
+	  Exposes /dev/ble/peer/{state,ctl,bonds} and /dev/ble/gatt/<name>
+	  for the board-registered GATT table.
 
-config WANTED_BLE_MAX_BONDS
-	int "Maximum stored BLE peer bonds"
-	depends on WANTED_VFS_BLE
-	default 3
-	range 1 16
+config WANTED_BLE_SCAN
+	bool "ble observer (advertising scan)"
+	default n
 	help
-	  Maximum bonded centrals persisted by the BLE backing.
+	  Exposes /dev/ble/ctl and /dev/ble/adv for advertising scans.
 
-config WANTED_BLE_PREFERRED_MTU
-	int "Preferred BLE ATT MTU (bytes)"
-	depends on WANTED_VFS_BLE
-	default 247
-	range 23 517
+config WANTED_BLE_CENTRAL
+	bool "ble central (GATT client)"
+	default n
 	help
-	  ATT MTU negotiated with connected peers.
+	  Exposes /dev/ble/central/ for outgoing BLE connections,
+	  discovery, pairing, and GATT client operations.
 
-config WANTED_BLE_MAX_CONNECTIONS
-	int "Maximum concurrent BLE connections"
-	depends on WANTED_VFS_BLE
-	default 1
-	range 1 2
+menuconfig WANTED_BLE_L2CAP
+	bool "ble L2CAP channels"
+	depends on WANTED_BLE_GATT
+	default n
 	help
-	  Controller connection slots.
+	  Exposes the board-registered L2CAP channels as
+	  /dev/ble/l2cap/<name> files and, with the socket driver, as
+	  "ble://<name>" sockets.
 
-config WANTED_BLE_ADV_QUEUE
-	int "Queued BLE advertising reports"
-	depends on WANTED_VFS_BLE
-	default 16
-	range 4 128
-	help
-	  Capacity of the advertising report ring buffer under /dev/ble/adv.
-
-config WANTED_BLE_CENTRAL_NOTIFY_QUEUE
-	int "Queued BLE central notifications per subscription"
-	depends on WANTED_VFS_BLE
-	default 16
-	range 4 128
-	help
-	  Maximum queued notifications or indications per open notify file.
-
-config WANTED_BLE_CENTRAL_NOTIFY_FILES
-	int "BLE central notify files open at once"
-	depends on WANTED_VFS_BLE
-	default 4
-	range 1 8
-	help
-	  Notify queues allocated when a wapp is granted the central role.
-	  Each holds WANTED_BLE_CENTRAL_NOTIFY_QUEUE values of up to 512 bytes.
+if WANTED_BLE_L2CAP
 
 config WANTED_BLE_L2CAP_MAX_CHANNELS
 	int "Maximum registered BLE L2CAP channels"
-	depends on WANTED_BLE_L2CAP
 	default 3
 	range 1 8
 	help
@@ -673,7 +533,6 @@ config WANTED_BLE_L2CAP_MAX_CHANNELS
 
 config WANTED_BLE_L2CAP_RX_SDUS
 	int "Queued SDUs per BLE L2CAP channel"
-	depends on WANTED_BLE_L2CAP
 	default 2
 	range 1 8
 	help
@@ -682,7 +541,6 @@ config WANTED_BLE_L2CAP_RX_SDUS
 
 config WANTED_BLE_L2CAP_MSYS_BLOCKS
 	int "NimBLE large message blocks for L2CAP"
-	depends on WANTED_BLE_L2CAP
 	default 48
 	range 24 512
 	help
@@ -693,9 +551,102 @@ config WANTED_BLE_L2CAP_MSYS_BLOCKS
 	  48 blocks and no error; each block costs 320 bytes of the host's
 	  memory.
 
+endif # WANTED_BLE_L2CAP
+
+config WANTED_BLE_HOST_PSRAM
+	bool "Place BLE host stack allocations in external RAM"
+	default n
+	help
+	  Selects external RAM allocation for the BLE host stack where the
+	  platform supports it.
+
+config WANTED_BLE_GATT_RX_QUEUE
+	int "Bytes per GATT write receive queue"
+	default 2048
+	range 64 65536
+	help
+	  Capacity of each writable characteristic's incoming value queue.
+	  It holds at most one value per 8 bytes of capacity.
+
+config WANTED_BLE_GATT_TX_QUEUE
+	int "Bytes per GATT read transmit queue"
+	default 2048
+	range 64 65536
+	help
+	  Capacity of each QUEUE-mode readable characteristic's outgoing queue.
+	  It holds at most one value per 8 bytes of capacity.
+
+config WANTED_BLE_GATT_MAX_SVCS
+	int "Maximum registered GATT services"
+	default 4
+	range 1 16
+	help
+	  Bounds the board-registered GATT service table.
+
+config WANTED_BLE_GATT_MAX_CHRS
+	int "Maximum registered GATT characteristics"
+	default 8
+	range 1 32
+	help
+	  Bounds total characteristics across all registered GATT services.
+
+config WANTED_BLE_MAX_BONDS
+	int "Maximum stored BLE peer bonds"
+	default 3
+	range 1 16
+	help
+	  Maximum bonded centrals persisted by the BLE backing.
+
+config WANTED_BLE_PREFERRED_MTU
+	int "Preferred BLE ATT MTU (bytes)"
+	default 247
+	range 23 517
+	help
+	  ATT MTU negotiated with connected peers.
+
+config WANTED_BLE_MAX_CONNECTIONS
+	int "Maximum concurrent BLE connections"
+	default 1
+	range 1 2
+	help
+	  Controller connection slots.
+
+config WANTED_BLE_ADV_QUEUE
+	int "Queued BLE advertising reports"
+	default 16
+	range 4 128
+	help
+	  Capacity of the advertising report ring buffer under /dev/ble/adv.
+
+config WANTED_BLE_CENTRAL_NOTIFY_QUEUE
+	int "Queued BLE central notifications per subscription"
+	default 16
+	range 4 128
+	help
+	  Maximum queued notifications or indications per open notify file.
+
+config WANTED_BLE_CENTRAL_NOTIFY_FILES
+	int "BLE central notify files open at once"
+	default 4
+	range 1 8
+	help
+	  Notify queues allocated when a wapp is granted the central role.
+	  Each holds WANTED_BLE_CENTRAL_NOTIFY_QUEUE values of up to 512 bytes.
+
+endif # WANTED_VFS_BLE
+
+menuconfig WANTED_VFS_OTA
+	bool "ota — A/B firmware update"
+	default y
+	help
+	  /dev/ota control node plus /dev/ota/slot image sink, over PlatformOta*.
+	  Deselect on a target with no A/B mechanism to update into — an OpenWRT
+	  host is updated by its own package manager, not through this driver.
+
+if WANTED_VFS_OTA
+
 config WANTED_OTA_SLOT_ROOT
 	string "OTA slot directory (host backings)"
-	depends on WANTED_VFS_OTA
 	default "/boot"
 	help
 	  Directory holding slot_a/, slot_b/ and the active_slot.txt pointer. Used
@@ -704,29 +655,94 @@ config WANTED_OTA_SLOT_ROOT
 
 config WANTED_OTA_IMAGE_NAME
 	string "Image filename inside a slot"
-	depends on WANTED_VFS_OTA
 	default "zImage"
 	help
 	  Filename written inside slot_a/ or slot_b/. The bootloader picks the slot
 	  by directory, so this name is the same in both.
 
-config WANTED_LOG_PERSIST_CAP
-	int "Bytes of the engine's log kept across a reset"
-	default 1024
-	range 0 8192
-	help
-	  Two buffers of this size (previous boot, current) mirrored into
-	  memory a reset does not clear — 8 KiB of RTC memory on ESP32-S3.
-	  0 disables it; lost on power loss.
+endif # WANTED_VFS_OTA
 
-config WANTED_LOG_CAP
-	int "Bytes retained per wapp log"
-	default 2048
-	range 256 65536
+menuconfig WANTED_VFS_WBUS
+	bool "wbus — local message bus"
+	default y
 	help
-	  Most-recent output kept per wapp, times WANTED_MAX_WAPPS.
+	  /dev/wbus/{msg,status}: named objects, method calls with one reply,
+	  and events, routed by the engine under the launch grants. The
+	  engine stamps every sender and never reads a payload. Allocates its
+	  message pool when the first wapp launches. Off in the tiny envelope.
 
-endmenu
+if WANTED_VFS_WBUS
+
+config WANTED_WBUS_PAYLOAD_MAX
+	int "wbus payload bytes"
+	default 256
+	range 16 65535
+	help
+	  Largest payload of one wbus message. A slot is this plus the
+	  64-byte header.
+
+config WANTED_WBUS_POOL
+	int "wbus message slots"
+	default 16
+	range 2 256
+	help
+	  Message slots shared by the whole engine, allocated at the first
+	  grant. A call takes two: the request and its reserved reply.
+
+config WANTED_WBUS_QUEUE
+	int "wbus messages queued per endpoint"
+	default 8
+	range 1 64
+
+config WANTED_WBUS_PENDING
+	int "wbus calls pending per endpoint"
+	default 4
+	range 1 16
+	help
+	  Calls an endpoint may have sent without a reply. Also sizes the
+	  engine-wide table of pending calls, endpoints times this.
+
+config WANTED_WBUS_EP_PER_WAPP
+	int "wbus endpoints per wapp"
+	default 2
+	range 1 8
+
+config WANTED_WBUS_ENDPOINTS
+	int "wbus endpoints in the engine"
+	default 0
+	range 0 128
+	help
+	  0 means WANTED_MAX_WAPPS plus 2.
+
+config WANTED_WBUS_SUBS
+	int "wbus subscriptions per endpoint"
+	default 4
+	range 1 16
+
+config WANTED_WBUS_CLAUSES
+	int "wbus clauses per grant"
+	default 8
+	range 1 16
+	help
+	  Clauses one wapp's wbus grant may list. A longer grant fails the
+	  launch.
+
+config WANTED_WBUS_OBJECTS
+	int "wbus objects in the engine"
+	default 8
+	range 1 64
+	help
+	  Objects all wapps may serve at once.
+
+endif # WANTED_VFS_WBUS
+
+config WANTED_VFS_WANTED
+	bool "wanted — the control-plane namespace"
+	default y
+	help
+	  /dev/wanted: the privileged lifecycle/registry namespace a supervisor
+	  drives. Deselect only for a fixed-function node with no supervisor —
+	  without it nothing can start, stop or install a wapp at runtime.
 
 endmenu
 
