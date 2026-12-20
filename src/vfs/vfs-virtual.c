@@ -111,7 +111,7 @@ vfs_driver_t *VfsVirtualInit(const wapp_t *wapp, const char *opt) {
 }
 
 /* True when an entry before `i` names the same driver as entry `i`. */
-static bool mountedEarlier(const vfs_driver_ctx_t c, int i) {
+static bool mountedEarlier(const struct vfs_driver_ctx_t *c, int i) {
     for (int j = 0; j < i; j++) {
         if (c->entries[j].drv == c->entries[i].drv)
             return true;
