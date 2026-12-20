@@ -532,7 +532,8 @@ screen's `fb` registration.
   ctl       (w)   "commit" | "blank on" | "blank off"
   stats     (r)   "frames <n> skipped <n> render_p95_us <n> frame_max_us <n>\n"
   prof      (r)   "apply_us <n> prepare_us <n> bin_us <n> clear_us <n>
-                   send_us <n> rows <n> layer_us <n>,<n>,...\n" on one line
+                   send_us <n> rows <n> layer_us <n>,<n>,...\n" on one line,
+                   with CONFIG_WANTED_GRAPH_PROF only
   layers/<n>/
     list    (w)   the layer's display list
     xform   (rw)  "<ax> <ay> <px> <py> <rot> <zoom> <vx> <vy> <vrot> <ease-ms>\n"
@@ -640,15 +641,16 @@ rows into two buffers, one drawn while the other is sent, and redraws only the
 rows a commit, a moving layer, an image write or a `blank off` touched. A frame
 with no damage sends nothing. A frame that cannot start on time is counted in
 `stats` as skipped. `stats` reports the p95 render time over the last 256
-rendered frames and the slowest frame since the grant started. `prof` reports
-the microseconds spent, summed since the grant started, in applying commits
-(`apply_us`), the rest of preparing a frame (`prepare_us`), sorting layers'
-records into row bins (`bin_us`), clearing strips (`clear_us`), the sink, waits
-included (`send_us`), and rasterizing each layer (`layer_us`, layers 0 to 7, a
-higher layer counted in the last), with the rows rendered (`rows`). The first
-read of an open takes the snapshot that every later read of that open serves.
-A reader takes differences between two opens. While the screen is blanked no frame renders; `commit` applies the
-staged changes and returns.
+rendered frames and the slowest frame since the grant started. With
+`CONFIG_WANTED_GRAPH_PROF`, `prof` reports the microseconds spent, summed since
+the grant started, in applying commits (`apply_us`), the rest of preparing a
+frame (`prepare_us`), sorting layers' records into row bins (`bin_us`), clearing
+strips (`clear_us`), the sink, waits included (`send_us`), and rasterizing each
+layer (`layer_us`, layers 0 to 7, a higher layer counted in the last), with the
+rows rendered (`rows`). The first read of an open takes the snapshot that every
+later read of that open serves. A reader takes differences between two opens.
+While the screen is blanked no frame renders; `commit` applies the staged
+changes and returns.
 
 **Backings.** A screen without a board sink renders into its `fb` pixels, so
 `fb` observers see every frame: one `damage` record per rendered frame covers

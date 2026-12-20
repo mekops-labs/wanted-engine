@@ -513,6 +513,14 @@ config WANTED_GRAPH_EXTRAPOLATE_MS
 	  After a committed transform a layer moves at its velocity for this
 	  long, then holds its last position.
 
+config WANTED_GRAPH_PROF
+	bool "Report the time spent in each part of rendering"
+	depends on WANTED_VFS_GRAPH
+	default n
+	help
+	  Adds /dev/graph/<screen>/prof. It costs clock reads in every strip
+	  and a snapshot in each open descriptor of the driver.
+
 config WANTED_INPUT_MAX_DEVICES
 	int "Devices the input driver can hold"
 	depends on WANTED_VFS_INPUT

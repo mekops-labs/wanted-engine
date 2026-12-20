@@ -12,8 +12,8 @@ Unreleased
 - A `/proc/cpu` read into a buffer the table does not fit fails with
   `EOVERFLOW`.
 - `CONFIG_WANTED_ESP_WAPP_CORE` pins wapp threads to one core on ESP-IDF.
-- A graph screen's `prof` node reports the time spent in each part of rendering
-  and the rows rendered.
+- With `CONFIG_WANTED_GRAPH_PROF`, a graph screen's `prof` node reports the time
+  spent in each part of rendering and the rows rendered.
 
 ### Changed
 

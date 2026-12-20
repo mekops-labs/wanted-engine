@@ -34,7 +34,6 @@ static const char id[] = {'G', 'r', 'a', 'p'};
 #define POLL_SLEEP_NS NS_PER_MS
 #define STATS_RING 256
 #define STATS_LINE_MAX 128
-#define PROF_LINE_MAX 512
 #define TEXT_LINE_MAX 256
 #define TEXT_MAX 200
 #define LIST_MIN 64
@@ -185,7 +184,13 @@ static uint64_t nowNs(void) {
     return t;
 }
 
+#ifdef CONFIG_WANTED_GRAPH_PROF
+#define PROF_LINE_MAX 512
 static uint64_t clockUs(void) { return nowNs() / 1000U; }
+#define PROF_CLOCK clockUs
+#else
+#define PROF_CLOCK NULL
+#endif
 
 /* Sleep up to `ns`, at least a millisecond; a stop ends it early. */
 static void waitNs(graph_inst_t *in, uint64_t ns) {
@@ -381,7 +386,7 @@ static int newInst(const inst_cfg_t *c, graph_inst_t **out) {
                        CONFIG_WANTED_GRAPH_EXTRAPOLATE_MS,
                        {NULL, NULL},
                        c->layerBytes,
-                       clockUs};
+                       PROF_CLOCK};
     if (in->sink != NULL && in->sink->ops->StripAlloc != NULL) {
         size_t bytes = (size_t)w * CONFIG_WANTED_GRAPH_STRIP_ROWS * 2;
         for (int i = 0; i < 2; i++) {
@@ -812,7 +817,9 @@ struct graph_fd_t {
     uint8_t idx;
     bool nonblock;
     uint32_t offset;
+#ifdef CONFIG_WANTED_GRAPH_PROF
     graph_prof_t prof; /* taken when a read of `prof` starts */
+#endif
 };
 
 struct vfs_driver_ctx_t {
@@ -933,7 +940,13 @@ static int resolve(const graph_inst_t *in, const char *path, uint8_t *node,
         const char *name;
         uint8_t node;
     } flat[] = {
-        {"info", N_INFO}, {"ctl", N_CTL}, {"stats", N_STATS}, {"prof", N_PROF}};
+        {"info", N_INFO},
+        {"ctl", N_CTL},
+        {"stats", N_STATS},
+#ifdef CONFIG_WANTED_GRAPH_PROF
+        {"prof", N_PROF},
+#endif
+    };
     for (size_t i = 0; i < sizeof(flat) / sizeof(flat[0]); i++) {
         if (strcmp(tok, flat[i].name) == 0) {
             char extra[4];
@@ -1132,6 +1145,7 @@ static int readStats(graph_inst_t *in, struct graph_fd_t *f, void *buf,
     return n < 0 ? 0 : readLine(f, line, (size_t)n, buf, nbyte);
 }
 
+#ifdef CONFIG_WANTED_GRAPH_PROF
 static unsigned long long ull(uint64_t v) { return (unsigned long long)v; }
 
 /* Every read of one open serves the line of the snapshot its first took. */
@@ -1159,6 +1173,7 @@ static int readProf(graph_inst_t *in, struct graph_fd_t *f, void *buf,
         return 0;
     return readLine(f, line, (size_t)n, buf, nbyte);
 }
+#endif
 
 /* Read a text node whose core getter fills `line`. */
 static int readText(graph_inst_t *in, struct graph_fd_t *f, void *buf,
@@ -1221,8 +1236,10 @@ static int _Read(vfs_driver_ctx_t d, int fd, void *buf, size_t nbyte) {
         return readText(d->in, f, buf, nbyte);
     case N_STATS:
         return readStats(d->in, f, buf, nbyte);
+#ifdef CONFIG_WANTED_GRAPH_PROF
     case N_PROF:
         return readProf(d->in, f, buf, nbyte);
+#endif
     case N_IDATA:
     case N_CELLS:
         return readData(d->in, f, buf, nbyte);
@@ -1470,7 +1487,9 @@ static int readDirOf(const graph_inst_t *in, const struct graph_fd_t *f,
         entries[n++] = (vfs_dir_entry_t){"ctl", VFS_FILETYPE_CHARACTER_DEVICE};
         entries[n++] =
             (vfs_dir_entry_t){"stats", VFS_FILETYPE_CHARACTER_DEVICE};
+#ifdef CONFIG_WANTED_GRAPH_PROF
         entries[n++] = (vfs_dir_entry_t){"prof", VFS_FILETYPE_CHARACTER_DEVICE};
+#endif
         entries[n++] = (vfs_dir_entry_t){"layers", VFS_FILETYPE_DIRECTORY};
         if (in->images > 0)
             entries[n++] = (vfs_dir_entry_t){"images", VFS_FILETYPE_DIRECTORY};
