@@ -19,7 +19,6 @@ config WANTED_ESP_CPU_STATS
     default n
     select FREERTOS_USE_TRACE_FACILITY
     select FREERTOS_GENERATE_RUN_TIME_STATS
-    select FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER
     select FREERTOS_USE_STATS_FORMATTING_FUNCTIONS
     select FREERTOS_VTASKLIST_INCLUDE_COREID
     help
@@ -28,6 +27,7 @@ config WANTED_ESP_CPU_STATS
         preempted, and which /proc/cpu and /proc/wapps/<name>/cpu report.
         They cost RAM and a counter read at each task switch. Without it a
         wapp's run is wall time, /proc/cpu is absent and a wapp's cpu reads -1.
+        The run-time stats clock must stay the ESP timer, its default.
 
 config WANTED_ESP_WAPP_CORE
     int "Core that wapp threads run on (-1: any)"
