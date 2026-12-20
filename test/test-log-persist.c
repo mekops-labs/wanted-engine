@@ -10,10 +10,7 @@
 
 #include "dummy-fs.h"
 
-/* ═══════════════════════════════════════════════════════════════════════════
- * log_persist — the engine's ring across a reset
- * ═══════════════════════════════════════════════════════════════════════════
- */
+/* ══ log_persist — the engine's ring across a reset ══ */
 
 TEST_GROUP(log_persist);
 
@@ -75,7 +72,7 @@ TEST(log_persist, PowerLossLeavesNoPreviousLog) {
     reboot();
     WantedLogCapture("wanted: before the power went\n", 30);
 
-    /* Losing power clears the region, so the magic no longer matches. */
+    /* Losing power clears the region, and the magic with it. */
     DummyPersistMemClear();
     reboot();
 

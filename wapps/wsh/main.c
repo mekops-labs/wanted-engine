@@ -11,11 +11,8 @@
 #define VERSION "unknown"
 #endif
 
-/**
-   @brief Execute shell built-in or launch program.
-   @param args Null terminated list of arguments.
-   @return 1 if the shell should continue running, 0 if it should terminate
- */
+/* Run a built-in or launch a program for the NULL-terminated `args`.
+ * Returns 1 to keep the shell running, 0 to end it. */
 int wsh_execute(char **args)
 {
     int i;
@@ -37,10 +34,7 @@ int wsh_execute(char **args)
     return 1;
 }
 
-/**
-   @brief Read a line of input from stdin.
-   @return The line from stdin.
- */
+/* Read a line from stdin. */
 char *wsh_read_line(void)
 {
     char *line = NULL;
@@ -59,11 +53,7 @@ char *wsh_read_line(void)
 
 #define LSH_TOK_BUFSIZE 64
 #define LSH_TOK_DELIM " \t\r\n\a"
-/**
-   @brief Split a line into tokens (very naively).
-   @param line The line.
-   @return Null-terminated array of tokens.
- */
+/* Split `line` into a NULL-terminated array of tokens, naively. */
 char **wsh_split_line(char *line)
 {
     int bufsize = LSH_TOK_BUFSIZE, position = 0;
@@ -118,12 +108,7 @@ void wsh_loop(void)
     } while (status);
 }
 
-/**
-   @brief Main entry point.
-   @param argc Argument count.
-   @param argv Argument vector.
-   @return status code
- */
+/* Main entry point; returns the shell's exit status. */
 int main()
 {
     // Load config files, if any.

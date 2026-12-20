@@ -9,10 +9,7 @@
 
 #include "dummy-fs.h"
 
-/* ═══════════════════════════════════════════════════════════════════════════
- * platform_clock — deterministic monotonic counter
- * ═══════════════════════════════════════════════════════════════════════════
- */
+/* ══ platform_clock — deterministic monotonic counter ══ */
 
 TEST_GROUP(platform_clock);
 
@@ -161,10 +158,7 @@ TEST_GROUP_RUNNER(platform_clock) {
     RUN_TEST_CASE(platform_clock, Reset_ClearsTheSetTimeAndTheInjectedFailure);
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
- * platform_rng — deterministic xorshift32
- * ═══════════════════════════════════════════════════════════════════════════
- */
+/* ══ platform_rng — deterministic xorshift32 ══ */
 
 TEST_GROUP(platform_rng);
 

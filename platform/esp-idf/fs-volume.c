@@ -12,10 +12,8 @@
 
 const char *PlatformVolumeRoot(void) { return VOLUME_ROOT; }
 
-/* Read a whole small file. Sized by the caller's buffer rather than by stat,
- * so a file that grows between the two cannot overrun it. Standard stdio
- * against the LittleFS mount, same as the rest of this file's callers already
- * use (e.g. the Wi-Fi bring-up credential store). */
+/* Read a whole small file through stdio on the LittleFS mount. Sized by the
+ * caller's buffer, so a file that grows after a stat cannot overrun it. */
 int PlatformReadSmallFile(const char *path, char *buf, size_t bufLen) {
     if (path == NULL || buf == NULL || bufLen < 2)
         return -EINVAL;

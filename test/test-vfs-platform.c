@@ -14,10 +14,7 @@
 
 #include "dummy-fs.h"
 
-/* ═══════════════════════════════════════════════════════════════════════════
- * vfs_platform_driver — driver vtable exercised directly, no WASM layer
- * ═══════════════════════════════════════════════════════════════════════════
- */
+/* ══ vfs_platform_driver — the driver vtable, no WASM layer ══ */
 
 TEST_GROUP(vfs_platform_driver);
 
@@ -219,10 +216,7 @@ TEST_GROUP_RUNNER(vfs_platform_driver) {
     RUN_TEST_CASE(vfs_platform_driver, Mkdir_DuplicateReturnsEexist);
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
- * wasi_preopen_fs — VfsRename / VfsMkdir through a preopen-backed VFS
- * ═══════════════════════════════════════════════════════════════════════════
- */
+/* ══ wasi_preopen_fs — VfsRename / VfsMkdir through a preopen-backed VFS ══ */
 
 TEST_GROUP(wasi_preopen_fs);
 

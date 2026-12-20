@@ -7,10 +7,7 @@
 #include <wasi.h>
 #include <wasi/wasi_types.h>
 
-/* ═══════════════════════════════════════════════════════════════════════════
- * wasi_rights — per-preopen capability masks, seed grants, non-binding lookup
- * ═══════════════════════════════════════════════════════════════════════════
- */
+/* ══ wasi_rights — preopen rights masks, seed grants, lookup ══ */
 
 TEST_GROUP(wasi_rights);
 

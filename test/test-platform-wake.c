@@ -10,10 +10,7 @@
 #include <platform.h>
 #include <vfs.h>
 
-/* ═══════════════════════════════════════════════════════════════════════════
- * platform_wake — the descriptor a blocking wait watches beside its own
- * ═══════════════════════════════════════════════════════════════════════════
- */
+/* ══ platform_wake — the descriptor a blocking wait also watches ══ */
 
 TEST_GROUP(platform_wake);
 

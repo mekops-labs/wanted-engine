@@ -23,10 +23,7 @@ static const char *afterStamp(const char *s) {
     return (s[0] == '[' && s[1] == '+' && sp != NULL) ? sp + 1 : s;
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
- * vfs_log_driver — log console driver (src/vfs/vfs-log.c)
- * ═══════════════════════════════════════════════════════════════════════════
- */
+/* ══ vfs_log_driver — log console driver (src/vfs/vfs-log.c) ══ */
 
 TEST_GROUP(vfs_log_driver);
 
@@ -109,10 +106,7 @@ TEST_GROUP_RUNNER(vfs_log_driver) {
     RUN_TEST_CASE(vfs_log_driver, WriteNullBufIsIgnored);
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
- * log_store — ring buffer store (src/log-store.c)
- * ═══════════════════════════════════════════════════════════════════════════
- */
+/* ══ log_store — ring buffer store (src/log-store.c) ══ */
 
 TEST_GROUP(log_store);
 
