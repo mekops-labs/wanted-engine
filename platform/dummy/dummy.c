@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <platform.h>
@@ -44,6 +45,13 @@ void PlatformMemoryStats(size_t *heap_used, size_t *heap_total) {
         *heap_used = 0;
     if (heap_total)
         *heap_total = 0;
+}
+
+int PlatformCpuStats(char *out, size_t cap) {
+    if (out == NULL || cap == 0)
+        return 0;
+    int n = snprintf(out, cap, "uptime_us:\t5000000\nIDLE0\t0\t4000000\t1\n");
+    return n < 0 ? -EIO : n;
 }
 
 void PlatformStorageStats(size_t *free_b, size_t *total_b) {

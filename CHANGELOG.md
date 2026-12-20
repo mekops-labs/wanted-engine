@@ -4,8 +4,21 @@ Changelog
 Unreleased
 ----------
 
+### Added
+
+- `/proc/wapps/<name>/cpu` reports the CPU time the wapp's thread has run.
+- `/proc/cpu` lists every scheduler task's run time, core and task number on
+  ESP-IDF.
+- A `/proc/cpu` read into a buffer the table does not fit fails with
+  `EOVERFLOW`.
+- `CONFIG_WANTED_ESP_WAPP_CORE` pins wapp threads to one core on ESP-IDF.
+
 ### Changed
 
+- `pair open` disconnects a bonded BLE central, and one that reconnects while
+  the window is open, while the bond store has room.
+- A bonded central cannot pair anew while the pairing window is open with room
+  in the bond store; `forget` it first.
 - `menuconfig` lists each driver's options under the driver's own entry.
 - `CONFIG_WANTED_LOG_CAP` and `CONFIG_WANTED_LOG_PERSIST_CAP` are in the
   General menu.

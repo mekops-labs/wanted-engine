@@ -530,6 +530,8 @@ int PlatformWappGetState(wapp_state_t *wapps, size_t appsLen) {
         WantedWappMemStats(
             wapps[r].status == RUNNING ? state.threads[i].data.wamr : NULL,
             &wapps[r]);
+        WantedWappCpuStats((const wapp_data_t *)&state.threads[i].data,
+                           wapps[r].status == RUNNING, &wapps[r]);
         r++;
     }
 

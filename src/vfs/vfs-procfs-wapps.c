@@ -25,8 +25,8 @@
 #define WAPP_READ_MAX 128
 
 /* Leaves under /proc/wapps/<name>/. */
-static const char *const LEAVES[] = {"state", "image",  "version",
-                                     "id",    "memory", "exit_code"};
+static const char *const LEAVES[] = {"state",  "image",     "version", "id",
+                                     "memory", "exit_code", "cpu"};
 #define N_LEAVES (sizeof(LEAVES) / sizeof(LEAVES[0]))
 
 /* Split a sub-path into its wapp name and leaf. Accepted forms, with no leading
@@ -107,6 +107,8 @@ static int renderLeaf(const char *leaf, const wapp_state_t *st, char *out,
                         st->mem_bytes_cur, st->mem_bytes_max,
                         (unsigned int)st->mem_pages_cur,
                         (unsigned int)st->mem_pages_max);
+    if (strcmp(leaf, "cpu") == 0)
+        return snprintf(out, cap, "cpu_us:\t%lld\n", (long long)st->cpu_us);
     return -ENOENT;
 }
 

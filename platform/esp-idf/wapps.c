@@ -124,6 +124,12 @@ static int startWorker(pthread_t *t, wapp_data_t *data, int isSupervisor) {
     cfg.stack_size = CONFIG_WANTED_WASM_WORKER_STACK_SIZE;
     cfg.prio = (size_t)(basePriority + (isSupervisor ? 1 : 0));
     cfg.thread_name = isSupervisor ? "wapp-super" : "wapp";
+#if CONFIG_WANTED_ESP_WAPP_CORE >= 0 &&                                        \
+    CONFIG_WANTED_ESP_WAPP_CORE < CONFIG_FREERTOS_NUMBER_OF_CORES
+    /* The FPU would otherwise pin a wapp to the core it happened to be on. */
+    if (!isSupervisor)
+        cfg.pin_to_core = CONFIG_WANTED_ESP_WAPP_CORE;
+#endif
 #if CONFIG_IDF_TARGET_ESP32
     /* Worker threads read the flash-backed registry, and the classic part
      * disables its cache for a flash op, during which a PSRAM stack is
@@ -404,6 +410,8 @@ int PlatformWappGetState(wapp_state_t *wapps, size_t appsLen) {
         WantedWappMemStats(
             wapps[r].status == RUNNING ? state.threads[i].data.wamr : NULL,
             &wapps[r]);
+        WantedWappCpuStats((const wapp_data_t *)&state.threads[i].data,
+                           wapps[r].status == RUNNING, &wapps[r]);
         r++;
     }
 

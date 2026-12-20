@@ -83,6 +83,7 @@ TEST(procfs_wapps, WappDirListsLeaves) {
     TEST_ASSERT_TRUE(HasBytes(buf, used, "state", 5));
     TEST_ASSERT_TRUE(HasBytes(buf, used, "memory", 6));
     TEST_ASSERT_TRUE(HasBytes(buf, used, "exit_code", 9));
+    TEST_ASSERT_TRUE(HasBytes(buf, used, "cpu", 3));
     VfsClose(vfs, fd);
 }
 
@@ -114,6 +115,21 @@ TEST(procfs_wapps, MemoryLeafRendersAccounting) {
     TEST_ASSERT_NOT_NULL(strstr(buf, "linear_max:\t131072 B"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "pages_cur:\t1"));
     TEST_ASSERT_NOT_NULL(strstr(buf, "pages_max:\t2"));
+    VfsClose(vfs, fd);
+}
+
+TEST(procfs_wapps, CpuLeafRendersRunTime) {
+    wapp_state_t s = mkstate("w1");
+    s.cpu_us = 1234567;
+    DummyWappStateSeed(&s, 1);
+
+    char buf[64] = {0};
+    int fd = VfsOpen(vfs, "/proc/wapps/w1/cpu", VFS_O_RDONLY);
+    TEST_ASSERT_TRUE(fd >= 0);
+    int n = VfsRead(vfs, fd, buf, sizeof(buf) - 1);
+    TEST_ASSERT_TRUE(n > 0);
+    buf[n] = '\0';
+    TEST_ASSERT_EQUAL_STRING("cpu_us:\t1234567\n", buf);
     VfsClose(vfs, fd);
 }
 
@@ -171,6 +187,7 @@ TEST_GROUP_RUNNER(procfs_wapps) {
     RUN_TEST_CASE(procfs_wapps, WappDirListsLeaves);
     RUN_TEST_CASE(procfs_wapps, StateLeafReportsRunning);
     RUN_TEST_CASE(procfs_wapps, MemoryLeafRendersAccounting);
+    RUN_TEST_CASE(procfs_wapps, CpuLeafRendersRunTime);
     RUN_TEST_CASE(procfs_wapps, ObservabilityLeavesRender);
     RUN_TEST_CASE(procfs_wapps, UnknownWappReturnsEnoent);
     RUN_TEST_CASE(procfs_wapps, UnknownLeafReturnsEnoent);

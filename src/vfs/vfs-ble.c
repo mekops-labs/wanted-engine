@@ -843,6 +843,21 @@ static void centralEnterIdleLocked(const char *reason, ble_actions_t *act) {
 }
 #endif
 
+/* An open window with room for a bond keeps bonded phones off the link. */
+static bool windowWantsNewLocked(void) {
+    return core.windowOpen && core.bondCount < CONFIG_WANTED_BLE_MAX_BONDS;
+}
+
+/* A bonded phone's link goes while the window is open, so a new phone can
+ * find the device; it reconnects once the window closes. */
+static void openWindowLocked(uint32_t secs, ble_actions_t *act) {
+    core.windowOpen = true;
+    core.windowDeadlineMs = nowMs() + (uint64_t)secs * BLE_MS_PER_S;
+    if (core.connected && core.bondedLink && windowWantsNewLocked())
+        act->disconnect = true;
+    reconcileAdvLocked(act);
+}
+
 /* Advance pairing window, comparison, and ATT indication deadlines. */
 static void checkTimersLocked(uint64_t now, ble_actions_t *act) {
     if (core.windowOpen && now >= core.windowDeadlineMs) {
@@ -1431,7 +1446,12 @@ void BleOnControllerReady(bool ready, uint8_t advSets, bool extScan) {
 void BleOnConnected(const uint8_t peerAddr[BLE_ADDR_LEN]) {
     if (core.lock == NULL || peerAddr == NULL)
         return;
+    ble_actions_t act;
+    memset(&act, 0, sizeof(act));
     PlatformMutexLock(core.lock);
+    /* A bonded phone that reconnects at once would hold the link the window
+     * opened for a new phone; drop it before it encrypts. */
+    act.disconnect = windowWantsNewLocked() && findBondLocked(peerAddr) >= 0;
     core.connected = true;
     core.encrypted = false;
     core.bondedLink = false;
@@ -1452,6 +1472,7 @@ void BleOnConnected(const uint8_t peerAddr[BLE_ADDR_LEN]) {
     updateSnapshotsLocked();
     notifyWaitersLocked();
     PlatformMutexUnlock(core.lock);
+    execActions(&act);
 }
 
 void BleOnDisconnected(void) {
@@ -1484,8 +1505,13 @@ void BleOnDisconnected(void) {
 void BleOnEncrypted(bool bonded, const uint8_t idAddr[BLE_ADDR_LEN]) {
     if (core.lock == NULL || idAddr == NULL)
         return;
+    ble_actions_t act;
+    memset(&act, 0, sizeof(act));
     PlatformMutexLock(core.lock);
-    if (core.connected) {
+    if (core.connected && bonded && windowWantsNewLocked()) {
+        /* An open window is for a new phone; a bonded one waits. */
+        act.disconnect = true;
+    } else if (core.connected) {
         core.encrypted = true;
         core.connNeedsPair = false;
         if (bonded) {
@@ -1497,6 +1523,7 @@ void BleOnEncrypted(bool bonded, const uint8_t idAddr[BLE_ADDR_LEN]) {
         notifyWaitersLocked();
     }
     PlatformMutexUnlock(core.lock);
+    execActions(&act);
 }
 
 void BleOnMtu(uint16_t mtu) {
@@ -2673,10 +2700,7 @@ static int writePeerCtl(const void *raw, size_t nbyte) {
 
     if (strcmp(buf, "pair open") == 0) {
         PlatformMutexLock(core.lock);
-        core.windowOpen = true;
-        core.windowDeadlineMs =
-            nowMs() + (uint64_t)BLE_WINDOW_DEFAULT_S * BLE_MS_PER_S;
-        reconcileAdvLocked(&act);
+        openWindowLocked(BLE_WINDOW_DEFAULT_S, &act);
         PlatformMutexUnlock(core.lock);
         execActions(&act);
         return (int)nbyte;
@@ -2687,9 +2711,7 @@ static int writePeerCtl(const void *raw, size_t nbyte) {
             secs < BLE_WINDOW_MIN_S || secs > BLE_WINDOW_MAX_S)
             return -EINVAL;
         PlatformMutexLock(core.lock);
-        core.windowOpen = true;
-        core.windowDeadlineMs = nowMs() + (uint64_t)secs * BLE_MS_PER_S;
-        reconcileAdvLocked(&act);
+        openWindowLocked(secs, &act);
         PlatformMutexUnlock(core.lock);
         execActions(&act);
         return (int)nbyte;

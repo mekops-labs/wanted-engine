@@ -437,10 +437,20 @@ int PlatformWappGetState(wapp_state_t *wapps, size_t appsLen) {
         WantedWappMemStats(
             wapps[r].status == RUNNING ? state.threads[i].data.wamr : NULL,
             &wapps[r]);
+        WantedWappCpuStats((const wapp_data_t *)&state.threads[i].data,
+                           wapps[r].status == RUNNING, &wapps[r]);
         r++;
     }
 
     return r;
+}
+
+/* The signature is the platform API's; this host keeps no task run times. */
+// NOLINTNEXTLINE(readability-non-const-parameter)
+int PlatformCpuStats(char *out, size_t cap) {
+    (void)out;
+    (void)cap;
+    return -ENOTSUP;
 }
 
 #if defined(__GLIBC__)

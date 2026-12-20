@@ -361,6 +361,14 @@ static int ensureWamrInit(void) {
     return 0;
 }
 
+/* /proc/cpu — the scheduler's per-task run times via PlatformCpuStats. */
+static int procReadCpu(vfs_ctx_t c, void *buf, size_t bufLen) {
+    (void)c;
+    if (bufLen == 0)
+        return 0;
+    return PlatformCpuStats((char *)buf, bufLen);
+}
+
 /* /proc/memory — wasm stack size + platform heap via PlatformMemoryStats. */
 static int procReadMemory(vfs_ctx_t c, void *buf, size_t bufLen) {
     (void)c;
@@ -630,7 +638,7 @@ static uint32_t wappMaxMemoryPages(wasm_module_t module) {
 }
 #endif
 
-int WantedWappRun(wapp_data_t *ctx) {
+static int wappRun(wapp_data_t *ctx) {
     wasm_function_inst_t f = NULL;
     wapp_t *wapp;
     vfs_tarfs_ctx_t *tarfs = NULL;
@@ -803,6 +811,8 @@ int WantedWappRun(wapp_data_t *ctx) {
     VfsSetPrivileged(ctx->vfs, wapp->cfg.privileged);
     ProcFs_RegisterDir(ctx->vfs, "wapps", &WappsProcDirOps, true);
     ProcFs_Register(ctx->vfs, "memory", procReadMemory, true);
+    if (PlatformCpuStats(NULL, 0) != -ENOTSUP)
+        ProcFs_Register(ctx->vfs, "cpu", procReadCpu, true);
     /* clock_quality is unprivileged — any wapp may read it to decide whether
      * to trust the wall clock. */
     ProcFs_Register(ctx->vfs, "clock_quality", WantedProcReadClockQuality,
@@ -1116,6 +1126,38 @@ _freeTarfs:
     DEBUG_TRACE("end");
 
     return ret < 0 ? ret : -1;
+}
+
+/* Each slot's thread CPU clock, taken as its run starts; guarded by
+ * wappTeardownLock, which the run creates first. */
+static plat_cpu_clock_t wappCpu[CONFIG_WANTED_MAX_WAPPS];
+
+int WantedWappRun(wapp_data_t *ctx) {
+    if (ctx == NULL || ctx->id >= CONFIG_WANTED_MAX_WAPPS)
+        return wappRun(ctx);
+    ensureTeardownLock();
+    PlatformMutexLock(wappTeardownLock);
+    PlatformThreadCpuClock(&wappCpu[ctx->id]);
+    PlatformMutexUnlock(wappTeardownLock);
+    int r = wappRun(ctx);
+    /* The thread ends after this, and a clock must not outlive its task. */
+    PlatformMutexLock(wappTeardownLock);
+    wappCpu[ctx->id].valid = false;
+    PlatformMutexUnlock(wappTeardownLock);
+    return r;
+}
+
+void WantedWappCpuStats(const wapp_data_t *ctx, bool running,
+                        wapp_state_t *out) {
+    out->cpu_us = -1;
+    if (!running || ctx == NULL || ctx->id >= CONFIG_WANTED_MAX_WAPPS ||
+        wappTeardownLock == NULL)
+        return;
+    PlatformMutexLock(wappTeardownLock);
+    int64_t ns = PlatformThreadCpuNs(&wappCpu[ctx->id]);
+    PlatformMutexUnlock(wappTeardownLock);
+    if (ns >= 0)
+        out->cpu_us = ns / 1000;
 }
 
 void WantedWappStop(wapp_data_t *ctx) {
