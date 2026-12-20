@@ -15,8 +15,10 @@ Unreleased
 
 ### Changed
 
-- `pair open` disconnects a bonded BLE central, and one that reconnects with
-  its keys while the window is open, so a new central can connect.
+- `pair open` disconnects a bonded BLE central, and one that reconnects while
+  the window is open, while the bond store has room.
+- A bonded central cannot pair anew while the pairing window is open with room
+  in the bond store; `forget` it first.
 
 0.39.4 (2026-12-14)
 -------------------

@@ -928,7 +928,7 @@ TEST(ble_peer, PairLifecycleForgetAndControllerReset) {
 }
 
 /* An open window is for a new phone: a bonded one is dropped, and one that
- * reconnects with its keys is dropped again until the window closes. */
+ * reconnects is dropped again, at connect or once encrypted. */
 TEST(ble_peer, OpenWindowMakesRoomForANewPhone) {
     fake.bonds[0] = (ble_bond_t){{0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x01}, 0};
     fake.bondCount = 1;
@@ -945,15 +945,47 @@ TEST(ble_peer, OpenWindowMakesRoomForANewPhone) {
     TEST_ASSERT_FALSE(fake.lastAdv.filterAccept);
 
     BleOnConnected(PEER_A);
-    BleOnEncrypted(true, PEER_A);
     TEST_ASSERT_EQUAL_INT(2, fake.disconnectCalls);
+    BleOnDisconnected();
+
+    /* An address resolved only at encryption is dropped then. */
+    BleOnConnected(PEER_D);
+    TEST_ASSERT_EQUAL_INT(2, fake.disconnectCalls);
+    BleOnEncrypted(true, PEER_A);
+    TEST_ASSERT_EQUAL_INT(3, fake.disconnectCalls);
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_CONNECTED, BlePeerState());
+    BleOnDisconnected();
+
+    BleOnConnected(PEER_B);
+    TEST_ASSERT_EQUAL_INT(3, fake.disconnectCalls);
     TEST_ASSERT_EQUAL_INT(BLE_PEER_CONNECTED, BlePeerState());
     BleOnDisconnected();
 
     TEST_ASSERT_GREATER_THAN_INT(0, ctlWrite(&wappA, "pair close"));
     BleOnConnected(PEER_A);
     BleOnEncrypted(true, PEER_A);
-    TEST_ASSERT_EQUAL_INT(2, fake.disconnectCalls);
+    TEST_ASSERT_EQUAL_INT(3, fake.disconnectCalls);
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_BONDED, BlePeerState());
+}
+
+/* With no room for a bond, a new phone cannot pair: the bonded one stays. */
+TEST(ble_peer, FullBondStoreKeepsTheBondedPhoneThroughTheWindow) {
+    fake.bonds[0] = (ble_bond_t){{0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x01}, 0};
+    fake.bonds[1] = (ble_bond_t){{0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x02}, 0};
+    fake.bonds[2] = (ble_bond_t){{0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x03}, 0};
+    fake.bondCount = CONFIG_WANTED_BLE_MAX_BONDS;
+    BleOnControllerReady(true, 1, false);
+    BleOnConnected(PEER_A);
+    BleOnEncrypted(true, PEER_A);
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_BONDED, BlePeerState());
+
+    TEST_ASSERT_GREATER_THAN_INT(0, ctlWrite(&wappA, "pair open 30"));
+    TEST_ASSERT_EQUAL_INT(0, fake.disconnectCalls);
+    TEST_ASSERT_EQUAL_INT(BLE_PEER_BONDED, BlePeerState());
+    BleOnDisconnected();
+    BleOnConnected(PEER_A);
+    BleOnEncrypted(true, PEER_A);
+    TEST_ASSERT_EQUAL_INT(0, fake.disconnectCalls);
     TEST_ASSERT_EQUAL_INT(BLE_PEER_BONDED, BlePeerState());
 }
 
@@ -964,6 +996,7 @@ TEST_GROUP_RUNNER(ble_peer) {
     RUN_TEST_CASE(ble_peer, FullBondStoreRefusesNewPairing);
     RUN_TEST_CASE(ble_peer, PairLifecycleForgetAndControllerReset);
     RUN_TEST_CASE(ble_peer, OpenWindowMakesRoomForANewPhone);
+    RUN_TEST_CASE(ble_peer, FullBondStoreKeepsTheBondedPhoneThroughTheWindow);
 }
 
 /* ── GATT queues, stores, notify, indicate ───────────────────────────────── */
