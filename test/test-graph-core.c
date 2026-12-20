@@ -453,6 +453,44 @@ TEST(graph_core, ACommitOrAnUnblankAfterSettlingIsDrawn) {
 
 /* ── Damage ──────────────────────────────────────────────────────────────── */
 
+static uint64_t ticks;
+static uint64_t tickClock(void) { return ++ticks; }
+
+TEST(graph_core, AClockTimesEachPartOfAFrame) {
+    graph_cfg_t cfg = {W,
+                       H,
+                       4,
+                       2,
+                       2,
+                       LISTB,
+                       IMG_BYTES,
+                       CELLS,
+                       STRIP,
+                       2000,
+                       {NULL, NULL},
+                       NULL,
+                       tickClock};
+    graph_prof_t p;
+    GraphFree(g);
+    g = GraphNew(&cfg);
+    TEST_ASSERT_NOT_NULL(g);
+    GraphProfile(g, &p);
+    TEST_ASSERT_TRUE(p.rows == 0 && p.sendUs == 0);
+    stageRect(2, 0, 0, 8, 8, RED);
+    commit();
+    frame();
+    GraphProfile(g, &p);
+    TEST_ASSERT_TRUE(p.rows == H);
+    TEST_ASSERT_TRUE(p.applyUs > 0 && p.prepareUs > 0 && p.binUs > 0);
+    TEST_ASSERT_TRUE(p.clearUs > 0 && p.sendUs > 0);
+    TEST_ASSERT_TRUE(p.layerUs[2] > 0);
+    TEST_ASSERT_TRUE(p.layerUs[0] == 0 && p.layerUs[3] == 0);
+    frame();
+    graph_prof_t q;
+    GraphProfile(g, &q);
+    TEST_ASSERT_TRUE(q.rows == H && q.layerUs[2] == p.layerUs[2]);
+}
+
 TEST(graph_core, AFrameWithNoChangeSendsNothing) {
     stageRect(0, 4, 4, 8, 8, RED);
     commit();
@@ -854,6 +892,7 @@ TEST(graph_core, InfoLine) {
 
 TEST_GROUP_RUNNER(graph_core) {
     RUN_TEST_CASE(graph_core, FirstFrameClearsTheScreen);
+    RUN_TEST_CASE(graph_core, AClockTimesEachPartOfAFrame);
     RUN_TEST_CASE(graph_core, StagedChangesStayInvisibleUntilCommit);
     RUN_TEST_CASE(graph_core, CommitShowsEveryLayerChangeTogether);
     RUN_TEST_CASE(graph_core, ACommitDuringARenderWaitsForTheNextFrame);

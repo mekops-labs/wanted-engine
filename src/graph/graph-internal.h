@@ -107,6 +107,8 @@ struct graph_t {
     uint32_t quietFrames; /* frames that skipped the layers */
     int damageFirst;      /* bounding rows of this frame's damage */
     int damageLast;
+    graph_prof_t prof;      /* render thread only */
+    graph_prof_t profShown; /* copied at GraphFrameEnd, under the lock */
 };
 
 /* Apply every staged change. `nowUs` starts motion for new transforms. */

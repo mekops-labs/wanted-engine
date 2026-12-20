@@ -145,6 +145,7 @@ sanitize-graph:
     - just setconfig WANTED_VFS_FB=y
     - just setconfig WANTED_VFS_FB_OBSERVE=y
     - just setconfig WANTED_VFS_GRAPH=y
+    - just setconfig WANTED_GRAPH_PROF=y
     - just build
     - cd build-sanitize && ctest --output-on-failure -R '^graph'
 
@@ -158,6 +159,7 @@ coverage:
     - just setconfig WANTED_VFS_FB=y
     - just setconfig WANTED_VFS_FB_OBSERVE=y
     - just setconfig WANTED_VFS_GRAPH=y
+    - just setconfig WANTED_GRAPH_PROF=y
     - just setconfig WANTED_VFS_INPUT=y
     - just setconfig WANTED_VFS_INPUT_INJECT=y
     - just setconfig WANTED_VFS_LED=y

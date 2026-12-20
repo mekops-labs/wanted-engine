@@ -12,6 +12,14 @@
 #include <platform.h>
 #include <vfs-devfs.h>
 #include <vfs-drivers.h>
+
+#ifdef CONFIG_WANTED_GRAPH_PROF
+#define PROF_ENTRY "prof,"
+#define PROF_WRITE_RC (-EPERM)
+#else
+#define PROF_ENTRY ""
+#define PROF_WRITE_RC (-ENOENT)
+#endif
 #include <vfs-fb.h>
 #include <vfs-graph.h>
 #include <vfs.h>
@@ -307,7 +315,8 @@ TEST(graph_tree, DirectoriesListTheGrantedNodes) {
     TEST_ASSERT_EQUAL_INT(0, listDir(&gp, "/dev/graph", out, sizeof(out)));
     TEST_ASSERT_EQUAL_STRING("main", out);
     TEST_ASSERT_EQUAL_INT(0, listDir(&gp, "/dev/graph/main", out, sizeof(out)));
-    TEST_ASSERT_EQUAL_STRING("info,ctl,stats,layers,images,grids", out);
+    TEST_ASSERT_EQUAL_STRING("info,ctl,stats," PROF_ENTRY "layers,images,grids",
+                             out);
     TEST_ASSERT_EQUAL_INT(
         0, listDir(&gp, "/dev/graph/main/layers", out, sizeof(out)));
     TEST_ASSERT_EQUAL_STRING("0,1", out);
@@ -347,11 +356,11 @@ TEST(graph_tree, UngrantedNamesAndNumbersAreEnoent) {
     TEST_ASSERT_EQUAL_INT(-ENOENT, readNode(&gp, "/dev/graph/main/grids/0/size",
                                             out, sizeof(out)));
     TEST_ASSERT_EQUAL_INT(0, listDir(&gp, "/dev/graph/main", out, sizeof(out)));
-    TEST_ASSERT_EQUAL_STRING("info,ctl,stats,layers", out);
+    TEST_ASSERT_EQUAL_STRING("info,ctl,stats," PROF_ENTRY "layers", out);
 }
 
 TEST(graph_tree, InfoAndStatsFormats) {
-    char out[128];
+    char out[512];
     TEST_ASSERT_GREATER_THAN(
         0, readNode(&gp, "/dev/graph/main/info", out, sizeof(out)));
     TEST_ASSERT_EQUAL_STRING("64 48 rgb565 60 2 2 1\n", out);
@@ -361,6 +370,19 @@ TEST(graph_tree, InfoAndStatsFormats) {
     TEST_ASSERT_NOT_NULL(strstr(out, " skipped "));
     TEST_ASSERT_NOT_NULL(strstr(out, " render_p95_us "));
     TEST_ASSERT_NOT_NULL(strstr(out, " frame_max_us "));
+    TEST_ASSERT_NULL(strstr(out, "apply_us"));
+#ifdef CONFIG_WANTED_GRAPH_PROF
+    TEST_ASSERT_GREATER_THAN(
+        0, readNode(&gp, "/dev/graph/main/prof", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_INT(0, strncmp(out, "apply_us ", 9));
+    TEST_ASSERT_NOT_NULL(strstr(out, " send_us "));
+    TEST_ASSERT_NOT_NULL(strstr(out, " rows "));
+    TEST_ASSERT_NOT_NULL(strstr(out, " layer_us 0,"));
+    TEST_ASSERT_EQUAL_INT('\n', out[strlen(out) - 1]);
+#else
+    TEST_ASSERT_EQUAL_INT(
+        -ENOENT, readNode(&gp, "/dev/graph/main/prof", out, sizeof(out)));
+#endif
 }
 
 TEST(graph_tree, ModesOfTheNodes) {
@@ -373,6 +395,8 @@ TEST(graph_tree, ModesOfTheNodes) {
         -EPERM, readNode(&gp, "/dev/graph/main/grids/0/ctl", out, sizeof(out)));
     TEST_ASSERT_EQUAL_INT(-EPERM, writeNode(&gp, "/dev/graph/main/info", "x"));
     TEST_ASSERT_EQUAL_INT(-EPERM, writeNode(&gp, "/dev/graph/main/stats", "x"));
+    TEST_ASSERT_EQUAL_INT(PROF_WRITE_RC,
+                          writeNode(&gp, "/dev/graph/main/prof", "x"));
     TEST_ASSERT_EQUAL_INT(-EISDIR, writeNode(&gp, "/dev/graph/main", "x"));
     TEST_ASSERT_EQUAL_INT(-EINVAL,
                           writeNode(&gp, "/dev/graph/main/ctl", "nope"));
@@ -531,6 +555,51 @@ TEST(graph_render, StatsCountFramesWithDamage) {
     }
     TEST_ASSERT_GREATER_OR_EQUAL(1, frames);
 }
+
+#ifdef CONFIG_WANTED_GRAPH_PROF
+static unsigned long long profRows(const char *line) {
+    unsigned long long rows = 0;
+    const char *r = strstr(line, " rows ");
+    if (r != NULL)
+        (void)sscanf(r, " rows %llu", &rows);
+    return rows;
+}
+
+/* A frame between two reads of one open does not tear its line. */
+TEST(graph_render, ProfServesOneSnapshotPerOpen) {
+    char a[512];
+    char c[512];
+    char b[512];
+    drawRect(&gp, 0, 8, 8, 16, 16, RED);
+    writeNode(&gp, "/dev/graph/main/ctl", "commit");
+    TEST_ASSERT_TRUE(waitPixel("main", 10, 10, RED));
+    msleep(50);
+
+    int fd = VfsOpen(gp.vfs, "/dev/graph/main/prof", VFS_O_RDONLY);
+    TEST_ASSERT_GREATER_OR_EQUAL(0, fd);
+    int got = VfsRead(gp.vfs, fd, a, 10);
+    TEST_ASSERT_EQUAL_INT(10, got);
+    TEST_ASSERT_GREATER_THAN(
+        0, readNode(&gp, "/dev/graph/main/prof", c, sizeof(c)));
+
+    drawRect(&gp, 0, 40, 30, 8, 8, RED);
+    writeNode(&gp, "/dev/graph/main/ctl", "commit");
+    TEST_ASSERT_TRUE(waitPixel("main", 42, 32, RED));
+    b[0] = '\0';
+    for (int i = 0; i < WAIT_MS / 5 && profRows(b) <= profRows(c); i++) {
+        readNode(&gp, "/dev/graph/main/prof", b, sizeof(b));
+        msleep(5);
+    }
+    TEST_ASSERT_GREATER_THAN(profRows(c), profRows(b));
+
+    int n;
+    while ((n = VfsRead(gp.vfs, fd, a + got, sizeof(a) - 1 - (size_t)got)) > 0)
+        got += n;
+    VfsClose(gp.vfs, fd);
+    a[got] = '\0';
+    TEST_ASSERT_EQUAL_STRING(c, a);
+}
+#endif
 
 TEST(graph_render, BlankStopsFramesAndCommitReturnsAtOnce) {
     TEST_ASSERT_EQUAL_INT(8, writeNode(&gp, "/dev/graph/main/ctl", "blank on"));
@@ -989,6 +1058,9 @@ TEST_GROUP_RUNNER(graph_tree) {
 TEST_GROUP_RUNNER(graph_render) {
     RUN_TEST_CASE(graph_render, CommitShowsTheListInTheScreenPixels);
     RUN_TEST_CASE(graph_render, StatsCountFramesWithDamage);
+#ifdef CONFIG_WANTED_GRAPH_PROF
+    RUN_TEST_CASE(graph_render, ProfServesOneSnapshotPerOpen);
+#endif
     RUN_TEST_CASE(graph_render, BlankStopsFramesAndCommitReturnsAtOnce);
     RUN_TEST_CASE(graph_render, TransformMovesTheLayer);
 }

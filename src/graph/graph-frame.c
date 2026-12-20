@@ -125,6 +125,10 @@ static bool resourcesDirty(const graph_t *g) {
     return false;
 }
 
+static uint64_t clockUs(const graph_t *g) {
+    return g->cfg.clockUs != NULL ? g->cfg.clockUs() : 0;
+}
+
 static void updateLayer(graph_t *g, graph_layer_t *l, const graph_res_t *res,
                         uint64_t nowUs, bool resDirty) {
     graph_paint_t p;
@@ -146,10 +150,12 @@ static void updateLayer(graph_t *g, graph_layer_t *l, const graph_res_t *res,
         return;
     }
     l->paint = p;
+    uint64_t t = clockUs(g);
     /* The bins give the layer's rows too, so the list is walked once. */
     l->nBins = visible ? GraphRasterBin(&p, res, l->live, l->liveLen, l->bins,
                                         (l->cap / 16) + 1)
                        : 0;
+    g->prof.binUs += clockUs(g) - t;
     l->binned = true;
     l->visible = l->nBins > 0;
     l->by0 = 0;
@@ -175,6 +181,11 @@ static void updateLayer(graph_t *g, graph_layer_t *l, const graph_res_t *res,
     l->known = true;
 }
 
+static uint64_t *layerProf(graph_t *g, unsigned layer) {
+    return &g->prof.layerUs[layer < GRAPH_PROF_LAYERS ? layer
+                                                      : GRAPH_PROF_LAYERS - 1];
+}
+
 int GraphFramePrepare(graph_t *g, uint64_t nowUs) {
     int rows = 0;
 
@@ -193,8 +204,12 @@ int GraphFramePrepare(graph_t *g, uint64_t nowUs) {
         g->quietFrames++;
         return 0;
     }
+    uint64_t t0 = clockUs(g);
     if (g->commitReq != g->commitApplied)
         GraphApplyCommit(g, nowUs);
+    uint64_t t1 = clockUs(g);
+    uint64_t bin0 = g->prof.binUs;
+    g->prof.applyUs += t1 - t0;
     memset(g->damage, 0, g->cfg.height);
     if (g->fullDamage) {
         memset(g->damage, 1, g->cfg.height);
@@ -217,6 +232,8 @@ int GraphFramePrepare(graph_t *g, uint64_t nowUs) {
         g->damageLast = y;
     }
     g->settled = nowUs > g->settleUs;
+    g->prof.prepareUs += clockUs(g) - t1 - (g->prof.binUs - bin0);
+    g->prof.rows += (uint64_t)rows;
     return rows;
 }
 
@@ -257,8 +274,11 @@ int GraphFrameRender(graph_t *g, const graph_sink_t *sink) {
             n++;
         uint16_t *buf = g->strip[index++ & 1U];
         graph_strip_t s = {buf, g->cfg.width, y, y + n, g->acc};
+        uint64_t t = clockUs(g);
         if (!firstCovers(g, &res, y, y + n))
             GraphRasterClear(&s, 0);
+        uint64_t now = clockUs(g);
+        g->prof.clearUs += now - t;
         for (unsigned i = 0; i < g->cfg.layers; i++) {
             graph_layer_t *l = &g->layers[i];
             if (!l->visible || l->by1 <= y || l->by0 >= y + n)
@@ -267,10 +287,17 @@ int GraphFrameRender(graph_t *g, const graph_sink_t *sink) {
                 l->nBins = GraphRasterBin(&l->paint, &res, l->live, l->liveLen,
                                           l->bins, (l->cap / 16) + 1);
                 l->binned = true;
+                t = clockUs(g);
+                g->prof.binUs += t - now;
+                now = t;
             }
             GraphRasterBinned(&s, &l->paint, &res, l->live, l->bins, l->nBins);
+            t = clockUs(g);
+            *layerProf(g, i) += t - now;
+            now = t;
         }
         int rc = sink->Send(sink->ctx, y, n, buf);
+        g->prof.sendUs += clockUs(g) - now;
         if (rc < 0) {
             g->sendFailed = true;
             return rc;
@@ -279,7 +306,9 @@ int GraphFrameRender(graph_t *g, const graph_sink_t *sink) {
         y += n;
     }
     if (sink->Drain != NULL) {
+        uint64_t t = clockUs(g);
         int rc = sink->Drain(sink->ctx);
+        g->prof.sendUs += clockUs(g) - t;
         if (rc < 0) {
             g->sendFailed = true;
             return rc;
@@ -292,6 +321,7 @@ int GraphFrameRender(graph_t *g, const graph_sink_t *sink) {
 
 void GraphFrameEnd(graph_t *g) {
     g->busy = false;
+    g->profShown = g->prof;
     /* A failed send redraws the whole screen; Prepare cleared its damage. */
     if (g->sendFailed) {
         g->fullDamage = true;
@@ -310,3 +340,5 @@ int GraphFrame(graph_t *g, uint64_t nowUs, const graph_sink_t *sink) {
     GraphFrameEnd(g);
     return rows > 0 ? rc : 0;
 }
+
+void GraphProfile(const graph_t *g, graph_prof_t *out) { *out = g->profShown; }

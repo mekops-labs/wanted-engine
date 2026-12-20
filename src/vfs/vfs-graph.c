@@ -34,6 +34,7 @@ static const char id[] = {'G', 'r', 'a', 'p'};
 #define POLL_SLEEP_NS NS_PER_MS
 #define STATS_RING 256
 #define STATS_LINE_MAX 128
+#define TEXT_LINE_MAX 256
 #define TEXT_MAX 200
 #define LIST_MIN 64
 #define LIST_MAX 65536
@@ -49,7 +50,7 @@ static const char id[] = {'G', 'r', 'a', 'p'};
         CONFIG_WANTED_GRAPH_MAX_LAYERS,                                        \
         MAX2_(CONFIG_WANTED_GRAPH_MAX_IMAGES, CONFIG_WANTED_GRAPH_MAX_GRIDS))
 /* The screen directory lists at most six fixed entries. */
-#define DIR_ENTRIES_MAX MAX2_(DIR_IDS_MAX, 6)
+#define DIR_ENTRIES_MAX MAX2_(DIR_IDS_MAX, 7)
 
 #define OPT_SCREENS "screens="
 #define OPT_LAYERS "layers="
@@ -182,6 +183,14 @@ static uint64_t nowNs(void) {
     PlatformClockGetTime(PLAT_CLOCKID_MONOTONIC, &t);
     return t;
 }
+
+#ifdef CONFIG_WANTED_GRAPH_PROF
+#define PROF_LINE_MAX 512
+static uint64_t clockUs(void) { return nowNs() / 1000U; }
+#define PROF_CLOCK clockUs
+#else
+#define PROF_CLOCK NULL
+#endif
 
 /* Sleep up to `ns`, at least a millisecond; a stop ends it early. */
 static void waitNs(graph_inst_t *in, uint64_t ns) {
@@ -376,7 +385,8 @@ static int newInst(const inst_cfg_t *c, graph_inst_t **out) {
                        CONFIG_WANTED_GRAPH_STRIP_ROWS,
                        CONFIG_WANTED_GRAPH_EXTRAPOLATE_MS,
                        {NULL, NULL},
-                       c->layerBytes};
+                       c->layerBytes,
+                       PROF_CLOCK};
     if (in->sink != NULL && in->sink->ops->StripAlloc != NULL) {
         size_t bytes = (size_t)w * CONFIG_WANTED_GRAPH_STRIP_ROWS * 2;
         for (int i = 0; i < 2; i++) {
@@ -782,6 +792,7 @@ enum {
     N_INFO,
     N_CTL,
     N_STATS,
+    N_PROF,
     N_LAYERS,
     N_LAYER,
     N_LIST,
@@ -806,6 +817,9 @@ struct graph_fd_t {
     uint8_t idx;
     bool nonblock;
     uint32_t offset;
+#ifdef CONFIG_WANTED_GRAPH_PROF
+    graph_prof_t prof; /* taken when a read of `prof` starts */
+#endif
 };
 
 struct vfs_driver_ctx_t {
@@ -925,7 +939,14 @@ static int resolve(const graph_inst_t *in, const char *path, uint8_t *node,
     static const struct {
         const char *name;
         uint8_t node;
-    } flat[] = {{"info", N_INFO}, {"ctl", N_CTL}, {"stats", N_STATS}};
+    } flat[] = {
+        {"info", N_INFO},
+        {"ctl", N_CTL},
+        {"stats", N_STATS},
+#ifdef CONFIG_WANTED_GRAPH_PROF
+        {"prof", N_PROF},
+#endif
+    };
     for (size_t i = 0; i < sizeof(flat) / sizeof(flat[0]); i++) {
         if (strcmp(tok, flat[i].name) == 0) {
             char extra[4];
@@ -1124,10 +1145,40 @@ static int readStats(graph_inst_t *in, struct graph_fd_t *f, void *buf,
     return n < 0 ? 0 : readLine(f, line, (size_t)n, buf, nbyte);
 }
 
+#ifdef CONFIG_WANTED_GRAPH_PROF
+static unsigned long long ull(uint64_t v) { return (unsigned long long)v; }
+
+/* Every read of one open serves the line of the snapshot its first took. */
+static int readProf(graph_inst_t *in, struct graph_fd_t *f, void *buf,
+                    size_t nbyte) {
+    char line[PROF_LINE_MAX];
+    const graph_prof_t *p = &f->prof;
+    if (f->offset == 0) {
+        PlatformMutexLock(in->lock);
+        GraphProfile(in->core, &f->prof);
+        PlatformMutexUnlock(in->lock);
+    }
+    int n = snprintf(line, sizeof(line),
+                     "apply_us %llu prepare_us %llu bin_us %llu clear_us %llu "
+                     "send_us %llu rows %llu layer_us",
+                     ull(p->applyUs), ull(p->prepareUs), ull(p->binUs),
+                     ull(p->clearUs), ull(p->sendUs), ull(p->rows));
+    for (unsigned i = 0;
+         i < GRAPH_PROF_LAYERS && n > 0 && (size_t)n < sizeof(line); i++)
+        n += snprintf(line + n, sizeof(line) - (size_t)n, "%c%llu",
+                      i == 0 ? ' ' : ',', ull(p->layerUs[i]));
+    if (n > 0 && (size_t)n < sizeof(line) - 1)
+        line[n++] = '\n';
+    if (n < 0 || (size_t)n >= sizeof(line))
+        return 0;
+    return readLine(f, line, (size_t)n, buf, nbyte);
+}
+#endif
+
 /* Read a text node whose core getter fills `line`. */
 static int readText(graph_inst_t *in, struct graph_fd_t *f, void *buf,
                     size_t nbyte) {
-    char line[STATS_LINE_MAX * 2];
+    char line[TEXT_LINE_MAX];
     size_t n = 0;
 
     PlatformMutexLock(in->lock);
@@ -1185,6 +1236,10 @@ static int _Read(vfs_driver_ctx_t d, int fd, void *buf, size_t nbyte) {
         return readText(d->in, f, buf, nbyte);
     case N_STATS:
         return readStats(d->in, f, buf, nbyte);
+#ifdef CONFIG_WANTED_GRAPH_PROF
+    case N_PROF:
+        return readProf(d->in, f, buf, nbyte);
+#endif
     case N_IDATA:
     case N_CELLS:
         return readData(d->in, f, buf, nbyte);
@@ -1341,6 +1396,7 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
         return writeData(d->in, f, buf, nbyte);
     case N_INFO:
     case N_STATS:
+    case N_PROF:
         return -EPERM;
     default:
         return isDir(f->node) ? -EISDIR : -ENOSYS;
@@ -1431,6 +1487,9 @@ static int readDirOf(const graph_inst_t *in, const struct graph_fd_t *f,
         entries[n++] = (vfs_dir_entry_t){"ctl", VFS_FILETYPE_CHARACTER_DEVICE};
         entries[n++] =
             (vfs_dir_entry_t){"stats", VFS_FILETYPE_CHARACTER_DEVICE};
+#ifdef CONFIG_WANTED_GRAPH_PROF
+        entries[n++] = (vfs_dir_entry_t){"prof", VFS_FILETYPE_CHARACTER_DEVICE};
+#endif
         entries[n++] = (vfs_dir_entry_t){"layers", VFS_FILETYPE_DIRECTORY};
         if (in->images > 0)
             entries[n++] = (vfs_dir_entry_t){"images", VFS_FILETYPE_DIRECTORY};
