@@ -1,6 +1,16 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Changed
+
+- `menuconfig` lists each driver's options under the driver's own entry.
+- `CONFIG_WANTED_LOG_CAP` and `CONFIG_WANTED_LOG_PERSIST_CAP` are in the
+  General menu.
+- `CONFIG_WANTED_GPIO_MAX_PINS` exists only with `CONFIG_WANTED_VFS_GPIO`.
+
 0.39.4 (2026-12-14)
 -------------------
 
