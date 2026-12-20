@@ -37,10 +37,13 @@ static void registerScreens(void) {
 /* Install a driver with `options` and mount it. Returns false when the grant
  * was rejected, which is a failed launch. */
 static bool setupGrant(const char *options) {
+    VfsDestroy(&vfs);
     vfs = VfsInit();
     drv = VfsFbInit(NULL, options);
-    if (drv == NULL)
+    if (drv == NULL) {
+        VfsDestroy(&vfs);
         return false;
+    }
     DevFs_Register(vfs, "fb", drv);
     return true;
 }

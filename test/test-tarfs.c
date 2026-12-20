@@ -257,14 +257,16 @@ static vfs_tarfs_ctx_t *BuildLayeredCtx(void) {
     return TarFsInit(layers, lens, 2);
 }
 
+/* Dirents are packed, so each is copied out; the next call overwrites it. */
 static const vfs_dirent_t *NextDirent(const uint8_t *buf, size_t bufUsed,
                                       size_t *cursor, const char **name_out) {
+    static vfs_dirent_t d;
     if (*cursor + sizeof(vfs_dirent_t) > bufUsed)
         return NULL;
-    const vfs_dirent_t *d = (const vfs_dirent_t *)(buf + *cursor);
+    memcpy(&d, buf + *cursor, sizeof(d));
     *name_out = (const char *)(buf + *cursor + sizeof(vfs_dirent_t));
-    *cursor += sizeof(vfs_dirent_t) + d->d_namlen;
-    return d;
+    *cursor += sizeof(vfs_dirent_t) + d.d_namlen;
+    return &d;
 }
 
 TEST(tarfs_phase5, ReadDirRootListsFilesAndImplicitDirs) {

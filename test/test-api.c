@@ -21,7 +21,7 @@ TEST_SETUP(wanted_api) {}
 TEST_TEAR_DOWN(wanted_api) {}
 
 TEST(wanted_api, runSimpleWasm) {
-    wapp_data_t ctx;
+    wapp_data_t ctx = {0};
     wapp_t w = {0};
     int ret;
 
@@ -37,12 +37,14 @@ TEST(wanted_api, runSimpleWasm) {
 
     ret = WantedWappRun(&ctx);
     TEST_ASSERT_EQUAL_INT(0, ret);
+    ctx.lastStatus = ret;
+    WantedWappStop(&ctx);
 }
 
 /* A sockets[] entry is served by the `socket` driver regardless of its own
  * name, which only labels the /net node. */
 TEST(wanted_api, runWithNamedSocketGrant) {
-    wapp_data_t ctx;
+    wapp_data_t ctx = {0};
     wapp_t w = {0};
     int ret;
 
@@ -63,6 +65,8 @@ TEST(wanted_api, runWithNamedSocketGrant) {
 
     ret = WantedWappRun(&ctx);
     TEST_ASSERT_EQUAL_INT(0, ret);
+    ctx.lastStatus = ret;
+    WantedWappStop(&ctx);
 }
 
 #define TAR_BLOCK 512
