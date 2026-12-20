@@ -106,7 +106,7 @@ TEST_TEAR_DOWN(vfs_virtual_register) { virt->Destroy(virt); }
 
 TEST(vfs_virtual_register, RegisterFail) {
     int ret;
-    vfs_driver_t dummy = {0};
+    static vfs_driver_t dummy = {0};
     vfs_entry_t *fs = virt->ctx->entries;
 
     ret = TRY_DRV(virt, Register, "", &dummy);
@@ -128,9 +128,46 @@ TEST(vfs_virtual_register, RegisterFail) {
     TEST_ASSERT_EQUAL(-ENFILE, ret);
 }
 
+static int destroyCount;
+
+static int countDestroy(vfs_driver_t *d) {
+    (void)d;
+    destroyCount++;
+    return 0;
+}
+
+TEST(vfs_virtual_register, ADriverMountedTwiceIsDestroyedOnce) {
+    vfs_driver_t twice = {0};
+    vfs_driver_t *own = VfsVirtualInit(NULL, NULL);
+
+    twice.Destroy = countDestroy;
+    destroyCount = 0;
+    TEST_ASSERT_EQUAL(1, TRY_DRV(own, Register, "dir", &twice));
+    TEST_ASSERT_EQUAL(2, TRY_DRV(own, Register, "dev", &twice));
+    own->Destroy(own);
+    TEST_ASSERT_EQUAL(1, destroyCount);
+}
+
+TEST(vfs_virtual_register, RegisterRejectsANameTooLongForAnEntry) {
+    static vfs_driver_t dummy = {0};
+    vfs_entry_t *fs = virt->ctx->entries;
+    char name[MAX_ENTRY_NAME_LEN + 1];
+
+    memset(name, 'n', MAX_ENTRY_NAME_LEN);
+    name[MAX_ENTRY_NAME_LEN] = '\0';
+
+    TEST_ASSERT_EQUAL(-ENAMETOOLONG, TRY_DRV(virt, Register, name, &dummy));
+    TEST_ASSERT_NULL(fs[1].drv);
+    TEST_ASSERT_EQUAL_STRING("", fs[1].name);
+
+    name[MAX_ENTRY_NAME_LEN - 1] = '\0';
+    TEST_ASSERT_EQUAL(1, TRY_DRV(virt, Register, name, &dummy));
+    TEST_ASSERT_EQUAL_STRING(name, fs[1].name);
+}
+
 TEST(vfs_virtual_register, RegisterSingle) {
     int ret;
-    vfs_driver_t dummy = {0};
+    static vfs_driver_t dummy = {0};
     vfs_entry_t *fs = virt->ctx->entries;
 
     ret = TRY_DRV(virt, Register, "a", &dummy);
@@ -142,8 +179,8 @@ TEST(vfs_virtual_register, RegisterSingle) {
 
 TEST(vfs_virtual_register, RegisterMultiple) {
     int ret;
-    vfs_driver_t dummy1 = {0};
-    vfs_driver_t dummy2 = {0};
+    static vfs_driver_t dummy1 = {0};
+    static vfs_driver_t dummy2 = {0};
     vfs_entry_t *fs = virt->ctx->entries;
 
     ret = TRY_DRV(virt, Register, "abc", &dummy1);
@@ -163,7 +200,7 @@ TEST(vfs_virtual_register, RegisterMultiple) {
 
 TEST(vfs_virtual_register, RegisterTree) {
     int ret;
-    vfs_driver_t dummy = {0};
+    static vfs_driver_t dummy = {0};
 
     virt2 = VfsVirtualInit(NULL, NULL);
 
@@ -183,6 +220,8 @@ TEST(vfs_virtual_register, RegisterTree) {
 
 TEST_GROUP_RUNNER(vfs_virtual_register) {
     RUN_TEST_CASE(vfs_virtual_register, RegisterFail);
+    RUN_TEST_CASE(vfs_virtual_register, RegisterRejectsANameTooLongForAnEntry);
+    RUN_TEST_CASE(vfs_virtual_register, ADriverMountedTwiceIsDestroyedOnce);
     RUN_TEST_CASE(vfs_virtual_register, RegisterSingle);
     RUN_TEST_CASE(vfs_virtual_register, RegisterMultiple);
     RUN_TEST_CASE(vfs_virtual_register, RegisterTree);
