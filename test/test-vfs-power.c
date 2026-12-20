@@ -273,10 +273,8 @@ TEST(power_grant, ASecondControlGrantFailsAndReadOnlyGrantsDoNot) {
     TEST_ASSERT_FALSE(attach(&viewer, CONTROL));
     TEST_ASSERT_TRUE(attach(&viewer, READONLY));
     peer_t third = {0};
-    third.vfs = VfsInit();
-    third.drv = VfsPowerInit(NULL, READONLY);
-    TEST_ASSERT_NOT_NULL(third.drv);
-    VfsDestroy(&third.vfs);
+    TEST_ASSERT_TRUE(attach(&third, READONLY));
+    detach(&third);
 }
 
 TEST(power_grant, TheControlGrantFreesWithItsWapp) {

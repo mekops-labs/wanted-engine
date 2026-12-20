@@ -163,6 +163,16 @@ set(WAMR_BUILD_THREAD_MGR 1)
 include(${WAMR_ROOT_DIR}/build-scripts/runtime_lib.cmake)
 add_library(vmlib STATIC ${WAMR_RUNTIME_LIB_SOURCE})
 target_include_directories(vmlib INTERFACE ${WAMR_ROOT_DIR}/core/iwasm/include)
+# WAMR finds a native stack overflow by comparing a local's address with the
+# thread's stack bounds; ASan's use-after-return fake frames sit off that stack.
+if(CONFIG_WANTED_BUILD_SANITIZE)
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        target_compile_options(vmlib PRIVATE --param=asan-use-after-return=0)
+    else()
+        target_compile_options(
+            vmlib PRIVATE -fsanitize-address-use-after-return=never)
+    endif()
+endif()
 
 # Out-of-tree driver tree supplying ExtraDriverTable(), searched after the core
 # and platform tables. Must define a library target `wanted_extra_drivers`;

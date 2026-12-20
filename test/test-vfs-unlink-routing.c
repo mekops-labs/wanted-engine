@@ -13,10 +13,9 @@
 #include <vfs-tarfs.h>
 #include <vfs.h>
 
-/* VfsUnlink must resolve `path` and route by it, the way VfsOpenAt already
- * does — not by the calling fd's cached type. Exercised through the real
- * entry point a wapp's unlink() reaches, with a TarFS fd standing in for the
- * only preopen a wapp actually gets. */
+/* VfsUnlink routes by the resolved `path`, as VfsOpenAt does, through the
+ * entry point a wapp's unlink() reaches; a TarFS fd stands in for the root
+ * preopen. */
 
 TEST_GROUP(vfs_unlink_routing);
 

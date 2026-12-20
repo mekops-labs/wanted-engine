@@ -14,10 +14,7 @@
 #include "dummy-fs.h"
 #include "test-utils.h"
 
-/* ═══════════════════════════════════════════════════════════════════════════
- * platform_registry — in-memory registry store exercised via PlatformRegistry*
- * ═══════════════════════════════════════════════════════════════════════════
- */
+/* ══ platform_registry — the in-memory registry store ══ */
 
 TEST_GROUP(platform_registry);
 

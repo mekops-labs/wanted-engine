@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* wbuscheck — one image, three wbus roles chosen by the ROLE env var. `caller`
- * calls supervisor.ping and checks the reply, `denied` calls and subscribes
- * outside its grant, and `probe` runs without a wbus grant. The exit code is 0
+/* wbuscheck: wbus roles by ROLE. `caller` pings the supervisor, `denied`
+ * calls and subscribes outside its grant, `probe` has no wbus grant. Exits 0
  * when the role saw what it should. */
 
 #include <errno.h>

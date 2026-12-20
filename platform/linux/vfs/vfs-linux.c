@@ -376,10 +376,8 @@ static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
             dir.d_type = convertDirtype(ep->d_type);
             dir.d_next = (uint64_t)after;
 
-            /* Report the bytes written. Claiming the whole buffer hands the
-             * reader the part of it this never wrote, and a reader that
-             * parses that as an entry follows its length and its cookie
-             * into nothing. */
+            /* Report only the bytes written: a reader parses whatever is
+             * claimed as entries and follows their lengths and cookies. */
             if (used + sizeof(dir) + dir.d_namlen > bufLen)
                 break;
 

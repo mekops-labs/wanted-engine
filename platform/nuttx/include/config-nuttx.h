@@ -8,10 +8,9 @@
 #include <nuttx/config.h>
 #endif
 
-/* Where a board carves the flash into two filesystems, images live on the one
- * sized for them, so wapp state cannot exhaust the space the registry needs.
- * The relative default only makes sense against a process CWD, which a board
- * has none of. */
+/* With flash split into two filesystems, images live on the one sized for
+ * them, so wapp state cannot take the registry's space. A board has no CWD
+ * for the relative default to resolve against. */
 #ifdef CONFIG_RP23XX_FLASH_MTD_REGISTRY_MOUNTPOINT
 #undef REGISTRY_ROOT
 #define REGISTRY_ROOT CONFIG_RP23XX_FLASH_MTD_REGISTRY_MOUNTPOINT

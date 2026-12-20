@@ -110,11 +110,20 @@ vfs_driver_t *VfsVirtualInit(const wapp_t *wapp, const char *opt) {
     return driver;
 }
 
+/* True when an entry before `i` names the same driver as entry `i`. */
+static bool mountedEarlier(const vfs_driver_ctx_t c, int i) {
+    for (int j = 0; j < i; j++) {
+        if (c->entries[j].drv == c->entries[i].drv)
+            return true;
+    }
+    return false;
+}
+
 static int _Destroy(struct vfs_driver_t *d) {
     for (int i = 0; i < d->ctx->cnt; i++) {
-        if (d != d->ctx->entries[i].drv && d->ctx->entries[i].drv->Destroy)
-            d->ctx->entries[i].drv->Destroy(
-                (vfs_driver_t *)d->ctx->entries[i].drv);
+        const vfs_driver_t *e = d->ctx->entries[i].drv;
+        if (d != e && !mountedEarlier(d->ctx, i) && e->Destroy)
+            e->Destroy((vfs_driver_t *)e);
     }
 
     memset(d->ctx, 0, sizeof(*d->ctx));
@@ -142,7 +151,7 @@ int VfsFindEntry(const char *path, const vfs_entry_t *files,
     DEBUG_TRACE("segment: %.*s (%zu)", (int)seg.size, seg.begin, seg.size);
     found = false;
 
-    if (memcmp(".", seg.begin, seg.size) == 0) {
+    if (seg.size == 1 && seg.begin[0] == '.') {
         found = true;
     } else {
         for (f = 0; files[f].name[0] != '\0'; f++) {
@@ -175,16 +184,19 @@ static int _Register(vfs_driver_ctx_t d, const char *path,
     const char *pathLeft;
     struct cwk_segment seg;
 
-    if (memcmp(".", path, 2) == 0 || memcmp("..", path, 3) == 0) {
+    if (strcmp(path, ".") == 0 || strcmp(path, "..") == 0) {
         return -EINVAL;
     }
 
-    if (memcmp("/", path, 2) == 0) {
+    if (strcmp(path, "/") == 0) {
         return 0;
     }
 
     if (!cwk_path_get_first_segment(path, &seg)) {
         return -EINVAL;
+    }
+    if (seg.size >= MAX_ENTRY_NAME_LEN) {
+        return -ENAMETOOLONG;
     }
 
     int entry = VfsFindEntry(seg.begin, d->entries, &pathLeft);

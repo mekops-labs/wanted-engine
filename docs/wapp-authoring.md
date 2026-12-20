@@ -54,7 +54,7 @@ Wapps target **`wasm32-wasi`** and link against WASI `snapshot_preview1`. The en
 | `fd_readdir` | full | Directory enumeration on preopens. |
 | `path_open` | full | Opens any VFS path the wapp is granted. |
 | `path_create_directory`, `path_rename`, `path_unlink_file` | full on preopens | Mutating paths require a writable [preopen](#preopens); the TARFS root returns `EROFS`. |
-| `fd_prestat_get`, `fd_prestat_dir_name` | full | Preopen discovery (how libc finds your mounted dirs). |
+| `fd_prestat_get`, `fd_prestat_dir_name` | full | Preopen discovery (how libc finds your mounted dirs). The root `/` always has the lowest preopen fd: some wasi-libc toolchains resolve an absolute path against the lowest preopen without checking its name, and a mount there would take every absolute open, such as a `/dev/...` grant. |
 | `fd_filestat_get`, `path_filestat_get`, `fd_fdstat_get` | partial | Basic type/size/flags; not every POSIX stat field is populated. |
 | `fd_fdstat_set_flags` | partial | `fcntl(F_SETFL)` changes `O_NONBLOCK` and `O_APPEND` on an open fd; the sync flags stay as opened (`ENOTSUP`). The host console's stdio is shared by the engine, so its mode is fixed (`ENOTSUP`); wait on it with `poll()`. |
 | `fd_tell` | full | The fd's offset; `ESPIPE` on an fd that cannot seek. |

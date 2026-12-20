@@ -550,7 +550,7 @@ static int32_t wasi_sched_yield(wasm_exec_env_t exec_env) {
     return ret < 0 ? WasiErrno(ret) : __WASI_ERRNO_SUCCESS;
 }
 
-/* WASI unstable maps whence values 0/1/2 to CUR/END/SET (legacy ABI). */
+/* The wasi_unstable ABI maps whence values 0/1/2 to CUR/END/SET. */
 static int32_t wasi_unstable_fd_seek(wasm_exec_env_t exec_env, int32_t fd,
                                      int64_t offset, int32_t wasi_whence,
                                      int32_t result_app) {

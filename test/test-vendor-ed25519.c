@@ -1,9 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* Validates the vendored ed25519_verify() (vendor/ed25519) directly against
- * RFC 8032 §7.1 TEST 1 - independent of PlatformEd25519Verify/platform
- * wiring, so this catches a broken vendor build even before it reaches
- * platform/nuttx/api/crypto.c. */
+/* The vendored ed25519_verify() against RFC 8032 §7.1 TEST 1, without the
+ * platform wiring, so a broken vendor build fails here first. */
 
 #include <string.h>
 

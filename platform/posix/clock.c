@@ -1,9 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* Shared POSIX clock queries (resolution, current time, set time) and the
- * scheduler
- * yield, used by every POSIX platform target. PlatformClockNanoSleep is
- * implemented per-platform. */
+/* POSIX clock queries (resolution, current time, set time) and the scheduler
+ * yield for every POSIX target. PlatformClockNanoSleep is per platform. */
 
 #include <errno.h>
 #include <sched.h>

@@ -93,21 +93,9 @@
 #define PT_WORDS_PER_PARTITION 2
 #define PT_QUERY_WORDS 16
 
-/* BootROM lock protocol, replicated for the same reason the table lookup is.
- *
- * The hashing ROM APIs do not take the SHA-256 lock themselves; they only
- * check it, and the check passes while nobody holds the enable lock. Holding
- * it is therefore the caller's job, and it is what keeps a ROM call off the
- * SHA-256 hardware while something else is driving it — nothing in this build
- * does today, but the peripheral is shared and enabling a hardware digest
- * backend would make it contended with no failure that points back here.
- *
- * The enable lock is deliberately not taken: it makes the ROM reject every
- * unlocked call across all its APIs, so opting in needs an audit of every ROM
- * call site rather than only the hashing ones.
- *
- * BOOTLOCKs are hardware spinlocks in BOOTRAM. A read yields nonzero to
- * exactly one claimant; writing zero releases. */
+/* BootROM lock protocol: the caller holds the SHA-256 BOOTLOCK around a ROM
+ * hash call, and never the enable lock. A read claims (nonzero to one
+ * claimant); writing zero releases. See docs/platform-guide.md. */
 #define BOOTRAM_BOOTLOCK(n) (0x400e0000U + 0x80cU + ((uint32_t)(n) * 4U))
 #define BOOTROM_LOCK_SHA_256 0
 
@@ -237,14 +225,9 @@ static char slotForOffset(intptr_t offset, int *countOut) {
     return '\0';
 }
 
-/* A slot that booted and never confirmed is remembered across the revert
- * reboot, because the loader will not report it: it hands out the state of the
- * boot it just did, not a history. One letter in a file on the state volume,
- * which board bring-up mounts before the engine starts.
- *
- * This records the case our own code can see -- an image that ran and failed
- * to become healthy. An image the loader refuses outright never runs anything
- * of ours, so nothing here can record it. */
+/* The slot that booted and never confirmed, kept across the revert reboot as
+ * one letter on the state volume; the loader reports no history. An image the
+ * loader refuses never runs, so it is never recorded. */
 #ifdef CONFIG_RP23XX_FLASH_MTD_MOUNTPOINT
 #define OTA_FAILED_SLOT_PATH                                                   \
     CONFIG_RP23XX_FLASH_MTD_MOUNTPOINT "/ota-failed-slot"
@@ -273,10 +256,8 @@ static void writeFailedSlot(char slot) {
     close(fd);
 }
 
-/* Cleared when a new image is staged rather than when one confirms: a stale
- * record would make the next staged image read as already failed, and be
- * refused before it had ever been booted. The control plane keeps its own
- * record of which version failed, so nothing is lost by forgetting here. */
+/* Cleared when a new image is staged: a stale record would refuse that image
+ * before it ever booted. The control plane keeps its own failure record. */
 static void clearFailedSlot(void) { (void)unlink(OTA_FAILED_SLOT_PATH); }
 #else
 static char readFailedSlot(void) { return '\0'; }
@@ -327,10 +308,8 @@ int PlatformOtaGetBootState(platform_ota_state_t *out) {
      * never confirmed, kept across the revert reboot. */
     out->last_failed_slot = g_ota.lastFailedSlot;
 
-    /* The staged image's own hash, taken from its block chain at commit. It
-     * is what a control plane confirms a boot against -- the same kind of
-     * hash PlatformFirmwareDigest reports for the running image, so the two
-     * are comparable. Empty until a commit fills it. */
+    /* The staged image's hash from its block chain at commit, comparable with
+     * PlatformFirmwareDigest's for the running image. Empty until a commit. */
     strncpy(out->pending_digest, g_ota.pendingDigest,
             sizeof(out->pending_digest) - 1);
     out->pending_digest[sizeof(out->pending_digest) - 1] = '\0';

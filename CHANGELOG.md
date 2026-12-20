@@ -29,6 +29,13 @@ Unreleased
   General menu.
 - `CONFIG_WANTED_GPIO_MAX_PINS` exists only with `CONFIG_WANTED_VFS_GPIO`.
 
+### Fixed
+
+- Registering a VFS path whose first name does not fit an entry fails with
+  `ENAMETOOLONG` instead of overwriting the entry.
+- A driver mounted under two names in one VFS directory is destroyed once.
+- VFS path lookup reads only within each name it compares.
+
 0.39.4 (2026-12-14)
 -------------------
 
