@@ -102,6 +102,10 @@ int64_t PlatformThreadCpuNs(plat_cpu_clock_t *c) {
     return c != NULL && c->valid ? sampleTask(c) : -1;
 }
 
+#if !CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID
+#error CONFIG_WANTED_ESP_CPU_STATS needs FREERTOS_VTASKLIST_INCLUDE_COREID
+#endif
+
 /* One read lists at most this many tasks. */
 #define CPU_TASKS_MAX 32
 
@@ -109,18 +113,25 @@ int PlatformCpuStats(char *out, size_t cap) {
     if (out == NULL || cap == 0)
         return 0;
     TaskStatus_t tasks[CPU_TASKS_MAX];
-    UBaseType_t n = uxTaskGetSystemState(tasks, CPU_TASKS_MAX, NULL);
-    int len = snprintf(out, cap, "uptime_us:\t%lld\n",
-                       (long long)esp_timer_get_time());
+    char names[CPU_TASKS_MAX][configMAX_TASK_NAME_LEN];
 
+    /* A task deleted after the snapshot can be freed: copy names at once. */
+    vTaskSuspendAll();
+    UBaseType_t n = uxTaskGetSystemState(tasks, CPU_TASKS_MAX, NULL);
+    for (UBaseType_t i = 0; i < n; i++) {
+        memcpy(names[i], tasks[i].pcTaskName, configMAX_TASK_NAME_LEN);
+        names[i][configMAX_TASK_NAME_LEN - 1] = '\0';
+    }
+    (void)xTaskResumeAll();
     if (n == 0)
         return -EOVERFLOW; /* more tasks than CPU_TASKS_MAX */
+    int len = snprintf(out, cap, "uptime_us:\t%lld\n",
+                       (long long)esp_timer_get_time());
     for (UBaseType_t i = 0; i < n && len >= 0 && (size_t)len < cap; i++) {
-        BaseType_t core = xTaskGetCoreID(tasks[i].xHandle);
+        BaseType_t core = tasks[i].xCoreID;
         /* The task number tells apart tasks that share a name. */
         int w = snprintf(out + len, cap - (size_t)len, "%s\t%d\t%llu\t%u\n",
-                         tasks[i].pcTaskName,
-                         core == tskNO_AFFINITY ? -1 : (int)core,
+                         names[i], core == tskNO_AFFINITY ? -1 : (int)core,
                          (unsigned long long)tasks[i].ulRunTimeCounter,
                          (unsigned)tasks[i].xTaskNumber);
         if (w < 0)
@@ -129,7 +140,7 @@ int PlatformCpuStats(char *out, size_t cap) {
     }
     if (len < 0)
         return -EIO;
-    return (size_t)len < cap ? len : (int)cap - 1;
+    return (size_t)len < cap ? len : -EOVERFLOW;
 }
 
 #else

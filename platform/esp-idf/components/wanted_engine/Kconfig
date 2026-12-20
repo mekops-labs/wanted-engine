@@ -15,10 +15,13 @@ config WANTED_ESP_TLS
 
 config WANTED_ESP_CPU_STATS
     bool "Charge a wapp's run as time on the CPU"
+    depends on !FREERTOS_SMP
     default n
     select FREERTOS_USE_TRACE_FACILITY
     select FREERTOS_GENERATE_RUN_TIME_STATS
     select FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER
+    select FREERTOS_USE_STATS_FORMATTING_FUNCTIONS
+    select FREERTOS_VTASKLIST_INCLUDE_COREID
     help
         Turns on the FreeRTOS trace facility and run-time statistics, which
         the execution watchdog samples to leave out the time a wapp spends

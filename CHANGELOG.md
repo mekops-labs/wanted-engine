@@ -9,6 +9,8 @@ Unreleased
 - `/proc/wapps/<name>/cpu` reports the CPU time the wapp's thread has run.
 - `/proc/cpu` lists every scheduler task's run time, core and task number on
   ESP-IDF.
+- A `/proc/cpu` read into a buffer the table does not fit fails with
+  `EOVERFLOW`.
 - `CONFIG_WANTED_ESP_WAPP_CORE` pins wapp threads to one core on ESP-IDF.
 
 ### Changed
