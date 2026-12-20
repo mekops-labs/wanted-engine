@@ -1,9 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* NuttX platform memory stats.
- *
- * NuttX exposes mallinfo() (not the glibc-only mallinfo2()); its uordblks/arena
- * fields are int-width, which is sufficient on 32-bit targets (heap < 2 GB). */
+/* NuttX platform memory stats. mallinfo()'s int-width uordblks and arena
+ * fields hold any heap a 32-bit target has. */
 
 #include <errno.h>
 #include <malloc.h>
@@ -44,12 +42,8 @@ int PlatformFirmwareDigest(char *buf, size_t bufLen) {
 
 #ifdef CONFIG_ARCH_CHIP_RP23XX
 
-/* OTP rows through the ECC-corrected read window: each row is 16 bits, packed
- * two to a word, so the stride is 2 bytes. Declared here rather than included:
- * the chip header is off the app include path. The guarded aliases bus-fault
- * on an uncorrectable row, so this window is the one a read can recover from.
- * The raw window at 0x40134000 spaces the same rows 4 bytes apart and carries
- * their ECC bits above the data, uncorrected. */
+/* OTP rows through the ECC-corrected read window, 16 bits each, 2 bytes
+ * apart. See docs/platform-guide.md for why this window. */
 #define OTP_DATA_BASE 0x40130000u
 #define OTP_ROW(n) (*(volatile const uint16_t *)(OTP_DATA_BASE + (n) * 2u))
 
