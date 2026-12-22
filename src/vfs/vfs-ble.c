@@ -1212,7 +1212,7 @@ int BleRegisterL2cap(const ble_l2cap_chan_t *chans, uint8_t count) {
             chans[i].maxSdu != 0 ? chans[i].maxSdu : BLE_L2CAP_SDU_DEFAULT;
         rc = qInitExact(&rt->rx,
                         (size_t)rt->maxSdu * CONFIG_WANTED_BLE_L2CAP_RX_SDUS,
-                        CONFIG_WANTED_BLE_L2CAP_RX_SDUS);
+                        CONFIG_WANTED_BLE_L2CAP_RX_ITEMS);
         if (rc < 0) {
             LOG_ERROR("ble: out of memory allocating L2CAP buffers");
             freeL2capLocked();

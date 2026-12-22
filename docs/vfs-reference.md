@@ -1226,9 +1226,14 @@ on the PSM.
   over the size the central accepts, returns `EMSGSIZE`. Without an open channel
   or a link, a write returns `ENOTCONN`. Writes block while the central has
   granted no credit.
-- Each channel queues `CONFIG_WANTED_BLE_L2CAP_RX_SDUS` (default 2) received
-  SDUs. A full queue holds the sender back through credit flow control, so no
-  SDU is dropped.
+- Each channel queues received SDUs up to `CONFIG_WANTED_BLE_L2CAP_RX_SDUS`
+  (default 2) maximum-size SDUs of data and `CONFIG_WANTED_BLE_L2CAP_RX_ITEMS`
+  (default 16) SDUs of any size. When the queue is full, the next SDU waits
+  for a read and the channel gets no new receive buffer. Credits count frames,
+  and each accepted SDU tops the sender back up to a full window, so a sender
+  still holding credits sends another frame and the stack ends the channel.
+  The queue absorbs a burst between reads, not a reader that stops; read
+  promptly.
 - A link drop closes every channel. SDUs already queued stay readable.
 
 #### Central (`central`) role
