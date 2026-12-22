@@ -1,13 +1,24 @@
 Changelog
 =========
 
-Unreleased
-----------
+0.40.1 (2026-12-22)
+-------------------
 
 ### Changed
 
 - The bundled Sheriff is v0.19.6. Launch failures log the engine's
   `launch_error` errno and report it as `last_status`.
+
+### Fixed
+
+- `/proc/wapps/<name>/launch_error` reports the errno of any launch failure
+  that ended before the wapp ran (`ENOMEM`, `ENOEXEC`, `EFBIG`, `EIO`, or the
+  failed grant's errno), and `0` once a launch begins.
+- An image with no layers or an empty layer fails to launch with `ENOEXEC`
+  instead of `ENOMEM`.
+- BLE L2CAP channels queue up to `CONFIG_WANTED_BLE_L2CAP_RX_ITEMS` (default
+  16) small SDUs per channel, within the `CONFIG_WANTED_BLE_L2CAP_RX_SDUS`
+  byte budget.
 
 0.40.0 (2026-12-20)
 -------------------
