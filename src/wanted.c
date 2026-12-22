@@ -570,12 +570,21 @@ int WantedProcReadInfo(vfs_ctx_t c, void *buf, size_t bufLen) {
 }
 
 /* Build a one-shot tarfs ctx over the wapp's layer stack. Caller owns the
- * returned ctx and must TarFsDestroy() it. Returns NULL on bad args / OOM /
- * malformed layer. */
-static vfs_tarfs_ctx_t *wappTarfsInit(const wapp_t *w) {
-    if (!w || w->layer_cnt == 0)
+ * returned ctx and must TarFsDestroy() it. Returns NULL and sets *err to
+ * ENOEXEC when the image has no layers, too many or an empty one, and to
+ * ENOMEM when indexing runs out of memory. */
+static vfs_tarfs_ctx_t *wappTarfsInit(const wapp_t *w, int *err) {
+    *err = ENOEXEC;
+    if (!w || w->layer_cnt == 0 || w->layer_cnt > TARFS_MAX_LAYERS)
         return NULL;
-    return TarFsInit((uint8_t *const *)w->layers, w->layer_lens, w->layer_cnt);
+    for (uint8_t i = 0; i < w->layer_cnt; i++)
+        if (w->layers[i] == NULL || w->layer_lens[i] == 0)
+            return NULL;
+    vfs_tarfs_ctx_t *tarfs =
+        TarFsInit((uint8_t *const *)w->layers, w->layer_lens, w->layer_cnt);
+    if (tarfs == NULL)
+        *err = ENOMEM;
+    return tarfs;
 }
 
 #if CONFIG_WANTED_WASM_MAX_MEMORY_PAGES > 0
@@ -638,6 +647,21 @@ static uint32_t wappMaxMemoryPages(wasm_module_t module) {
 }
 #endif
 
+/* Record why a launch ended before the wapp ran, and say so in the log. */
+static void launchFailed(wapp_data_t *ctx, int err, const char *why) {
+    if (ctx->launch_error == 0)
+        ctx->launch_error = err;
+    LOG_ERROR("wapp '%s': not launched, %s: %s", ctx->wapp->name, why,
+              strerror(err));
+}
+
+/* Keep the first grant error; pass the result through. */
+static int noteGrantError(wapp_data_t *ctx, int rc) {
+    if (rc < 0 && ctx->launch_error == 0)
+        ctx->launch_error = -rc;
+    return rc;
+}
+
 static int wappRun(wapp_data_t *ctx) {
     wasm_function_inst_t f = NULL;
     wapp_t *wapp;
@@ -658,16 +682,19 @@ static int wappRun(wapp_data_t *ctx) {
      * console with `eof=ok` reads it when the wapp's VFS goes. */
     ensureTeardownLock();
     ctx->exit_code = WAPP_EXIT_CODE_NONE;
+    ctx->launch_error = 0;
     resetRunState(ctx);
 
-    if (ensureWamrInit() < 0)
+    if (ensureWamrInit() < 0) {
+        launchFailed(ctx, EIO, "the runtime did not start");
         return -1;
+    }
 
     /* WAMR's hardware bound check installs per-thread SIGSEGV trap
      * environment. Each worker thread that calls into wasm must initialise
      * its own env (idempotent if already done). */
     if (!wasm_runtime_init_thread_env()) {
-        DEBUG_TRACE("wasm_runtime_init_thread_env failed");
+        launchFailed(ctx, ENOMEM, "no runtime thread environment");
         return -1;
     }
 
@@ -678,9 +705,10 @@ static int wappRun(wapp_data_t *ctx) {
     /* Build the per-wapp tarfs index once. The pre-fetched entrypoint feeds
      * the wasm load below, and the same ctx is attached to the vfs so the
      * prefix router resolves paths into the same layer stack. */
-    tarfs = wappTarfsInit(wapp);
+    int tarfsErr = 0;
+    tarfs = wappTarfsInit(wapp, &tarfsErr);
     if (!tarfs) {
-        DEBUG_TRACE("Can't initialize tarfs for wapp");
+        launchFailed(ctx, tarfsErr, "cannot index the image");
         return -1;
     }
 
@@ -691,14 +719,14 @@ static int wappRun(wapp_data_t *ctx) {
 
     wasm = TarFsEntrypointWasm(tarfs, &wasmLen);
     if (!wasm) {
-        LOG_ERROR("wapp '%s': app.wasm absent from the image", wapp->name);
+        launchFailed(ctx, ENOEXEC, "app.wasm absent from the image");
         ret = -1;
         goto _freeTarfs;
     }
 
     ctx->wamr = (struct wamrData_t *)WantedMalloc(sizeof(struct wamrData_t));
     if (!ctx->wamr) {
-        DEBUG_TRACE("Can't allocate wamrData_t");
+        launchFailed(ctx, ENOMEM, "out of memory for the runtime state");
         ret = -1;
         goto _freeTarfs;
     }
@@ -709,7 +737,7 @@ static int wappRun(wapp_data_t *ctx) {
      * consumers, so copy to a heap buffer freed after wasm_runtime_unload. */
     ctx->wamr->wasm_bytes = PlatformExtramMalloc(wasmLen);
     if (!ctx->wamr->wasm_bytes) {
-        DEBUG_TRACE("Can't allocate writable wasm buffer");
+        launchFailed(ctx, ENOMEM, "out of memory for the module");
         ret = -1;
         goto _freeWamr;
     }
@@ -729,6 +757,7 @@ static int wappRun(wapp_data_t *ctx) {
         ctx->wamr->wasm_bytes, (uint32_t)wasmLen, err_buf, sizeof(err_buf));
     if (!ctx->wamr->module) {
         LOG_ERROR("wapp '%s': cannot load app.wasm: %s", wapp->name, err_buf);
+        ctx->launch_error = strstr(err_buf, "allocate") ? ENOMEM : ENOEXEC;
         ret = -1;
         goto _freeWasmBytes;
     }
@@ -745,6 +774,7 @@ static int wappRun(wapp_data_t *ctx) {
                       "cap",
                       wapp->name, init_pages,
                       CONFIG_WANTED_WASM_MAX_MEMORY_PAGES);
+            launchFailed(ctx, EFBIG, "initial memory over the cap");
             ret = -1;
             goto _unloadModule;
         }
@@ -766,6 +796,7 @@ static int wappRun(wapp_data_t *ctx) {
         ctx->wamr->module, &inst_args, err_buf, sizeof(err_buf));
     if (!ctx->wamr->instance) {
         LOG_ERROR("wapp '%s': cannot instantiate: %s", wapp->name, err_buf);
+        ctx->launch_error = strstr(err_buf, "allocate") ? ENOMEM : ENOEXEC;
         ret = -1;
         goto _unloadModule;
     }
@@ -773,7 +804,7 @@ static int wappRun(wapp_data_t *ctx) {
     ctx->wamr->exec_env = wasm_runtime_create_exec_env(
         ctx->wamr->instance, CONFIG_WANTED_WASM_STACK_SIZE);
     if (!ctx->wamr->exec_env) {
-        DEBUG_TRACE("wasm_runtime_create_exec_env[%d] failed", ctx->id);
+        launchFailed(ctx, ENOMEM, "out of memory for the stack");
         ret = -1;
         goto _deinstantiate;
     }
@@ -781,14 +812,14 @@ static int wappRun(wapp_data_t *ctx) {
     DEBUG_TRACE("getting context");
     wasiCtx = InitWasiContext();
     if (!wasiCtx) {
-        DEBUG_TRACE("InitWasiContext: can't allocate");
+        launchFailed(ctx, ENOMEM, "out of memory for the WASI context");
         ret = -1;
         goto _destroyExecEnv;
     }
 
     ctx->vfs = VfsInit();
     if (!ctx->vfs) {
-        DEBUG_TRACE("VfsInit: can't allocate");
+        launchFailed(ctx, ENOMEM, "out of memory for the namespace");
         ret = -1;
         goto _freeWasiCtx;
     }
@@ -837,16 +868,19 @@ static int wappRun(wapp_data_t *ctx) {
     /* Pass the launch config's args/envs through as WASI argv/envp. argv[0] is
      * the wapp name; user args occupy argv[1..]. */
     if (buildWasiArgs(wasiCtx, wapp) < 0) {
-        DEBUG_TRACE("buildWasiArgs: can't allocate argv/envp");
+        launchFailed(ctx, ENOMEM, "out of memory for the arguments");
         ret = -1;
         goto _freeVfs;
     }
     wasm_runtime_set_user_data(ctx->wamr->exec_env, wasiCtx);
 
     /* install console (an unset slot falls back to its default backing) */
-    ret = installConsoleSlot(ctx, wapp, 0, DEFAULT_CONSOLE_IN, "<stdin>");
-    ret += installConsoleSlot(ctx, wapp, 1, DEFAULT_CONSOLE_OUT, "<stdout>");
-    ret += installConsoleSlot(ctx, wapp, 2, DEFAULT_CONSOLE_ERR, "<stderr>");
+    ret = noteGrantError(
+        ctx, installConsoleSlot(ctx, wapp, 0, DEFAULT_CONSOLE_IN, "<stdin>"));
+    ret += noteGrantError(
+        ctx, installConsoleSlot(ctx, wapp, 1, DEFAULT_CONSOLE_OUT, "<stdout>"));
+    ret += noteGrantError(
+        ctx, installConsoleSlot(ctx, wapp, 2, DEFAULT_CONSOLE_ERR, "<stderr>"));
 
     /* /dev/std{in,out,err} alias the just-installed console streams — opening
      * the /dev path reaches the same backing as the matching WASI fd (0/1/2).
@@ -892,18 +926,19 @@ static int wappRun(wapp_data_t *ctx) {
             if (rc < 0)
                 LOG_ERROR("drivers[%zu] 'pipe': bad grant '%s': %s", i,
                           d->options, strerror(-rc));
-            ret += rc;
+            ret += noteGrantError(ctx, rc);
             continue;
         }
         if (d->path[0] != '\0') {
             DEBUG_TRACE("drivers[%zu] '%s': path not allowed", i, d->name);
-            ret += -EINVAL;
+            ret += noteGrantError(ctx, -EINVAL);
             continue;
         }
         char mount[CONFIG_WANTED_MAX_PATH_LEN];
         snprintf(mount, sizeof(mount), WANTED_DEV_MOUNT_FMT, d->name);
-        ret += installEntry(ctx->vfs, wapp, "drivers", i, d->name, d->name,
-                            mount, d->options);
+        ret += noteGrantError(ctx, installEntry(ctx->vfs, wapp, "drivers", i,
+                                                d->name, d->name, mount,
+                                                d->options));
     }
 
     /* A wapp with no pipe grant reaches no pipe; /dev/pipe is present. */
@@ -911,9 +946,9 @@ static int wappRun(wapp_data_t *ctx) {
         pipeDrv = PipeDriverCreateScoped(PipeStoreShared(), NULL);
     if (pipeDrv == NULL ||
         DevFs_Register(ctx->vfs, "pipe", withWake(ctx->vfs, pipeDrv)) < 0)
-        ret += -ENOMEM;
+        ret += noteGrantError(ctx, -ENOMEM);
     else if (wapp->name[0] != '\0' && PipeDriverBind(pipeDrv, wapp->name) < 0)
-        ret += -ENOSPC;
+        ret += noteGrantError(ctx, -ENOSPC);
 
     /* sockets[]: named sockets created at /net/<name>. The transport spec is
      * the entry's address (carried in options, with its role and listen bounds
@@ -922,13 +957,14 @@ static int wappRun(wapp_data_t *ctx) {
         const wapp_driver_t *s = &wapp->cfg.sockets[i];
         if (s->path[0] != '\0') {
             LOG_ERROR("sockets[%zu] '%s': name not allowed", i, s->name);
-            ret += -EINVAL;
+            ret += noteGrantError(ctx, -EINVAL);
             continue;
         }
         char mount[CONFIG_WANTED_MAX_PATH_LEN];
         snprintf(mount, sizeof(mount), WANTED_NET_MOUNT_FMT, s->name);
-        ret += installEntry(ctx->vfs, wapp, "sockets", i, "socket", s->name,
-                            mount, s->options);
+        ret += noteGrantError(ctx, installEntry(ctx->vfs, wapp, "sockets", i,
+                                                "socket", s->name, mount,
+                                                s->options));
     }
 
     /* mounts[]: file/backend drivers bound at an arbitrary absolute path. The
@@ -942,7 +978,7 @@ static int wappRun(wapp_data_t *ctx) {
             LOG_ERROR("mounts[%zu] '%s': path '%s' must be absolute and "
                       "outside /dev, /net and /proc",
                       i, m->name, m->path);
-            ret += -EINVAL;
+            ret += noteGrantError(ctx, -EINVAL);
             continue;
         }
         if (strcmp(m->name, "platform") == 0) {
@@ -956,7 +992,7 @@ static int wappRun(wapp_data_t *ctx) {
             if (rc < 0) {
                 LOG_ERROR("mounts[%zu] '%s': malformed options '%s'", i,
                           m->name, m->options);
-                ret += rc;
+                ret += noteGrantError(ctx, rc);
                 continue;
             }
             const char *src = (hostPath[0] != '\0') ? hostPath : m->path;
@@ -968,7 +1004,7 @@ static int wappRun(wapp_data_t *ctx) {
                  * mount and surfaced loudly. A read-write mount creates its
                  * dir, so an open failure there is environmental. */
                 if (readonly)
-                    ret += host_fd;
+                    ret += noteGrantError(ctx, host_fd);
                 continue;
             }
             rc = WasiCtxAddPreopen(wasiCtx, m->path, src, host_fd, readonly);
@@ -986,7 +1022,7 @@ static int wappRun(wapp_data_t *ctx) {
             if (rc < 0) {
                 LOG_ERROR("mounts[%zu] '%s': malformed options '%s'", i,
                           m->name, m->options);
-                ret += rc;
+                ret += noteGrantError(ctx, rc);
                 continue;
             }
             char hostPath[CONFIG_WANTED_MAX_PATH_LEN];
@@ -1000,7 +1036,7 @@ static int wappRun(wapp_data_t *ctx) {
             if (n < 0 || (size_t)n >= sizeof(hostPath)) {
                 DEBUG_TRACE("mounts[%zu] '%s': volume path too long", i,
                             m->name);
-                ret += -ENAMETOOLONG;
+                ret += noteGrantError(ctx, -ENAMETOOLONG);
                 continue;
             }
             /* The engine provisions the volume, so the backing dir is created
@@ -1010,7 +1046,7 @@ static int wappRun(wapp_data_t *ctx) {
             if (host_fd < 0) {
                 LOG_ERROR("mounts[%zu] '%s': volume dir '%s' unusable: %s", i,
                           m->name, hostPath, strerror(-host_fd));
-                ret += host_fd;
+                ret += noteGrantError(ctx, host_fd);
                 continue;
             }
             rc = WasiCtxAddPreopen(wasiCtx, m->path, hostPath, host_fd,
@@ -1027,7 +1063,7 @@ static int wappRun(wapp_data_t *ctx) {
             if (drv == NULL) {
                 LOG_ERROR("mounts[%zu] '%s': can't create log mount", i,
                           m->name);
-                ret += -EINVAL;
+                ret += noteGrantError(ctx, -EINVAL);
                 continue;
             }
             int rc = VfsMountDriver(ctx->vfs, m->path, drv);
@@ -1035,16 +1071,21 @@ static int wappRun(wapp_data_t *ctx) {
                 DEBUG_TRACE("VfsMountDriver(%s) failed: %d", m->path, rc);
                 if (drv->Destroy)
                     drv->Destroy(drv);
-                ret += rc;
+                ret += noteGrantError(ctx, rc);
             }
 #endif /* CONFIG_WANTED_VFS_LOGMOUNT */
         } else {
-            ret += installEntry(ctx->vfs, wapp, "mounts", i, m->name, m->name,
-                                m->path, m->options);
+            ret += noteGrantError(ctx, installEntry(ctx->vfs, wapp, "mounts", i,
+                                                    m->name, m->name, m->path,
+                                                    m->options));
         }
     }
 
     if (ret < 0) {
+        /* Every grant site records its errno; EINVAL stands in for one that
+         * does not, so a failed grant never reads as a launch that began. */
+        if (ctx->launch_error == 0)
+            ctx->launch_error = EINVAL;
         LOG_ERROR("wapp '%s': not launched, a grant could not be installed",
                   wapp->name);
         goto _freeVfs;
@@ -1054,8 +1095,8 @@ static int wappRun(wapp_data_t *ctx) {
     if (!f)
         f = wasm_runtime_lookup_function(ctx->wamr->instance, "_start");
     if (!f) {
-        DEBUG_TRACE("wasm_runtime_lookup_function[%d]: entry/_start not found",
-                    ctx->id);
+        launchFailed(ctx, ENOEXEC, "no entry or _start export");
+        ret = -1;
         goto _freeVfs;
     }
 

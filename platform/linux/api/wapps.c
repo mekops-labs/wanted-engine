@@ -199,6 +199,7 @@ int PlatformWappStart(wapp_t *wapp) {
     state.threads[slot].data.id = slot;
     state.threads[slot].data.wapp = wapp;
     state.threads[slot].data.exit_code = WAPP_EXIT_CODE_NONE;
+    state.threads[slot].data.launch_error = 0;
     state.threads[slot].status = STARTING;
 
     startWorker((pthread_t *)&state.threads[slot].t,
@@ -298,6 +299,7 @@ int PlatformWappRelease(const char *name) {
     state.threads[slot].data.wapp = NULL;
     state.threads[slot].data.id = 0;
     state.threads[slot].data.exit_code = WAPP_EXIT_CODE_NONE;
+    state.threads[slot].data.launch_error = 0;
     state.threads[slot].status = NOT_STARTED;
 
     pthread_mutex_unlock(&state_mtx);
@@ -432,6 +434,7 @@ int PlatformWappGetState(wapp_state_t *wapps, size_t appsLen) {
         wapps[r].version[WAPP_MAX_VERSION_LEN - 1] = '\0';
         wapps[r].id = state.threads[i].data.id;
         wapps[r].exit_code = state.threads[i].data.exit_code;
+        wapps[r].launch_error = state.threads[i].data.launch_error;
         /* Only a running wapp has a live WAMR instance to sample; sampling a
          * terminated slot would chase a torn-down instance. */
         WantedWappMemStats(

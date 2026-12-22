@@ -112,6 +112,9 @@ typedef struct wapp_data_t {
     /* WASI exit code, or WAPP_EXIT_CODE_NONE on a stop or trap. Authoritative
      * only when status is EXITED; lives in the platform's persistent slot. */
     int32_t exit_code;
+    /* errno of the step that ended a launch before the wapp ran, such as
+     * ENOMEM for an allocation, or 0. Reset at each start. */
+    int32_t launch_error;
     /* Set once teardown begins; WantedWappTerminate then touches nothing. */
     bool ending;
     /* Set by WantedWappTerminate so a requested stop ends cleanly. Cleared at
@@ -139,6 +142,8 @@ typedef struct wapp_state_t {
     /* WASI exit code, or WAPP_EXIT_CODE_NONE on a stop, trap, or active run
      * (authoritative only when status == EXITED). */
     int32_t exit_code;
+    /* errno of the step that ended the launch before the wapp ran, or 0. */
+    int32_t launch_error;
     /* WASM linear-memory accounting for a running instance, sampled by the
      * platform from the live WAMR instance (zero for a slot with no
      * instance). bytes = pages × the module's page size. */

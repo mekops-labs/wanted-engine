@@ -165,7 +165,7 @@ read  /dev/wanted/wapps/app1/pipes
 - A clause the launch config already grants is accepted and changes nothing, and revoking it returns `EPERM`. Revoking a clause the wapp does not hold returns `ENOENT`.
 - A wapp that is not running returns `ENOENT` on a read or a write. Runtime grants end with the wapp: a restart starts from its launch config.
 
-The control plane carries **only** lifecycle: the pure-observability reads (`image`, `version`, `id`, `exit_code`, `memory`) live in the read-only [`/proc/wapps/<name>/`](vfs-reference.md) namespace, and a wapp's captured stdout/stderr is read through a mountable [`log`](vfs-reference.md) driver. Both are reachable **without** the `/dev/wanted` control mount, so an observability wapp can watch the fleet without the authority to command it. `state` is mirrored read-only at `/proc/wapps/<name>/state` for running instances.
+The control plane carries **only** lifecycle: the pure-observability reads (`image`, `version`, `id`, `exit_code`, `launch_error`, `memory`) live in the read-only [`/proc/wapps/<name>/`](vfs-reference.md) namespace, and a wapp's captured stdout/stderr is read through a mountable [`log`](vfs-reference.md) driver. Both are reachable **without** the `/dev/wanted` control mount, so an observability wapp can watch the fleet without the authority to command it. `state` is mirrored read-only at `/proc/wapps/<name>/state` for running instances.
 
 A read node returns its value once; the next read on the same fd returns `0` (EOF), and the value regenerates on a fresh open. A control write that overflows the fixed line buffer is rejected with `-EMSGSIZE`.
 
@@ -211,7 +211,7 @@ stateDiagram-v2
 | `starting` | Launch issued, instantiation in progress. |
 | `running` | Executing. |
 | `exited` | Terminated cleanly — `stop`, or a `proc_exit`/return from the wapp. The exit code (zero **or** non-zero) is on the `exit_code` node; after a `stop` it reads the sentinel. |
-| `failure` | Terminated by a trap (illegal instruction, OOB access, `unreachable`) or by the execution watchdog — no WASI exit code exists; `exit_code` reads the sentinel. |
+| `failure` | Terminated by a trap (illegal instruction, OOB access, `unreachable`) or by the execution watchdog — no WASI exit code exists; `exit_code` reads the sentinel. A launch that ends before the wapp runs, for lack of memory for example, is also `failure`; its errno is on the `launch_error` node. |
 
 ## Launch-config schema
 
