@@ -1,6 +1,14 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Changed
+
+- The bundled Sheriff is v0.19.6. Launch failures log the engine's
+  `launch_error` errno and report it as `last_status`.
+
 0.40.0 (2026-12-20)
 -------------------
 
