@@ -546,6 +546,17 @@ config WANTED_BLE_L2CAP_RX_SDUS
 	  Each channel holds this many maximum-size SDUs of received data.
 	  A full queue holds back the sender through credit flow control.
 
+config WANTED_BLE_L2CAP_RX_ITEMS
+	int "Queued SDUs of any size per BLE L2CAP channel"
+	default 16
+	range 2 64
+	help
+	  Most SDUs a channel queues, however small. Credit flow control counts
+	  frames, not SDUs, so a peer holding a full credit window can send
+	  that many small SDUs before the first is read. The queue has to
+	  take them all: a held SDU gets no receive buffer, and the next frame
+	  would make the stack end the channel. Each entry costs 2 bytes.
+
 config WANTED_BLE_L2CAP_MSYS_BLOCKS
 	int "NimBLE large message blocks for L2CAP"
 	default 48

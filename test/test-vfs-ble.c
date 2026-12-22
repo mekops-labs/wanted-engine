@@ -2365,6 +2365,28 @@ TEST(ble_l2cap, FullQueueHoldsTheSenderBackUntilARead) {
     VfsClose(wappA.vfs, fd);
 }
 
+TEST(ble_l2cap, SmallSdusQueueUpToTheItemLimitWithoutAHold) {
+    int fd =
+        VfsOpen(wappA.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR | VFS_O_NONBLOCK);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
+    TEST_ASSERT_TRUE(BleOnL2capOpened(CH_LIVE, 512));
+
+    /* A held SDU gets no receive buffer, so a burst of small SDUs that fills
+     * no byte budget must never be held back. */
+    for (int i = 0; i < CONFIG_WANTED_BLE_L2CAP_RX_ITEMS; i++)
+        TEST_ASSERT_EQUAL_INT(
+            0, BleOnL2capData(CH_LIVE, (const uint8_t *)"abcde", 5));
+    TEST_ASSERT_EQUAL_INT(-EAGAIN,
+                          BleOnL2capData(CH_LIVE, (const uint8_t *)"abcde", 5));
+
+    uint8_t buf[512];
+    TEST_ASSERT_EQUAL_INT(5, VfsRead(wappA.vfs, fd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_INT(1, fake.l2capRxReadyCalls);
+    TEST_ASSERT_EQUAL_INT(0,
+                          BleOnL2capData(CH_LIVE, (const uint8_t *)"abcde", 5));
+    VfsClose(wappA.vfs, fd);
+}
+
 TEST(ble_l2cap, WriteSendsOneSduAndChecksLimitsAndState) {
     int fd =
         VfsOpen(wappA.vfs, "/dev/ble/l2cap/live", VFS_O_RDWR | VFS_O_NONBLOCK);
@@ -2491,6 +2513,7 @@ TEST_GROUP_RUNNER(ble_l2cap) {
     RUN_TEST_CASE(ble_l2cap, ChannelWithoutOwnerOrAlreadyOpenIsRefused);
     RUN_TEST_CASE(ble_l2cap, ReadsWholeSdusInOrderAndKeepsThemOnSmallBuffer);
     RUN_TEST_CASE(ble_l2cap, FullQueueHoldsTheSenderBackUntilARead);
+    RUN_TEST_CASE(ble_l2cap, SmallSdusQueueUpToTheItemLimitWithoutAHold);
     RUN_TEST_CASE(ble_l2cap, WriteSendsOneSduAndChecksLimitsAndState);
     RUN_TEST_CASE(ble_l2cap, LinkDropEndsTheChannelButKeepsQueuedData);
     RUN_TEST_CASE(ble_l2cap, ChannelsHaveOneOwnerEachAndReleaseDisconnects);
