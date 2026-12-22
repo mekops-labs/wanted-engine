@@ -552,10 +552,12 @@ config WANTED_BLE_L2CAP_RX_ITEMS
 	range 2 64
 	help
 	  Most SDUs a channel queues, however small. Credit flow control counts
-	  frames, not SDUs, so a peer holding a full credit window can send
-	  that many small SDUs before the first is read. The queue has to
-	  take them all: a held SDU gets no receive buffer, and the next frame
-	  would make the stack end the channel. Each entry costs 2 bytes.
+	  frames, not SDUs, and every accepted SDU tops the peer back up to a
+	  full window, so a peer can send many small SDUs between two reads.
+	  Once the queue is full, a held SDU gets no receive buffer and the
+	  next frame makes the stack end the channel. The limit sets how large
+	  a burst between reads survives; no value protects a reader that
+	  stops. Each entry costs 2 bytes.
 
 config WANTED_BLE_L2CAP_MSYS_BLOCKS
 	int "NimBLE large message blocks for L2CAP"
