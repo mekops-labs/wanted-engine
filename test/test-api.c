@@ -2,6 +2,7 @@
 
 #include "unity_fixture.h"
 
+#include <errno.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -196,6 +197,20 @@ TEST(wanted_api, aTrapStillFails) {
     TEST_ASSERT_EQUAL_INT32(WAPP_EXIT_CODE_NONE, r.ctx.exit_code);
 }
 
+/* A launch that ends before the wapp runs records why; a trap does not. */
+TEST(wanted_api, aFailedLaunchRecordsItsErrno) {
+    static run_t r;
+    static const uint8_t junk[] = {1, 2, 3, 4, 5, 6, 7, 8};
+
+    startRun(&r, "junk", junk, sizeof(junk));
+    TEST_ASSERT_EQUAL_INT(-1, WantedWappRun(&r.ctx));
+    TEST_ASSERT_EQUAL_INT32(ENOEXEC, r.ctx.launch_error);
+
+    prepareWapp(&r, "trap", trapWasm, sizeof(trapWasm));
+    TEST_ASSERT_EQUAL_INT(-1, WantedWappRun(&r.ctx));
+    TEST_ASSERT_EQUAL_INT32(0, r.ctx.launch_error);
+}
+
 /* Reusing a previously stopped context clears stopRequested before the run. */
 TEST(wanted_api, trapAfterStopStillFails) {
     static run_t r;
@@ -242,5 +257,6 @@ TEST_GROUP_RUNNER(wanted_api) {
     RUN_TEST_CASE(wanted_api, anAbortReportsFailure);
     RUN_TEST_CASE(wanted_api, aTrapStillFails);
     RUN_TEST_CASE(wanted_api, trapAfterStopStillFails);
+    RUN_TEST_CASE(wanted_api, aFailedLaunchRecordsItsErrno);
     RUN_TEST_CASE(wanted_api, cpuTimeFollowsTheRun);
 }

@@ -29,6 +29,7 @@ static wapp_state_t mkstate(const char *name) {
     s.id = 2;
     s.status = RUNNING;
     s.exit_code = WAPP_EXIT_CODE_NONE;
+    s.launch_error = ENOMEM;
     s.mem_pages_cur = 1;
     s.mem_pages_max = 2;
     s.mem_bytes_cur = 65536;
@@ -141,10 +142,9 @@ TEST(procfs_wapps, ObservabilityLeavesRender) {
         const char *leaf;
         const char *want;
     } cases[] = {
-        {"version", "1.2.3"},
-        {"id", "2"},
-        {"image", "img"},
-        {"exit_code", "-1"},
+        {"version", "1.2.3"},   {"id", "2"},
+        {"image", "img"},       {"exit_code", "-1"},
+        {"launch_error", "12"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         char path[64];
