@@ -569,10 +569,8 @@ int WantedProcReadInfo(vfs_ctx_t c, void *buf, size_t bufLen) {
     return w < (int)bufLen ? w : (int)bufLen;
 }
 
-/* Build a one-shot tarfs ctx over the wapp's layer stack. Caller owns the
- * returned ctx and must TarFsDestroy() it. Returns NULL and sets *err to
- * ENOEXEC when the image has no layers, too many or an empty one, and to
- * ENOMEM when indexing runs out of memory. */
+/* Build a one-shot tarfs ctx (caller calls TarFsDestroy). Returns NULL with
+ * *err=ENOEXEC for missing/empty/excess layers, or ENOMEM on index failure. */
 static vfs_tarfs_ctx_t *wappTarfsInit(const wapp_t *w, int *err) {
     *err = ENOEXEC;
     if (!w || w->layer_cnt == 0 || w->layer_cnt > TARFS_MAX_LAYERS)
