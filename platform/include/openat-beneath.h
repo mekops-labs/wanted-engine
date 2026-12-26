@@ -12,6 +12,14 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+/* glibc hides O_PATH behind _GNU_SOURCE. It opens a directory for *at() calls
+ * without needing read permission on it. */
+#ifdef O_PATH
+#define OPEN_PATH_ONLY O_PATH
+#else
+#define OPEN_PATH_ONLY 010000000
+#endif
+
 /* No plain-openat fallback: a kernel lacking openat2() fails the open loudly,
  * as a sandbox that cannot be enforced must deny. */
 static inline int openAtBeneath(int dirfd, const char *path, int flags,

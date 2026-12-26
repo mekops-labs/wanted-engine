@@ -86,7 +86,8 @@ static int openParent(int fd, const char *path, const char **leaf) {
     memcpy(parent, path, end);
     parent[end] = '\0';
     *leaf = path + end;
-    int dir = openAtBeneath(fd, parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    int dir =
+        openAtBeneath(fd, parent, OPEN_PATH_ONLY | O_DIRECTORY | O_CLOEXEC, 0);
     return dir < 0 ? -errno : dir;
 #else
     return fd;

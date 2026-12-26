@@ -123,6 +123,20 @@ TEST(posix_fs, SymlinkedParent_RefusesEscape) {
 }
 #endif
 
+/* Changing a directory needs write and search permission, not read. */
+TEST(posix_fs, UnreadableParent_StillWorks) {
+    TEST_ASSERT_EQUAL_INT(0, fchmodat(baseFd, "in/sub", 0300, 0));
+    int made = RealFsMkdir(inFd, "sub/d");
+    int removed = RealFsRmdir(inFd, "sub/d");
+    int moved = RealFsRename(inFd, "file", inFd, "sub/f");
+    int unlinked = RealFsUnlink(inFd, "sub/f");
+    TEST_ASSERT_EQUAL_INT(0, fchmodat(baseFd, "in/sub", 0755, 0));
+    TEST_ASSERT_EQUAL_INT(0, made);
+    TEST_ASSERT_EQUAL_INT(0, removed);
+    TEST_ASSERT_EQUAL_INT(0, moved);
+    TEST_ASSERT_EQUAL_INT(0, unlinked);
+}
+
 TEST(posix_fs, PathsInside_StillWork) {
     TEST_ASSERT_EQUAL_INT(0, RealFsMkdir(inFd, "sub/d/"));
     TEST_ASSERT_EQUAL_INT(0, RealFsRmdir(inFd, "sub/d/"));
@@ -145,5 +159,6 @@ TEST_GROUP_RUNNER(posix_fs) {
 #ifdef __linux__
     RUN_TEST_CASE(posix_fs, SymlinkedParent_RefusesEscape);
 #endif
+    RUN_TEST_CASE(posix_fs, UnreadableParent_StillWorks);
     RUN_TEST_CASE(posix_fs, PathsInside_StillWork);
 }
