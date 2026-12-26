@@ -5,16 +5,15 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <linux/openat2.h>
 #include <stdint.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <config-linux.h>
 #include <cwalk.h>
 #include <debug_trace.h>
+#include <openat-beneath.h>
 #include <platform.h>
 #include <vfs-posix.h>
 #include <vfs.h>
@@ -211,19 +210,6 @@ static int _Open(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
     if (fd < 0)
         return -errno;
     return fd;
-}
-
-/* openat() confined to the subtree under `dirfd` by RESOLVE_BENEATH. openat2()
- * is required with no plain-openat fallback, so a kernel lacking it fails the
- * open loudly: a sandbox that cannot be enforced must deny, not degrade. */
-static int openAtBeneath(int dirfd, const char *path, int flags, int mode) {
-    struct open_how how;
-    memset(&how, 0, sizeof(how));
-    how.flags = (uint64_t)(unsigned int)flags;
-    how.mode = (flags & O_CREAT) ? (uint64_t)(unsigned int)mode : 0;
-    how.resolve = RESOLVE_BENEATH;
-
-    return (int)syscall(SYS_openat2, dirfd, path, &how, sizeof(how));
 }
 
 static int _OpenAt(vfs_driver_ctx_t d, int fd, const char *path,

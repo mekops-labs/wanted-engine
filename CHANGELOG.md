@@ -1,6 +1,32 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Security
+
+- On ESP-IDF and NuttX, a path under a `platform` or `volume` mount whose `..`
+  components leave the mount fails with `EXDEV`.
+- On every platform, rename, mkdir, rmdir and unlink refuse such a path with
+  `EXDEV`. On Linux they also refuse a parent directory that is a symlink out
+  of the mount.
+
+### Added
+
+- `/proc/power` gives any wapp the power source, battery level and charging state
+  from the board's `battery` driver or its own source, or `n/a` without one.
+
+### Changed
+
+- The bundled Sheriff is v0.20.1. It reports power source and battery level from
+  `/proc/power`, and no longer uses the `battery` grant.
+
+### Fixed
+
+- On ESP-IDF, a BLE L2CAP channel no longer stops receiving when the NimBLE
+  message pool is empty as a credit is due.
+
 0.40.2 (2026-12-26)
 -------------------
 

@@ -8,7 +8,9 @@
 #define PLATFORM_VFS_POSIX_H
 
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -66,6 +68,27 @@ static inline int convertVfsFlags(vfs_oflags_t f) {
         flags |= O_RDONLY;
 
     return flags;
+}
+
+/* True when no component of the relative `path` climbs above its start. The
+ * check is on the text alone, so it does not see symlinks. */
+static inline bool pathStaysBeneath(const char *path) {
+    unsigned depth = 0;
+    if (*path == '/')
+        return false;
+    while (*path != '\0') {
+        size_t len = strcspn(path, "/");
+        if (len == 2 && path[0] == '.' && path[1] == '.') {
+            if (depth == 0)
+                return false;
+            depth--;
+        } else if (len > 0 && !(len == 1 && path[0] == '.')) {
+            depth++;
+        }
+        path += len;
+        path += strspn(path, "/");
+    }
+    return true;
 }
 
 static inline uint64_t convertTimespec(const struct timespec *ts) {

@@ -216,6 +216,8 @@ static int _OpenAt(vfs_driver_ctx_t d, int fd, const char *path,
                    vfs_oflags_t flags) {
     if (d->readonly && VFS_O_IS_WRITE(flags))
         return -EROFS;
+    if (!pathStaysBeneath(path))
+        return -EXDEV;
     /* `fd` is the preopen directory's host fd and `path` is already relative
      * to it, so the kernel resolves against `fd`. Prepending d->rootPath would
      * be redundant and wrong: the separator is dropped. */

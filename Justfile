@@ -213,6 +213,8 @@ build:
                 echo "CONFIG_BT_NIMBLE_MAX_CONNECTIONS=$(ble_val CONFIG_WANTED_BLE_MAX_CONNECTIONS)"
                 if grep -qx 'CONFIG_WANTED_BLE_L2CAP=y' "$ble_cfg"; then
                     echo "CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM=$(ble_val CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS)"
+                    # IDF's 12 small blocks, plus the ones ble.c keeps for credits.
+                    echo "CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=$((13 + $(ble_val CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS)))"
                     echo "CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT=$(ble_val CONFIG_WANTED_BLE_L2CAP_MSYS_BLOCKS)"
                 fi
                 if grep -qx 'CONFIG_WANTED_BLE_HOST_PSRAM=y' "$ble_cfg"; then

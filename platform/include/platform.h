@@ -276,7 +276,8 @@ int PlatformReadSmallFile(const char *path, char *buf, size_t bufLen);
 
 /* Thin wrappers over native fs primitives, used by VFS path_rename,
  * path_create_directory and path_remove_directory to operate on preopen-rooted
- * directories. Both fds are native (openat-class) directory descriptors. */
+ * directories. Both fds are native (openat-class) directory descriptors. A path
+ * that leaves its directory returns -EXDEV. */
 int PlatformFsRename(int old_fd, const char *old_path, int new_fd,
                      const char *new_path);
 int PlatformFsMkdir(int fd, const char *path);
