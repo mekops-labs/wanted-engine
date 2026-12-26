@@ -784,6 +784,25 @@ static bool l2capCreditRelease(void) {
     return false;
 }
 
+/* Ends a channel that cannot go on. The request needs a small-pool block
+ * too, so it gets the kept ones. Without one the link goes: that command has
+ * its own memory, and the peer must not wait on a dead channel. */
+static void l2capClose(struct ble_l2cap_chan *chan, uint8_t idx) {
+    uint16_t conn = ble_l2cap_get_conn_handle(chan);
+    PlatformMutexLock(l2capLock);
+    while (l2capCreditRelease()) {
+    }
+    int rc = ble_l2cap_disconnect(chan);
+    l2capCreditRefill();
+    PlatformMutexUnlock(l2capLock);
+    if (rc == 0 || rc == BLE_HS_ENOTCONN)
+        return;
+    ESP_LOGW(TAG, "l2cap %u: close failed (%d), dropping the link", idx, rc);
+    rc = ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+    if (rc != 0 && rc != BLE_HS_ENOTCONN && rc != BLE_HS_EALREADY)
+        ESP_LOGE(TAG, "l2cap %u: link not dropped (%d)", idx, rc);
+}
+
 /* Give the channel its next receive buffer; end the channel when memory for it
  * or its credits is out, as the peer would otherwise wait forever. */
 static void l2capArm(struct ble_l2cap_chan *chan, uint8_t idx) {
@@ -801,7 +820,7 @@ static void l2capArm(struct ble_l2cap_chan *chan, uint8_t idx) {
     }
     if (rc == BLE_HS_ENOMEM) {
         ESP_LOGW(TAG, "l2cap %u: no receive memory, closing", idx);
-        (void)ble_l2cap_disconnect(chan);
+        l2capClose(chan, idx);
     }
 }
 
@@ -812,7 +831,7 @@ static bool l2capDeliver(struct ble_l2cap_chan *chan, uint8_t idx,
     if (len > l2capCfg[idx].mtu || len > l2capFlatCap ||
         os_mbuf_copydata(sdu, 0, len, l2capFlat) != 0) {
         os_mbuf_free_chain(sdu);
-        (void)ble_l2cap_disconnect(chan);
+        l2capClose(chan, idx);
         return true;
     }
     int rc = BleOnL2capData(idx, l2capFlat, len);
@@ -824,7 +843,7 @@ static bool l2capDeliver(struct ble_l2cap_chan *chan, uint8_t idx,
     if (rc == 0)
         l2capArm(chan, idx);
     else if (rc == -EMSGSIZE)
-        (void)ble_l2cap_disconnect(chan);
+        l2capClose(chan, idx);
     return true;
 }
 

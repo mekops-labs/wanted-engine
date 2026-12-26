@@ -639,7 +639,7 @@ The `joltwallet/littlefs` port **hard-asserts and aborts the device** when `lfs_
 
 LittleFS refuses to rename or unlink a file that any wapp has open, with `EBUSY`. Replacing a file by rename therefore needs its readers to close it first.
 
-NimBLE sends an L2CAP credit from the same small message pool as outgoing frames, ignores a failed allocation, and never sends that credit again, which stops the channel for good. `platform/esp-idf/ble.c` keeps one block per channel and one spare out of the pool and releases one just before each credit. When none is left it closes the channel, so the peer sees the fault.
+NimBLE sends an L2CAP credit from the same small message pool as outgoing frames, ignores a failed allocation, and never sends that credit again, which stops the channel for good. `platform/esp-idf/ble.c` keeps one block per channel and one spare out of the pool and releases one just before each credit. When none is left it closes the channel, or drops the link when the close request finds no memory either, so the peer sees the fault.
 
 On the radio, a WPA2/WPA3-transition AP commonly expects a **PMF-capable** client even when it does not require one; leaving `pmf_cfg` zeroed made a real AP reject the very first 802.11 open-auth frame with `AUTH_EXPIRE`, before the WPA2 handshake started. The `/dev/wifi` status read is also a latch **per connection state, not per fd**: a poll loop that writes `connect` once and then only reads must still observe the disconnected→connected transition, which a plain one-shot-per-write latch misses (that shape works on NuttX only because its connect blocks synchronously).
 
