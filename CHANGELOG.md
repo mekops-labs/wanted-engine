@@ -17,6 +17,11 @@ Unreleased
 - `/proc/power` gives any wapp the power source and battery level, from the
   board's `battery` driver or a source the board sets, or `n/a` without one.
 
+### Changed
+
+- The bundled Sheriff is v0.20.1. It reports power source and battery level from
+  `/proc/power`, and no longer uses the `battery` grant.
+
 ### Fixed
 
 - On ESP-IDF, a BLE L2CAP channel no longer stops receiving when the NimBLE
