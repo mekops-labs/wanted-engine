@@ -91,6 +91,10 @@ static struct ble_l2cap_chan *l2capChan[L2CAP_CHANS];
 static struct os_mbuf *l2capHeld[L2CAP_CHANS];
 static uint8_t *l2capFlat;
 static uint16_t l2capFlatCap;
+/* Small-pool blocks kept for credit messages: NimBLE drops a credit it has no
+ * block for and never sends it again. Guarded by l2capLock. */
+#define CREDIT_BLOCKS (CONFIG_WANTED_BLE_L2CAP_MAX_CHANNELS + 1)
+static struct os_mbuf *l2capCreditMem[CREDIT_BLOCKS];
 static uint32_t l2capReadyMask;
 static struct ble_npl_event l2capReadyEv;
 static void l2capServe(void);
@@ -759,17 +763,46 @@ static struct os_mbuf *l2capNewRx(uint8_t idx) {
     return os_msys_get_pkthdr(l2capCfg[idx].mtu, 0);
 }
 
-/* Give the channel its next receive buffer; end the channel when there is
- * none, as the peer would otherwise wait for credits that never come. */
+/* Caller must hold l2capLock. */
+static void l2capCreditRefill(void) {
+    for (size_t i = 0; i < CREDIT_BLOCKS; i++) {
+        if (l2capCreditMem[i] == NULL)
+            l2capCreditMem[i] = os_msys_get_pkthdr(0, 0);
+    }
+}
+
+/* Puts one kept block back in the pool. Caller must hold l2capLock, which
+ * stops a send from taking the block before the credit does. */
+static bool l2capCreditRelease(void) {
+    for (size_t i = 0; i < CREDIT_BLOCKS; i++) {
+        if (l2capCreditMem[i] != NULL) {
+            os_mbuf_free_chain(l2capCreditMem[i]);
+            l2capCreditMem[i] = NULL;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Give the channel its next receive buffer; end the channel when memory for it
+ * or its credits is out, as the peer would otherwise wait forever. */
 static void l2capArm(struct ble_l2cap_chan *chan, uint8_t idx) {
     struct os_mbuf *rx = l2capNewRx(idx);
-    if (rx == NULL) {
-        ESP_LOGW(TAG, "l2cap %u: no receive buffer, closing", idx);
-        (void)ble_l2cap_disconnect(chan);
-        return;
+    int rc = BLE_HS_ENOMEM;
+    if (rx != NULL) {
+        PlatformMutexLock(l2capLock);
+        l2capCreditRefill();
+        if (l2capCreditRelease())
+            rc = ble_l2cap_recv_ready(chan, rx);
+        l2capCreditRefill();
+        PlatformMutexUnlock(l2capLock);
+        if (rc != 0)
+            os_mbuf_free_chain(rx);
     }
-    if (ble_l2cap_recv_ready(chan, rx) != 0)
-        os_mbuf_free_chain(rx);
+    if (rc == BLE_HS_ENOMEM) {
+        ESP_LOGW(TAG, "l2cap %u: no receive memory, closing", idx);
+        (void)ble_l2cap_disconnect(chan);
+    }
 }
 
 /* Hand one received SDU to the core. Returns false when it was held back. */
@@ -881,6 +914,11 @@ static void l2capServe(void) {
     if (l2capServed)
         return;
     l2capServed = true;
+    if (l2capLock == NULL)
+        return; /* the board registered no channel */
+    PlatformMutexLock(l2capLock);
+    l2capCreditRefill();
+    PlatformMutexUnlock(l2capLock);
     for (uint8_t i = 0; i < L2CAP_CHANS; i++) {
         if (!l2capCfg[i].set)
             continue;
@@ -918,14 +956,13 @@ static int nimbleL2capSend(void *ctx, uint8_t chan, const uint8_t *data,
     (void)ctx;
     if (chan >= L2CAP_CHANS)
         return -EINVAL;
-    struct os_mbuf *tx = os_msys_get_pkthdr((uint16_t)len, 0);
-    if (tx == NULL)
-        return -EAGAIN; /* the pool is busy; the caller waits and retries */
-    if (os_mbuf_append(tx, data, (uint16_t)len) != 0) {
-        os_mbuf_free_chain(tx);
-        return -EAGAIN;
-    }
     PlatformMutexLock(l2capLock);
+    struct os_mbuf *tx = os_msys_get_pkthdr((uint16_t)len, 0);
+    if (tx == NULL || os_mbuf_append(tx, data, (uint16_t)len) != 0) {
+        PlatformMutexUnlock(l2capLock);
+        os_mbuf_free_chain(tx);
+        return -EAGAIN; /* the pool is busy; the caller waits and retries */
+    }
     struct ble_l2cap_chan *c = l2capChan[chan];
     int rc = c == NULL ? BLE_HS_ENOTCONN : ble_l2cap_send(c, tx);
     PlatformMutexUnlock(l2capLock);

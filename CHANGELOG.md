@@ -12,6 +12,11 @@ Unreleased
   `EXDEV`. On Linux they also refuse a parent directory that is a symlink out
   of the mount.
 
+### Fixed
+
+- On ESP-IDF, a BLE L2CAP channel no longer stops receiving when the NimBLE
+  message pool is empty as a credit is due.
+
 0.40.2 (2026-12-26)
 -------------------
 
