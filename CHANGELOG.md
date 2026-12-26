@@ -1,6 +1,14 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Changed
+
+- The bundled Sheriff is v0.20.0. It reports power source and battery level,
+  and keeps a running wapp up when an update is rejected.
+
 0.40.1 (2026-12-22)
 -------------------
 
