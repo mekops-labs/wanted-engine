@@ -8,6 +8,7 @@
 
 #include <debug_trace.h>
 #include <platform.h>
+#include <power-source.h>
 #include <registry.h>
 #include <vfs-devfs.h>
 #include <vfs-drivers.h>
@@ -851,6 +852,120 @@ static VfsInitFunction_t resolveDriver(const char *name) {
     }
 
     return NULL;
+}
+
+/* The driver and the grant a board's battery is read through. */
+#define BATTERY_DRIVER "battery"
+#define BATTERY_GRANT "devices=main"
+#define BATTERY_DEVICE "main/"
+
+static power_source_fn_t powerSource;
+static void *powerSourceCtx;
+
+void PowerSourceSet(power_source_fn_t fn, void *ctx) {
+    powerSource = fn;
+    powerSourceCtx = ctx;
+}
+
+/* Reads one node's line into `line` without its newline. Returns 0, or the
+ * driver's error. */
+static int batteryLine(const vfs_driver_t *drv, const char *path, char *line,
+                       size_t cap) {
+    int fd = drv->Open(drv->ctx, path, VFS_O_RDONLY);
+    if (fd < 0)
+        return fd;
+    int n = drv->Read(drv->ctx, fd, line, cap - 1);
+    if (drv->Close != NULL)
+        (void)drv->Close(drv->ctx, fd);
+    if (n < 0)
+        return n;
+    line[n] = '\0';
+    line[strcspn(line, "\r\n")] = '\0';
+    return 0;
+}
+
+/* `online` decides where the driver has it; unreadable, it names no supply.
+ * Without it, a battery that is not discharging means external power. */
+static power_supply_t batterySupply(const vfs_driver_t *drv) {
+    char line[16];
+    int rc = batteryLine(drv, BATTERY_DEVICE "online", line, sizeof(line));
+    if (rc == 0) {
+        if (strcmp(line, "1") == 0)
+            return POWER_SUPPLY_GRID;
+        return strcmp(line, "0") == 0 ? POWER_SUPPLY_BATTERY
+                                      : POWER_SUPPLY_UNKNOWN;
+    }
+    if (rc != -ENOENT ||
+        batteryLine(drv, BATTERY_DEVICE "status", line, sizeof(line)) < 0)
+        return POWER_SUPPLY_UNKNOWN;
+    if (strcmp(line, "discharging") == 0)
+        return POWER_SUPPLY_BATTERY;
+    if (strcmp(line, "charging") == 0 || strcmp(line, "idle") == 0)
+        return POWER_SUPPLY_GRID;
+    return POWER_SUPPLY_UNKNOWN;
+}
+
+static int batteryLevel(const vfs_driver_t *drv) {
+    char line[16];
+    if (batteryLine(drv, BATTERY_DEVICE "capacity", line, sizeof(line)) < 0 ||
+        line[0] < '0' || line[0] > '9')
+        return POWER_LEVEL_UNKNOWN;
+    char *end;
+    long pct = strtol(line, &end, 10);
+    return *end == '\0' && pct <= 100 ? (int)pct : POWER_LEVEL_UNKNOWN;
+}
+
+void PowerReadBattery(const vfs_driver_t *drv, power_reading_t *out) {
+    out->supply = POWER_SUPPLY_UNKNOWN;
+    out->levelPct = POWER_LEVEL_UNKNOWN;
+    if (drv->Open == NULL || drv->Read == NULL)
+        return;
+    out->supply = batterySupply(drv);
+    out->levelPct = batteryLevel(drv);
+}
+
+static void readPower(power_reading_t *out) {
+    out->supply = POWER_SUPPLY_UNKNOWN;
+    out->levelPct = POWER_LEVEL_UNKNOWN;
+    if (powerSource != NULL) {
+        power_reading_t r = *out;
+        if (powerSource(powerSourceCtx, &r) >= 0)
+            *out = r;
+        return;
+    }
+    VfsInitFunction_t init = resolveDriver(BATTERY_DRIVER);
+    vfs_driver_t *drv = init != NULL ? init(NULL, BATTERY_GRANT) : NULL;
+    if (drv == NULL)
+        return;
+    PowerReadBattery(drv, out);
+    if (drv->Destroy != NULL)
+        (void)drv->Destroy(drv);
+}
+
+/* /proc/power — the supply and the battery level, `n/a` for what the board
+ * cannot tell. Both lines are always there. */
+int WantedProcReadPower(vfs_ctx_t c, void *buf, size_t bufLen) {
+    (void)c;
+    if (!buf || bufLen < 1)
+        return -EINVAL;
+    power_reading_t r;
+    readPower(&r);
+    const char *source = "n/a";
+    if (r.supply == POWER_SUPPLY_GRID)
+        source = "grid";
+    else if (r.supply == POWER_SUPPLY_BATTERY)
+        source = "battery";
+    char level[8] = "n/a";
+    if (r.levelPct >= 0 && r.levelPct <= 100)
+        snprintf(level, sizeof(level), "%d", r.levelPct);
+    char text[48];
+    int w = snprintf(text, sizeof(text), "source:\t%s\nlevel_pct:\t%s\n",
+                     source, level);
+    if (w < 0)
+        return -EIO;
+    size_t n = (size_t)w < bufLen ? (size_t)w : bufLen;
+    memcpy(buf, text, n);
+    return (int)n;
 }
 
 int WantedListDrivers(char *buf, size_t bufLen) {

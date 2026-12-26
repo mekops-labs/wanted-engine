@@ -84,8 +84,20 @@ TEST(driver_tables, ListDriversReportsExtraDrivers) {
     TEST_ASSERT_NOT_NULL(strstr(buf, "extra"));
 }
 
+/* /proc/power reads whichever `battery` driver the build has, with no grant. */
+TEST(driver_tables, PowerComesFromTheBatteryDriver) {
+    char buf[64] = {0};
+
+    TEST_ASSERT_GREATER_THAN_INT(0, WantedProcReadPower(ctx, buf, 63));
+    TEST_ASSERT_EQUAL_STRING(ExtraDriverTable() == NULL
+                                 ? "source:\tn/a\nlevel_pct:\tn/a\n"
+                                 : "source:\tgrid\nlevel_pct:\t1\n",
+                             buf);
+}
+
 TEST_GROUP_RUNNER(driver_tables) {
     RUN_TEST_CASE(driver_tables, CoreNameWinsOverExtra);
     RUN_TEST_CASE(driver_tables, ExtraNameResolvesOnlyWhenLinked);
     RUN_TEST_CASE(driver_tables, ListDriversReportsExtraDrivers);
+    RUN_TEST_CASE(driver_tables, PowerComesFromTheBatteryDriver);
 }

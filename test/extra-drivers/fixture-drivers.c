@@ -5,11 +5,12 @@
 #include <vfs-drivers.h>
 #include <vfs.h>
 
-/* Two entries with one job each: `extra` proves the extra table is consulted
- * at all, and `null` claims a core name so precedence can be asserted — a build
- * that let it win would hand out this marker body instead of /dev/null. */
+/* `extra` proves the extra table is consulted, `null` claims a core name so
+ * precedence can be asserted, and `battery` answers every node with one body:
+ * a level of 1 on external power. */
 #define EXTRA_BODY "EXTRA"
 #define SHADOW_BODY "SHADOW"
+#define BATTERY_BODY "1\n"
 
 struct vfs_driver_ctx_t {
     const char *body;
@@ -23,6 +24,7 @@ static int _Read(vfs_driver_ctx_t d, int fd, void *buf, size_t nbyte);
 
 static struct vfs_driver_ctx_t extraCtx = {EXTRA_BODY};
 static struct vfs_driver_ctx_t shadowCtx = {SHADOW_BODY};
+static struct vfs_driver_ctx_t batteryCtx = {BATTERY_BODY};
 
 static vfs_driver_t extraDriver = {
     .id = {'X', 't', 'r', 'a'},
@@ -46,6 +48,17 @@ static vfs_driver_t shadowDriver = {
     .Read = _Read,
 };
 
+static vfs_driver_t batteryDriver = {
+    .id = {'B', 'a', 't', 'y'},
+    .filetype = VFS_FILETYPE_DIRECTORY,
+    .ctx = &batteryCtx,
+    .Destroy = _Destroy,
+    .Open = _Open,
+    .Close = _Close,
+    .Stat = _Stat,
+    .Read = _Read,
+};
+
 static vfs_driver_t *extraInit(const wapp_t *wapp, const char *opt) {
     (void)wapp;
     (void)opt;
@@ -58,9 +71,17 @@ static vfs_driver_t *shadowInit(const wapp_t *wapp, const char *opt) {
     return &shadowDriver;
 }
 
+static vfs_driver_t *batteryInit(const wapp_t *wapp, const char *opt) {
+    (void)wapp;
+    if (opt == NULL || strcmp(opt, "devices=main") != 0)
+        return NULL;
+    return &batteryDriver;
+}
+
 static const vfs_driver_table_t extraTable[] = {
     {"extra", extraInit},
     {"null", shadowInit},
+    {"battery", batteryInit},
     {NULL, NULL},
 };
 

@@ -568,6 +568,8 @@ just build
 
 The tree's `CMakeLists.txt` defines a library target named `wanted_extra_drivers`; the engine adds its headers to that target. The coupling is source-level — the tree is compiled as part of this build against `vfs-drivers.h`, so there is no binary ABI to keep stable, and no runtime loader. `test/extra-drivers/` is a minimal working example. With the option unset, a default `ExtraDriverTable()` returning `NULL` is compiled in.
 
+A driver named `battery` also feeds `/proc/power`. The engine opens it with a NULL `wapp` and the options `devices=main`, reads `main/online`, `main/status` and `main/capacity`, and destroys it, on each read of the node. Its init must accept that, beside the instances that wapps hold. A board without such a driver, or one that runs on external power only, sets its own source with `PowerSourceSet` (`src/include/power-source.h`) in `BoardInit()`.
+
 Two properties are worth stating plainly:
 
 - **The extra table is searched last** — core names first, then the platform's, then the extra tree's. A tree claiming `wanted`, `socket`, or any other core name cannot shadow it.

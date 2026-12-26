@@ -852,6 +852,8 @@ static int wappRun(wapp_data_t *ctx) {
     /* uptime is runtime state rather than identity, so it gets its own node;
      * unprivileged for the same reason /proc/wanted is. */
     ProcFs_Register(ctx->vfs, "uptime", WantedProcReadUptime, false);
+    /* power is unprivileged so any wapp can show the battery level. */
+    ProcFs_Register(ctx->vfs, "power", WantedProcReadPower, false);
 #ifdef CONFIG_WANTED_VFS_SOCKET
     /* net shows only the wapp's own sockets[] grants, which it already reaches
      * by fd, so it is unprivileged. */

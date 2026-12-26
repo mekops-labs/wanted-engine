@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #define PROC_WAPPS "/proc/wapps"
+#define PROC_POWER "/proc/power"
 #define LOG_MOUNT  "/log"
 #define CONTROL    "/dev/wanted/ctl"
 
@@ -49,6 +50,11 @@ int main(void) {
     } else {
         emit("obs-proc:unavailable\n");
     }
+
+    /* The power source and battery level need no privilege and no grant. */
+    read_node(PROC_POWER, line, sizeof(line));
+    snprintf(out, sizeof(out), "obs-power:%s\n", line);
+    emit(out);
 
     /* 2) The control plane must be unreachable: this wapp was not granted the
      *    `wanted` mount, so it can observe but never command. */

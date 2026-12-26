@@ -12,6 +12,11 @@ Unreleased
   `EXDEV`. On Linux they also refuse a parent directory that is a symlink out
   of the mount.
 
+### Added
+
+- `/proc/power` gives any wapp the power source and battery level, from the
+  board's `battery` driver or a source the board sets, or `n/a` without one.
+
 ### Fixed
 
 - On ESP-IDF, a BLE L2CAP channel no longer stops receiving when the NimBLE
