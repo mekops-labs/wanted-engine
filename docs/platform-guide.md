@@ -625,13 +625,17 @@ Allocations from the classic ESP32's PSRAM heap are made **explicitly 8-byte ali
 
 On RP2350 the SRAM and PSRAM share one merged segregated-fit heap, which starts fragmenting the instant any other subsystem allocates — chipping the one giant PSRAM free node into pieces well under 1 MiB before a multi-megabyte probe ever runs. `PlatformExtramEarlyInit` exists to grab the pool before that happens. The ESP32 needs no such call, since its PSRAM is a separate `heap_caps` pool from boot.
 
-### Linux confines a preopen with `openat2`, or not at all
+### A preopen confines every path, by the kernel on Linux and by text elsewhere
 
-`platform/linux/vfs/vfs-linux.c` opens beneath a preopen with `openat2(RESOLVE_BENEATH)`, which rejects absolute paths, escaping `..`, and — the case a read-only flag cannot close — a symlink inside the host directory pointing outside it. There is deliberately **no plain-`openat` fallback**: on a kernel without `openat2` (< 5.6) the syscall returns `ENOSYS` and the open fails loudly. A sandbox that cannot be enforced must deny, not degrade.
+On Linux, opens, and the parent directory of every rename, mkdir, rmdir and unlink, resolve beneath a preopen with `openat2(RESOLVE_BENEATH)`, which rejects absolute paths, escaping `..`, and — the case a read-only flag cannot close — a symlink inside the host directory pointing outside it. There is deliberately **no plain-`openat` fallback**: on a kernel without `openat2` (< 5.6) the syscall returns `ENOSYS` and the open fails loudly. A sandbox that cannot be enforced must deny, not degrade.
+
+NuttX and ESP-IDF have no counterpart, so `pathStaysBeneath` checks the path text: an absolute path, or one whose `..` components climb above the directory descriptor, returns `-EXDEV`. The text check does not see symlinks. LittleFS and FAT have none; on the NuttX simulator a symlink in the host directory is followed.
 
 ### ESP-IDF filesystem and radio quirks
 
 The `joltwallet/littlefs` port **hard-asserts and aborts the device** when `lfs_file_read_`/`lfs_file_write_` is called on a handle opened without the matching access bit, where a POSIX filesystem would return `EBADF` — so the driver tracks the access mode itself and rejects a mismatch before it reaches the filesystem. Its `fstat` also reads the on-disk directory entry rather than the open handle's live size, so a size check against a handle with unflushed writes sees the last-synced size until something flushes littlefs's write cache.
+
+LittleFS refuses to rename or unlink a file that any wapp has open, with `EBUSY`. Replacing a file by rename therefore needs its readers to close it first.
 
 On the radio, a WPA2/WPA3-transition AP commonly expects a **PMF-capable** client even when it does not require one; leaving `pmf_cfg` zeroed made a real AP reject the very first 802.11 open-auth frame with `AUTH_EXPIRE`, before the WPA2 handshake started. The `/dev/wifi` status read is also a latch **per connection state, not per fd**: a poll loop that writes `connect` once and then only reads must still observe the disconnected→connected transition, which a plain one-shot-per-write latch misses (that shape works on NuttX only because its connect blocks synchronously).
 

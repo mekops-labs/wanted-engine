@@ -1,6 +1,17 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Security
+
+- On ESP-IDF and NuttX, a path under a `platform` or `volume` mount whose `..`
+  components leave the mount fails with `EXDEV`.
+- On every platform, rename, mkdir, rmdir and unlink refuse such a path with
+  `EXDEV`. On Linux they also refuse a parent directory that is a symlink out
+  of the mount.
+
 0.40.2 (2026-12-26)
 -------------------
 

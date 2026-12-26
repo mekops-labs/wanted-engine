@@ -75,8 +75,12 @@ static esp_vfs_open_t *findByFdLocked(int fd) {
     return NULL;
 }
 
-/* Looks up `fd`'s recorded path and joins `relPath` onto it. */
+/* Looks up `fd`'s recorded path and joins `relPath` onto it. The join resolves
+ * "..", so a path that climbs above `fd` is refused first. */
 static int joinFromFd(int fd, const char *relPath, char *out, size_t outLen) {
+    if (!pathStaysBeneath(relPath))
+        return -EXDEV;
+
     pthread_mutex_lock(&g_openLock);
     const esp_vfs_open_t *e = findByFdLocked(fd);
     char base[CONFIG_WANTED_MAX_PATH_LEN];

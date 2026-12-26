@@ -18,8 +18,12 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#ifdef __linux__
+#include <openat-beneath.h>
+#endif
 #include <platform-config.h>
 #include <platform.h>
+#include <vfs-posix.h>
 
 /* mkdir -p: walk the path, creating each missing component. Existing
  * components are tolerated (EEXIST → OK); any other mkdir failure aborts. */
@@ -61,38 +65,86 @@ int PlatformOpenStateDir(const char *path, bool readonly) {
     return fd;
 }
 
+/* Splits `path` for an *at() call that cannot leave `fd`. Returns the fd to use
+ * with `*leaf`, for closeParent() to release, or -errno. */
+static int openParent(int fd, const char *path, const char **leaf) {
+    if (!pathStaysBeneath(path))
+        return -EXDEV;
+    *leaf = path;
+#ifdef __linux__
+    /* A symlinked parent can still lead out, so the kernel resolves it. */
+    size_t end = strlen(path);
+    while (end > 0 && path[end - 1] == '/')
+        end--;
+    while (end > 0 && path[end - 1] != '/')
+        end--;
+    if (end == 0)
+        return fd;
+    char parent[CONFIG_WANTED_MAX_PATH_LEN];
+    if (end >= sizeof(parent))
+        return -ENAMETOOLONG;
+    memcpy(parent, path, end);
+    parent[end] = '\0';
+    *leaf = path + end;
+    int dir = openAtBeneath(fd, parent, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    return dir < 0 ? -errno : dir;
+#else
+    return fd;
+#endif
+}
+
+static void closeParent(int fd, int dir) {
+    if (dir >= 0 && dir != fd)
+        close(dir);
+}
+
 int PlatformFsRename(int old_fd, const char *old_path, int new_fd,
                      const char *new_path) {
     if (!old_path || !new_path)
         return -EINVAL;
-    if (renameat(old_fd, old_path, new_fd, new_path) < 0)
-        return -errno;
-    return 0;
+    const char *oldLeaf;
+    const char *newLeaf;
+    int oldDir = openParent(old_fd, old_path, &oldLeaf);
+    if (oldDir < 0)
+        return oldDir;
+    int newDir = openParent(new_fd, new_path, &newLeaf);
+    int rc = newDir;
+    if (newDir >= 0)
+        rc = renameat(oldDir, oldLeaf, newDir, newLeaf) < 0 ? -errno : 0;
+    closeParent(new_fd, newDir);
+    closeParent(old_fd, oldDir);
+    return rc;
 }
 
 int PlatformFsMkdir(int fd, const char *path) {
     if (!path)
         return -EINVAL;
-    if (mkdirat(fd, path, 0755) < 0)
-        return -errno;
-    return 0;
+    const char *leaf;
+    int dir = openParent(fd, path, &leaf);
+    if (dir < 0)
+        return dir;
+    int rc = mkdirat(dir, leaf, 0755) < 0 ? -errno : 0;
+    closeParent(fd, dir);
+    return rc;
+}
+
+static int removeAt(int fd, const char *path, int flags) {
+    if (!path)
+        return -EINVAL;
+    const char *leaf;
+    int dir = openParent(fd, path, &leaf);
+    if (dir < 0)
+        return dir;
+    int rc = unlinkat(dir, leaf, flags) < 0 ? -errno : 0;
+    closeParent(fd, dir);
+    return rc;
 }
 
 int PlatformFsRmdir(int fd, const char *path) {
-    if (!path)
-        return -EINVAL;
-    if (unlinkat(fd, path, AT_REMOVEDIR) < 0)
-        return -errno;
-    return 0;
+    return removeAt(fd, path, AT_REMOVEDIR);
 }
 
-int PlatformFsUnlink(int fd, const char *path) {
-    if (!path)
-        return -EINVAL;
-    if (unlinkat(fd, path, 0) < 0)
-        return -errno;
-    return 0;
-}
+int PlatformFsUnlink(int fd, const char *path) { return removeAt(fd, path, 0); }
 
 void PlatformStorageStats(size_t *free_b, size_t *total_b) {
     if (free_b)
