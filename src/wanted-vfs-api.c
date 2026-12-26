@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <errno.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -884,9 +885,24 @@ static int batteryLine(const vfs_driver_t *drv, const char *path, char *line,
     return 0;
 }
 
+/* The charge state from `status`: `idle` is a battery that neither charges nor
+ * drains, so it is not charging. `draining` is set for `discharging` only. */
+static power_charge_t batteryCharge(const vfs_driver_t *drv, bool *draining) {
+    char line[16];
+    *draining = false;
+    if (batteryLine(drv, BATTERY_DEVICE "status", line, sizeof(line)) < 0)
+        return POWER_CHARGE_UNKNOWN;
+    if (strcmp(line, "charging") == 0)
+        return POWER_CHARGE_YES;
+    *draining = strcmp(line, "discharging") == 0;
+    return *draining || strcmp(line, "idle") == 0 ? POWER_CHARGE_NO
+                                                  : POWER_CHARGE_UNKNOWN;
+}
+
 /* `online` decides where the driver has it; unreadable, it names no supply.
  * Without it, a battery that is not discharging means external power. */
-static power_supply_t batterySupply(const vfs_driver_t *drv) {
+static power_supply_t batterySupply(const vfs_driver_t *drv,
+                                    power_charge_t charging, bool draining) {
     char line[16];
     int rc = batteryLine(drv, BATTERY_DEVICE "online", line, sizeof(line));
     if (rc == 0) {
@@ -895,14 +911,9 @@ static power_supply_t batterySupply(const vfs_driver_t *drv) {
         return strcmp(line, "0") == 0 ? POWER_SUPPLY_BATTERY
                                       : POWER_SUPPLY_UNKNOWN;
     }
-    if (rc != -ENOENT ||
-        batteryLine(drv, BATTERY_DEVICE "status", line, sizeof(line)) < 0)
+    if (rc != -ENOENT || charging == POWER_CHARGE_UNKNOWN)
         return POWER_SUPPLY_UNKNOWN;
-    if (strcmp(line, "discharging") == 0)
-        return POWER_SUPPLY_BATTERY;
-    if (strcmp(line, "charging") == 0 || strcmp(line, "idle") == 0)
-        return POWER_SUPPLY_GRID;
-    return POWER_SUPPLY_UNKNOWN;
+    return draining ? POWER_SUPPLY_BATTERY : POWER_SUPPLY_GRID;
 }
 
 static int batteryLevel(const vfs_driver_t *drv) {
@@ -915,18 +926,21 @@ static int batteryLevel(const vfs_driver_t *drv) {
     return *end == '\0' && pct <= 100 ? (int)pct : POWER_LEVEL_UNKNOWN;
 }
 
+static const power_reading_t noPower = {
+    POWER_SUPPLY_UNKNOWN, POWER_LEVEL_UNKNOWN, POWER_CHARGE_UNKNOWN};
+
 void PowerReadBattery(const vfs_driver_t *drv, power_reading_t *out) {
-    out->supply = POWER_SUPPLY_UNKNOWN;
-    out->levelPct = POWER_LEVEL_UNKNOWN;
+    *out = noPower;
     if (drv->Open == NULL || drv->Read == NULL)
         return;
-    out->supply = batterySupply(drv);
+    bool draining;
+    out->charging = batteryCharge(drv, &draining);
+    out->supply = batterySupply(drv, out->charging, draining);
     out->levelPct = batteryLevel(drv);
 }
 
 static void readPower(power_reading_t *out) {
-    out->supply = POWER_SUPPLY_UNKNOWN;
-    out->levelPct = POWER_LEVEL_UNKNOWN;
+    *out = noPower;
     if (powerSource != NULL) {
         power_reading_t r = *out;
         if (powerSource(powerSourceCtx, &r) >= 0)
@@ -942,8 +956,8 @@ static void readPower(power_reading_t *out) {
         (void)drv->Destroy(drv);
 }
 
-/* /proc/power — the supply and the battery level, `n/a` for what the board
- * cannot tell. Both lines are always there. */
+/* /proc/power — the supply, the battery level and whether it charges, `n/a` for
+ * what the board cannot tell. Every line is always there. */
 int WantedProcReadPower(vfs_ctx_t c, void *buf, size_t bufLen) {
     (void)c;
     if (!buf || bufLen < 1)
@@ -958,9 +972,15 @@ int WantedProcReadPower(vfs_ctx_t c, void *buf, size_t bufLen) {
     char level[8] = "n/a";
     if (r.levelPct >= 0 && r.levelPct <= 100)
         snprintf(level, sizeof(level), "%d", r.levelPct);
-    char text[48];
-    int w = snprintf(text, sizeof(text), "source:\t%s\nlevel_pct:\t%s\n",
-                     source, level);
+    const char *charging = "n/a";
+    if (r.charging == POWER_CHARGE_YES)
+        charging = "yes";
+    else if (r.charging == POWER_CHARGE_NO)
+        charging = "no";
+    char text[64];
+    int w = snprintf(text, sizeof(text),
+                     "source:\t%s\nlevel_pct:\t%s\ncharging:\t%s\n", source,
+                     level, charging);
     if (w < 0)
         return -EIO;
     size_t n = (size_t)w < bufLen ? (size_t)w : bufLen;

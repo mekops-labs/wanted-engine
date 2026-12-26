@@ -14,8 +14,8 @@ Unreleased
 
 ### Added
 
-- `/proc/power` gives any wapp the power source and battery level, from the
-  board's `battery` driver or a source the board sets, or `n/a` without one.
+- `/proc/power` gives any wapp the power source, battery level and charging state
+  from the board's `battery` driver or its own source, or `n/a` without one.
 
 ### Changed
 
