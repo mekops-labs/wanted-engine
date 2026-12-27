@@ -20,6 +20,11 @@ Unreleased
   default (`CONFIG_WANTED_VFS_CRYPTO`). NuttX has no backing: a build with the
   driver refuses the grant with `ENOSYS`.
 
+### Changed
+
+- The bundled Sheriff is v0.20.2. With no desired state it contacts the control
+  plane at the sync interval, and its State Report names each live session.
+
 ### Fixed
 
 - A driver's `EBADMSG` reaches a wapp as `EBADMSG`, where it was `EINVAL`.
