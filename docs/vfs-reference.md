@@ -360,7 +360,7 @@ more returns `-EBUSY`. A write the engine cannot buffer returns `-ENOMEM`.
 To verify a signature, use `ed25519`. For key material, read `random_get`.
 
 On Linux the backend is OpenSSL, so a build with
-`CONFIG_WANTED_VFS_SOCKET_TLS=n` has none. On ESP-IDF, X25519 and Ed25519 run on
+`CONFIG_WANTED_VFS_SOCKET_TLS=n` has none. NuttX has none either. On ESP-IDF, X25519 and Ed25519 run on
 the vendored `orlp/ed25519` arithmetic, and ChaCha20 and Poly1305 on mbedTLS.
 Times on an ESP32-S3 at 240 MHz, from a wapp: X25519 23 ms, an Ed25519 public
 key 11 ms, a signature of a short message 28 ms and of 64 KiB 176 ms, 32 KiB

@@ -74,6 +74,7 @@ build-nuttx:
   stage: build
   variables:
     GIT_STRATEGY: clone
+    DEFCONFIG: nuttx_sim
   cache:
     - *ccache_cache
   artifacts:

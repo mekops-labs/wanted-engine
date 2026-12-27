@@ -17,7 +17,8 @@ Unreleased
 
 - The `crypto` driver serves X25519, Ed25519 public keys and signatures,
   ChaCha20 and Poly1305 at `/dev/crypto`, on Linux and ESP-IDF. It is off by
-  default (`CONFIG_WANTED_VFS_CRYPTO`).
+  default (`CONFIG_WANTED_VFS_CRYPTO`). NuttX has no backing: a build with the
+  driver refuses the grant with `ENOSYS`.
 
 ### Fixed
 

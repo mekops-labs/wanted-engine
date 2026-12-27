@@ -47,6 +47,8 @@ set(sources
 
 if(SECURE_SOCKETS)
     set(sources ${sources} api/ssocket.c)
+else()
+    set(sources ${sources} ${CMAKE_SOURCE_DIR}/platform/posix/crypto-none.c)
 endif()
 
 if(CONFIG_WANTED_VFS_OTA)
