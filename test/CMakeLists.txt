@@ -165,4 +165,16 @@ target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/vendor/ed25519/src)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/dummy)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/curve25519)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/chacha-rng)
+# The stack-clearing test needs real frames; ASan's use-after-return fake frames
+# sit off the stack. src/CMakeLists.txt does the same for vmlib.
+if(CONFIG_WANTED_BUILD_SANITIZE)
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        set(REAL_FRAMES --param=asan-use-after-return=0)
+    else()
+        set(REAL_FRAMES -fsanitize-address-use-after-return=never)
+    endif()
+    set_source_files_properties(
+        ${CMAKE_SOURCE_DIR}/platform/curve25519/curve25519.c
+        PROPERTIES COMPILE_OPTIONS ${REAL_FRAMES})
+endif()
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/include)
