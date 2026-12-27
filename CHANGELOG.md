@@ -1,6 +1,16 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Security
+
+- On ESP-IDF, `random_get` reads a CTR-DRBG seeded at boot with the ADC entropy
+  source on. Its output is cryptographically strong with Wi-Fi and Bluetooth
+  off.
+- On ESP-IDF, `random_get` returns `EIO` when the generator could not be seeded.
+
 0.40.3 (2026-12-26)
 -------------------
 

@@ -19,6 +19,7 @@
 #include <board.h>
 #include <flash-erase.h>
 #include <platform.h>
+#include <random-seed.h>
 #include <registry.h>
 #include <vfs-drivers.h>
 #include <vfs.h>
@@ -92,6 +93,12 @@ extern const char _binary_wanted_config_json_start[];
 void app_main(void) {
     ESP_LOGI(TAG, "WANTED engine — ESP-IDF platform bring-up");
     EspFlashEraseHoldInit();
+
+    /* The board and the engine may start the ADC or a radio. Without a seed the
+     * engine starts and random_get fails. */
+    int randomRc = EspRandomSeed();
+    ESP_LOGI(TAG, "random: seed -> rc=%d", randomRc);
+
     ESP_LOGI(TAG, "platform: %s", PlatformName());
 
     /* The input of the setup access point's passphrase, on the console only. */

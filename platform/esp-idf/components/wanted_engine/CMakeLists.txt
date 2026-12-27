@@ -382,6 +382,7 @@ idf_component_register(
     ${WANTED_BOARD_REQUIRES}
     wamr
     esp_hw_support
+    bootloader_support
     pthread
     esp_partition
     lwip
