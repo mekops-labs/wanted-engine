@@ -11,6 +11,10 @@ Unreleased
   off.
 - On ESP-IDF, `random_get` returns `EIO` when the generator could not be seeded.
 
+### Fixed
+
+- A driver's `EBADMSG` reaches a wapp as `EBADMSG`, where it was `EINVAL`.
+
 0.40.3 (2026-12-26)
 -------------------
 
