@@ -134,6 +134,7 @@ add_executable(
     ${CMAKE_SOURCE_DIR}/platform/posix/registry-files.c
     ${CMAKE_SOURCE_DIR}/platform/registry/registry-page.c
     ${CMAKE_SOURCE_DIR}/platform/curve25519/curve25519.c
+    ${CMAKE_SOURCE_DIR}/platform/chacha-rng/chacha-rng.c
     ${CMAKE_CURRENT_BINARY_DIR}/runner.c)
 target_link_libraries(tests unity ${project} platform_dummy)
 target_compile_definitions(
@@ -163,4 +164,5 @@ target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/vendor/c9)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/vendor/ed25519/src)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/dummy)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/curve25519)
+target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/chacha-rng)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/include)

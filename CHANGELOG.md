@@ -6,9 +6,9 @@ Unreleased
 
 ### Security
 
-- On ESP-IDF, `random_get` reads a CTR-DRBG seeded at boot with the ADC entropy
-  source on. Its output is cryptographically strong with Wi-Fi and Bluetooth
-  off.
+- On ESP-IDF, `random_get` reads a ChaCha20 generator seeded at boot with the
+  ADC entropy source on. Its output is cryptographically strong with Wi-Fi and
+  Bluetooth off.
 - On ESP-IDF, `random_get` returns `EIO` when the generator could not be seeded.
 - On Linux, Ed25519 verification refuses a public key of small order, for which a
   signature can be forged without the private key. ESP-IDF and NuttX already did.

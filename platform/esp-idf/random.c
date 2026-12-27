@@ -1,31 +1,36 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* ESP-IDF platform randomness: a CTR-DRBG seeded at boot. The hardware RNG
- * alone is only pseudo-random while the radios and the ADC source are off. */
+/* ESP-IDF platform randomness: a ChaCha20 generator seeded at boot. The
+ * hardware RNG alone is only pseudo-random while the radios and the ADC source
+ * are off. ChaCha20 is software, so a request allocates nothing. */
 
 #include <errno.h>
 #include <stdbool.h>
 
+#include <chacha-rng.h>
 #include <platform.h>
 #include <random-seed.h>
+#include <wanted-wipe.h>
 
 #include "bootloader_random.h"
 #include "esp_random.h"
-#include "mbedtls/ctr_drbg.h"
+#include "mbedtls/chacha20.h"
+#include "mbedtls/sha256.h"
 
-/* Hardware RNG bytes mixed into each request, so an enabled radio adds to the
- * state. */
-#define FRESH_LEN 16
+/* Hardware RNG bytes hashed into the 32-byte seed. */
+#define RAW_SEED_LEN 128
 
-static mbedtls_ctr_drbg_context drbg;
+static int cipher(const uint8_t key[CHACHA_RNG_KEY_LEN], uint32_t counter,
+                  const uint8_t nonce[CHACHA_RNG_NONCE_LEN], uint8_t *data,
+                  size_t len) {
+    return mbedtls_chacha20_crypt(key, nonce, counter, len, data, data) == 0
+               ? 0
+               : -EIO;
+}
+
+static chacha_rng_t rng = {.cipher = cipher};
 static platform_mutex_t *lock;
 static bool seeded;
-
-static int hardwareEntropy(void *ctx, unsigned char *out, size_t len) {
-    (void)ctx;
-    esp_fill_random(out, len);
-    return 0;
-}
 
 int EspRandomSeed(void) {
     if (seeded)
@@ -35,14 +40,14 @@ int EspRandomSeed(void) {
     if (lock == NULL)
         return -ENOMEM;
 
-    mbedtls_ctr_drbg_init(&drbg);
+    uint8_t raw[RAW_SEED_LEN];
     bootloader_random_enable();
-    int rc = mbedtls_ctr_drbg_seed(&drbg, hardwareEntropy, NULL, NULL, 0);
+    esp_fill_random(raw, sizeof(raw));
     bootloader_random_disable();
-    if (rc != 0) {
-        mbedtls_ctr_drbg_free(&drbg);
+    int rc = mbedtls_sha256(raw, sizeof(raw), rng.key, 0 /* not SHA-224 */);
+    WantedWipe(raw, sizeof(raw));
+    if (rc != 0)
         return -EIO;
-    }
     seeded = true;
     return 0;
 }
@@ -52,15 +57,13 @@ int64_t PlatfromGetRandom(uint8_t *buf, size_t buf_len) {
         return -EINVAL;
     if (!seeded)
         return -EIO;
-    if (buf_len > MBEDTLS_CTR_DRBG_MAX_REQUEST)
-        buf_len = MBEDTLS_CTR_DRBG_MAX_REQUEST;
 
-    uint8_t fresh[FRESH_LEN];
+    /* Mixed into each request, so an enabled radio adds to the state. */
+    uint8_t fresh[CHACHA_RNG_KEY_LEN];
     esp_fill_random(fresh, sizeof(fresh));
 
     PlatformMutexLock(lock);
-    int rc = mbedtls_ctr_drbg_random_with_add(&drbg, buf, buf_len, fresh,
-                                              sizeof(fresh));
+    int rc = ChachaRngFill(&rng, fresh, buf, buf_len);
     PlatformMutexUnlock(lock);
-    return rc == 0 ? (int64_t)buf_len : -EIO;
+    return rc == 0 ? (int64_t)buf_len : rc;
 }
