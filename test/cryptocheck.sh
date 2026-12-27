@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Boot the cryptocheck wapp as the supervisor with every /dev/crypto operation
-# granted, and assert its TAP. Needs a build with CONFIG_WANTED_VFS_CRYPTO.
+# and /dev/ed25519 granted, and assert its TAP. Needs a build with CONFIG_WANTED_VFS_CRYPTO.
 #
 # Usage: test/cryptocheck.sh [wanted-cli]
 set -u
@@ -30,7 +30,7 @@ tar --format=ustar --owner=0 --group=0 --mtime='1970-01-01 00:00:00 UTC' \
 out=$(timeout 60 "$WANTED" "$CONFIG" 2>&1)
 echo "$out"
 
-if [ "$(echo "$out" | grep -c '^ok ')" = 12 ] &&
+if [ "$(echo "$out" | grep -c '^ok ')" = 13 ] &&
     ! echo "$out" | grep -q '^not ok'; then
     echo "PASS: every /dev/crypto check"
     exit 0

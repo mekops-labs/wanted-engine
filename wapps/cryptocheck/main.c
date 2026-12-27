@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
-/* cryptocheck: every /dev/crypto node against its RFC vectors, and an SSH
- * packet built and opened with them. Prints TAP. */
+/* cryptocheck: every /dev/crypto node against its RFC vectors, an SSH packet
+ * built and opened with them, and forged signatures. Prints TAP. */
 
 #include <errno.h>
 #include <fcntl.h>
@@ -12,6 +12,7 @@
 #define DEV "/dev/crypto/"
 #define KEY_LEN 32
 #define NONCE_LEN 12
+#define SIG_LEN 64
 #define TAG_LEN 16
 #define LEN_LEN 4 /* an SSH packet's length field */
 #define CHUNK 7   /* splits every input at odd places */
@@ -202,8 +203,7 @@ static int packetTag(int payload, const uint8_t *nonce, const uint8_t *wire,
 static void checkPacket(void) {
     /* Sequence number 7, keys 00..1f (payload) and 20..3f (length). The wire
      * bytes come from an implementation that shares no code with this one. */
-    static const char plainHex[] =
-        "0000001005020000000568656c6c6faaaaaaaaaa";
+    static const char plainHex[] = "0000001005020000000568656c6c6faaaaaaaaaa";
     static const char wireHex[] =
         "a39afcba2d4415434e86423b0001d45a7d257986ef8f016677e875bb2c2c1be2"
         "6e33c3de";
@@ -237,6 +237,44 @@ static void checkPacket(void) {
     close(payload);
 }
 
+/* A signature made without a private key: R is the identity and S is 0. Under a
+ * key of small order it holds for about one message in eight. */
+static int forgeryAccepted(const uint8_t *key) {
+    static uint8_t in[KEY_LEN + SIG_LEN + 1];
+    char verdict[2];
+    memset(in, 0, sizeof(in));
+    memcpy(in, key, KEY_LEN);
+    in[KEY_LEN] = 1;
+    for (int m = 0; m < 64; m++) {
+        in[KEY_LEN + SIG_LEN] = (uint8_t)m;
+        if (once("/dev/ed25519", in, sizeof(in), (uint8_t *)verdict,
+                 sizeof(verdict)) != 0 ||
+            memcmp(verdict, "fa", 2) != 0)
+            return 1;
+    }
+    return 0;
+}
+
+static void checkSmallOrderKeys(void) {
+    static const char *const keys[] = {
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"};
+    uint8_t key[KEY_LEN];
+    int accepted = 0;
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        unhex(keys[i], key);
+        accepted += forgeryAccepted(key);
+        key[KEY_LEN - 1] |= 0x80; /* the other sign of x */
+        accepted += forgeryAccepted(key);
+    }
+    report(accepted == 0, "ed25519 forgeries under small-order keys refused");
+}
+
 /* Stop the engine, which would otherwise respawn the supervisor. */
 static void poweroff(void) {
     int fd = open("/dev/wanted/ctl", O_WRONLY);
@@ -247,11 +285,12 @@ static void poweroff(void) {
 }
 
 int main(void) {
-    say("TAP version 13\n1..12\n");
+    say("TAP version 13\n1..13\n");
     checkVectors();
     checkZeroSecret();
     checkCipher();
     checkPacket();
+    checkSmallOrderKeys();
     say(failures == 0 ? "# cryptocheck: all passed\n"
                       : "# cryptocheck: FAILURES\n");
     poweroff();

@@ -77,7 +77,7 @@ The `fbpattern` wapp checks a board's `mono1` panel by hand, with a launch confi
 
 A standalone script, `test/devcheck.sh`, boots the `devcheck` wapp as the supervisor and round-trips the `sha256` / `ed25519` / `inflate` offload devices end to end (WASI → VFS → driver), powering the engine off after one pass.
 
-`just cryptocheck` does the same with the `cryptocheck` wapp and `/dev/crypto`. It runs the vectors of RFC 7748, RFC 8032 and RFC 8439 with every input split into 7-byte writes, checks that an all-zero shared secret is refused, and seals and opens one `chacha20-poly1305@openssh.com` packet whose expected bytes come from an independent implementation.
+`just cryptocheck` does the same with the `cryptocheck` wapp and `/dev/crypto`. It runs the vectors of RFC 7748, RFC 8032 and RFC 8439 with every input split into 7-byte writes, checks that an all-zero shared secret is refused, and seals and opens one `chacha20-poly1305@openssh.com` packet whose expected bytes come from an independent implementation. It also checks that `/dev/ed25519` refuses forged signatures under every public key of small order.
 
 ## Cross-architecture selftest (OpenWRT qemu)
 

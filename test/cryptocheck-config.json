@@ -11,6 +11,7 @@
             },
             "drivers": [
                 {"name": "wanted"},
+                {"name": "ed25519"},
                 {"name": "crypto",
                  "options": "ops=x25519,ed25519,chacha20,poly1305"}
             ]
