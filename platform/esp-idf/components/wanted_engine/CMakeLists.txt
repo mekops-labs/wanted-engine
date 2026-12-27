@@ -52,7 +52,7 @@ set(vendor_srcs
     ${ENGINE}/vendor/uzlib/src/tinflate.c
     ${ENGINE}/vendor/uzlib/src/crc32.c
     ${ENGINE}/vendor/uzlib/src/adler32.c
-    # ed25519 (orlp/ed25519, verify-only): backs PlatformEd25519Verify
+    # ed25519 (orlp/ed25519), verification only: backs PlatformEd25519Verify
     # (crypto.c) -- no ECC peripheral / mbedTLS Ed25519 on this chip.
     ${ENGINE}/vendor/ed25519/src/verify.c
     ${ENGINE}/vendor/ed25519/src/sha512.c
@@ -97,7 +97,8 @@ set(platform_srcs
     # PlatformSha256* backed by mbedtls_sha256_context, transparently
     # accelerated by the ESP32-S3's SHA peripheral (on by default).
     ${ENGINE}/platform/esp-idf/sha256.c
-    # PlatformEd25519Verify over the vendored ed25519 (in vendor_srcs).
+    # PlatformEd25519Verify over the vendored ed25519 (in vendor_srcs), and the
+    # /dev/crypto operations when that driver is built.
     ${ENGINE}/platform/esp-idf/crypto.c
     # PlatformExtram* routes WantedMalloc into PSRAM (heap_caps_malloc).
     ${ENGINE}/platform/esp-idf/extram.c)
@@ -216,6 +217,24 @@ if(CONFIG_WANTED_VFS_BLE)
         list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-ble-sock.c)
     endif()
     list(APPEND platform_srcs ${ENGINE}/platform/esp-idf/ble.c)
+endif()
+if(CONFIG_WANTED_VFS_CRYPTO)
+    if(NOT CONFIG_MBEDTLS_CHACHA20_C OR NOT CONFIG_MBEDTLS_POLY1305_C)
+        message(
+            FATAL_ERROR
+                "CONFIG_WANTED_VFS_CRYPTO requires CONFIG_MBEDTLS_CHACHA20_C and "
+                "CONFIG_MBEDTLS_POLY1305_C in sdkconfig")
+    endif()
+    list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-crypto.c)
+    list(APPEND platform_srcs ${ENGINE}/platform/curve25519/curve25519.c)
+    list(APPEND vendor_srcs ${ENGINE}/vendor/ed25519/src/sign.c
+         ${ENGINE}/vendor/ed25519/src/keypair.c)
+    # The curve arithmetic is the cost of a handshake: build it at -O2.
+    set_source_files_properties(
+        ${ENGINE}/platform/curve25519/curve25519.c
+        ${ENGINE}/vendor/ed25519/src/fe.c ${ENGINE}/vendor/ed25519/src/ge.c
+        ${ENGINE}/vendor/ed25519/src/sc.c ${ENGINE}/vendor/ed25519/src/sha512.c
+        PROPERTIES COMPILE_OPTIONS "-O2")
 endif()
 if(CONFIG_WANTED_VFS_OTA)
     list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-ota.c)
@@ -372,6 +391,7 @@ idf_component_register(
     ${ENGINE}/src/include
     ${ENGINE}/platform/include
     ${ENGINE}/platform/esp-idf/include
+    ${ENGINE}/platform/curve25519
     ${ENGINE}/vendor/tiny-json
     ${ENGINE}/vendor/c9
     ${ENGINE}/vendor/cwalk/include

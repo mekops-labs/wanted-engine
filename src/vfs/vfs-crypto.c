@@ -11,6 +11,7 @@
 #include <platform.h>
 #include <vfs-drivers.h>
 #include <vfs.h>
+#include <wanted-wipe.h>
 #include <wanted_malloc.h>
 
 /* Crypto driver: /dev/crypto, one node per operation. The wapp supplies every
@@ -121,17 +122,10 @@ struct vfs_driver_ctx_t {
 
 /* ── Secrets ─────────────────────────────────────────────────────────────── */
 
-/* Volatile, so the compiler keeps the writes to memory about to be freed. */
-static void wipe(void *p, size_t len) {
-    volatile uint8_t *b = p;
-    while (len-- > 0)
-        *b++ = 0;
-}
-
 static void freeWiped(void *p, size_t len) {
     if (p == NULL)
         return;
-    wipe(p, len);
+    WantedWipe(p, len);
     WantedFree(p);
 }
 
@@ -218,10 +212,10 @@ static int readOneShot(crypto_stream_t *s, node_id_t node, uint8_t *buf,
             return -EINVAL;
         s->rc = compute(s, node);
         s->sealed = true;
-        wipe(s->fixed, sizeof(s->fixed));
-        wipe(s->data, s->dataHave);
+        WantedWipe(s->fixed, sizeof(s->fixed));
+        WantedWipe(s->data, s->dataHave);
         if (s->rc < 0)
-            wipe(s->out, sizeof(s->out));
+            WantedWipe(s->out, sizeof(s->out));
     }
     if (s->rc < 0)
         return s->rc;
@@ -246,8 +240,8 @@ static bool recordReady(const crypto_stream_t *s) {
 
 static int fail(crypto_stream_t *s, int rc) {
     s->dead = true;
-    wipe(s->fixed, sizeof(s->fixed));
-    wipe(s->data, s->dataCap);
+    WantedWipe(s->fixed, sizeof(s->fixed));
+    WantedWipe(s->data, s->dataCap);
     return rc;
 }
 

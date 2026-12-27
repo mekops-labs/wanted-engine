@@ -262,8 +262,16 @@ build:
         else
             echo '# BLE disabled in engine config' >sdkconfig.ble
         fi
-        rm -f "$ble_cfg"
         SDKCONFIG_DEFAULTS="$SDKCONFIG_DEFAULTS;sdkconfig.ble"
+        # The mbedTLS modules behind /dev/crypto, off by default in ESP-IDF.
+        if grep -qx 'CONFIG_WANTED_VFS_CRYPTO=y' "$ble_cfg"; then
+            {
+                echo 'CONFIG_MBEDTLS_CHACHA20_C=y'
+                echo 'CONFIG_MBEDTLS_POLY1305_C=y'
+            } >sdkconfig.crypto
+            SDKCONFIG_DEFAULTS="$SDKCONFIG_DEFAULTS;sdkconfig.crypto"
+        fi
+        rm -f "$ble_cfg"
         # sdkconfig is generated from the defaults only when absent, so drop it
         # when the defaults change — another board, or an edited fragment.
         stamp=$(IFS=';'; cat $SDKCONFIG_DEFAULTS | cksum)

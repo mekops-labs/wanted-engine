@@ -5,6 +5,7 @@ sdkconfig.old
 sdkconfig.stamp
 sdkconfig.wamr-interp
 sdkconfig.ble
+sdkconfig.crypto
 .cache/
 dependencies.lock
 managed_components/
