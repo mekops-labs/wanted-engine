@@ -65,6 +65,44 @@ int PlatformEd25519Verify(const uint8_t pubkey[PLATFORM_ED25519_KEY_LEN],
                           const uint8_t sig[PLATFORM_ED25519_SIG_LEN],
                           const uint8_t *msg, size_t msgLen);
 
+/* Primitives behind /dev/crypto. Each returns 0 or a negative errno, and only
+ * the operations in PlatformCryptoOps are called. */
+#define PLATFORM_CRYPTO_X25519 0x1U
+#define PLATFORM_CRYPTO_ED25519 0x2U
+#define PLATFORM_CRYPTO_CHACHA20 0x4U
+#define PLATFORM_CRYPTO_POLY1305 0x8U
+
+#define PLATFORM_CRYPTO_KEY_LEN 32
+#define PLATFORM_CHACHA20_NONCE_LEN 12
+#define PLATFORM_POLY1305_TAG_LEN 16
+
+/* PLATFORM_CRYPTO_* bits of the operations this build backs. */
+unsigned PlatformCryptoOps(void);
+
+/* X25519 (RFC 7748): `out` = scalar * point; clamps the scalar. An all-zero
+ * result is -EBADMSG. */
+int PlatformX25519(const uint8_t scalar[PLATFORM_CRYPTO_KEY_LEN],
+                   const uint8_t point[PLATFORM_CRYPTO_KEY_LEN],
+                   uint8_t out[PLATFORM_CRYPTO_KEY_LEN]);
+
+/* Ed25519 (RFC 8032) from the 32-byte seed. */
+int PlatformEd25519Public(const uint8_t seed[PLATFORM_CRYPTO_KEY_LEN],
+                          uint8_t pubkey[PLATFORM_ED25519_KEY_LEN]);
+int PlatformEd25519Sign(const uint8_t seed[PLATFORM_CRYPTO_KEY_LEN],
+                        const uint8_t *msg, size_t msgLen,
+                        uint8_t sig[PLATFORM_ED25519_SIG_LEN]);
+
+/* ChaCha20 (RFC 8439) over `data` in place, from block `counter`. */
+int PlatformChaCha20(const uint8_t key[PLATFORM_CRYPTO_KEY_LEN],
+                     uint32_t counter,
+                     const uint8_t nonce[PLATFORM_CHACHA20_NONCE_LEN],
+                     uint8_t *data, size_t len);
+
+/* Poly1305 (RFC 8439). */
+int PlatformPoly1305(const uint8_t key[PLATFORM_CRYPTO_KEY_LEN],
+                     const uint8_t *msg, size_t msgLen,
+                     uint8_t tag[PLATFORM_POLY1305_TAG_LEN]);
+
 /* Streaming SHA-256 (FIPS 180-4). Every platform provides a real backend, so
  * there is no -ENOSYS path. New returns NULL only on allocation failure. */
 #define PLATFORM_SHA256_DIGEST_LEN 32

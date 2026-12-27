@@ -124,6 +124,7 @@ Entry shapes per section:
 |--------|---------|---------|-------------------|
 | `null` | `drivers` | Bit bucket at `/dev/null`. | — |
 | `sha256` | `drivers` | Streaming SHA-256 digest device at `/dev/sha256` — writes feed message bytes, the first read returns the digest as 64 hex characters. | — |
+| `crypto` | `drivers` | Native primitives at `/dev/crypto/`: X25519, Ed25519 public keys and signatures, ChaCha20 and Poly1305. `ops=` is required and lists the operations to grant: `x25519`, `ed25519`, `chacha20`, `poly1305`. The launch fails with `-ENOSYS` when the build has no backend for one. Needs `CONFIG_WANTED_VFS_CRYPTO`. | `ops=x25519,chacha20` |
 | `ed25519` | `drivers` | Ed25519 signature verification at `/dev/ed25519` — write public key + signature + message, read back `ok`/`fail`. `-ENOSYS` on a build without a crypto backend. | — |
 | `inflate` | `drivers` | Streaming gzip decompression at `/dev/inflate` — a 4-byte LE size prefix, then the member; reads drain the decompressed output. | — |
 | `gpio` | `drivers` | Digital I/O at `/dev/gpio/<name>/`, one subtree per granted pin, each with `value` and a read-only `direction`. `pins=` is required: a missing, malformed, or empty clause fails the launch. Backed by ESP-IDF and NuttX. | `pins=led:21:out,btn:2:in,nrst:5:out:init=1` |

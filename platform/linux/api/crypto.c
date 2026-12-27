@@ -1,13 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 #include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <platform.h>
 
 #if SECURE_SOCKETS
 
+#include <openssl/err.h>
 #include <openssl/evp.h>
 
 int PlatformEd25519Verify(const uint8_t pubkey[PLATFORM_ED25519_KEY_LEN],
@@ -39,6 +42,113 @@ int PlatformEd25519Verify(const uint8_t pubkey[PLATFORM_ED25519_KEY_LEN],
     return ret;
 }
 
+unsigned PlatformCryptoOps(void) {
+    return PLATFORM_CRYPTO_X25519 | PLATFORM_CRYPTO_ED25519 |
+           PLATFORM_CRYPTO_CHACHA20 | PLATFORM_CRYPTO_POLY1305;
+}
+
+/* A failed call leaves an entry in the thread's OpenSSL error queue, which a
+ * later TLS call on the thread would take for its own. */
+static int done(int rc) {
+    if (rc < 0)
+        ERR_clear_error();
+    return rc;
+}
+
+int PlatformX25519(const uint8_t scalar[PLATFORM_CRYPTO_KEY_LEN],
+                   const uint8_t point[PLATFORM_CRYPTO_KEY_LEN],
+                   uint8_t out[PLATFORM_CRYPTO_KEY_LEN]) {
+    int rc = -ENOMEM;
+    size_t len = PLATFORM_CRYPTO_KEY_LEN;
+    EVP_PKEY_CTX *ctx = NULL;
+    EVP_PKEY *priv = EVP_PKEY_new_raw_private_key(EVP_PKEY_X25519, NULL, scalar,
+                                                  PLATFORM_CRYPTO_KEY_LEN);
+    EVP_PKEY *peer = EVP_PKEY_new_raw_public_key(EVP_PKEY_X25519, NULL, point,
+                                                 PLATFORM_CRYPTO_KEY_LEN);
+    if (priv != NULL && peer != NULL)
+        ctx = EVP_PKEY_CTX_new(priv, NULL);
+    if (ctx != NULL) {
+        rc = -EIO;
+        /* Once the peer is set, an all-zero result is what fails a derive. */
+        if (EVP_PKEY_derive_init(ctx) == 1 &&
+            EVP_PKEY_derive_set_peer(ctx, peer) == 1)
+            rc = EVP_PKEY_derive(ctx, out, &len) == 1 ? 0 : -EBADMSG;
+    }
+    EVP_PKEY_CTX_free(ctx);
+    EVP_PKEY_free(peer);
+    EVP_PKEY_free(priv);
+    return done(rc);
+}
+
+int PlatformEd25519Public(const uint8_t seed[PLATFORM_CRYPTO_KEY_LEN],
+                          uint8_t pubkey[PLATFORM_ED25519_KEY_LEN]) {
+    size_t len = PLATFORM_ED25519_KEY_LEN;
+    EVP_PKEY *pkey = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL, seed,
+                                                  PLATFORM_CRYPTO_KEY_LEN);
+    if (pkey == NULL)
+        return done(-ENOMEM);
+    int rc = EVP_PKEY_get_raw_public_key(pkey, pubkey, &len) == 1 ? 0 : -EIO;
+    EVP_PKEY_free(pkey);
+    return done(rc);
+}
+
+/* Ed25519 and Poly1305 are both one-shot "signatures" to OpenSSL. */
+static int signOnce(int type, const uint8_t *key, const uint8_t *msg,
+                    size_t msgLen, uint8_t *out, size_t outLen) {
+    int rc = -ENOMEM;
+    EVP_MD_CTX *md = EVP_MD_CTX_new();
+    EVP_PKEY *pkey =
+        EVP_PKEY_new_raw_private_key(type, NULL, key, PLATFORM_CRYPTO_KEY_LEN);
+    if (md != NULL && pkey != NULL) {
+        rc = EVP_DigestSignInit(md, NULL, NULL, NULL, pkey) == 1 &&
+                     EVP_DigestSign(md, out, &outLen, msg, msgLen) == 1
+                 ? 0
+                 : -EIO;
+    }
+    EVP_MD_CTX_free(md);
+    EVP_PKEY_free(pkey);
+    return done(rc);
+}
+
+int PlatformEd25519Sign(const uint8_t seed[PLATFORM_CRYPTO_KEY_LEN],
+                        const uint8_t *msg, size_t msgLen,
+                        uint8_t sig[PLATFORM_ED25519_SIG_LEN]) {
+    return signOnce(EVP_PKEY_ED25519, seed, msg, msgLen, sig,
+                    PLATFORM_ED25519_SIG_LEN);
+}
+
+int PlatformPoly1305(const uint8_t key[PLATFORM_CRYPTO_KEY_LEN],
+                     const uint8_t *msg, size_t msgLen,
+                     uint8_t tag[PLATFORM_POLY1305_TAG_LEN]) {
+    return signOnce(EVP_PKEY_POLY1305, key, msg, msgLen, tag,
+                    PLATFORM_POLY1305_TAG_LEN);
+}
+
+int PlatformChaCha20(const uint8_t key[PLATFORM_CRYPTO_KEY_LEN],
+                     uint32_t counter,
+                     const uint8_t nonce[PLATFORM_CHACHA20_NONCE_LEN],
+                     uint8_t *data, size_t len) {
+    if (len > INT_MAX)
+        return -EINVAL;
+
+    /* OpenSSL takes the block counter as the first 4 bytes of the IV. */
+    uint8_t iv[4 + PLATFORM_CHACHA20_NONCE_LEN];
+    for (size_t i = 0; i < 4; i++)
+        iv[i] = (uint8_t)(counter >> (8 * i));
+    memcpy(iv + 4, nonce, PLATFORM_CHACHA20_NONCE_LEN);
+
+    EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
+    if (ctx == NULL)
+        return done(-ENOMEM);
+    int outLen = 0;
+    int rc = EVP_EncryptInit_ex(ctx, EVP_chacha20(), NULL, key, iv) == 1 &&
+                     EVP_EncryptUpdate(ctx, data, &outLen, data, (int)len) == 1
+                 ? 0
+                 : -EIO;
+    EVP_CIPHER_CTX_free(ctx);
+    return done(rc);
+}
+
 #else /* !SECURE_SOCKETS */
 
 int PlatformEd25519Verify(const uint8_t pubkey[PLATFORM_ED25519_KEY_LEN],
@@ -48,6 +158,56 @@ int PlatformEd25519Verify(const uint8_t pubkey[PLATFORM_ED25519_KEY_LEN],
     (void)sig;
     (void)msg;
     (void)msgLen;
+    return -ENOSYS;
+}
+
+unsigned PlatformCryptoOps(void) { return 0; }
+
+int PlatformX25519(const uint8_t scalar[PLATFORM_CRYPTO_KEY_LEN],
+                   const uint8_t point[PLATFORM_CRYPTO_KEY_LEN],
+                   uint8_t out[PLATFORM_CRYPTO_KEY_LEN]) {
+    (void)scalar;
+    (void)point;
+    (void)out;
+    return -ENOSYS;
+}
+
+int PlatformEd25519Public(const uint8_t seed[PLATFORM_CRYPTO_KEY_LEN],
+                          uint8_t pubkey[PLATFORM_ED25519_KEY_LEN]) {
+    (void)seed;
+    (void)pubkey;
+    return -ENOSYS;
+}
+
+int PlatformEd25519Sign(const uint8_t seed[PLATFORM_CRYPTO_KEY_LEN],
+                        const uint8_t *msg, size_t msgLen,
+                        uint8_t sig[PLATFORM_ED25519_SIG_LEN]) {
+    (void)seed;
+    (void)msg;
+    (void)msgLen;
+    (void)sig;
+    return -ENOSYS;
+}
+
+int PlatformChaCha20(const uint8_t key[PLATFORM_CRYPTO_KEY_LEN],
+                     uint32_t counter,
+                     const uint8_t nonce[PLATFORM_CHACHA20_NONCE_LEN],
+                     uint8_t *data, size_t len) {
+    (void)key;
+    (void)counter;
+    (void)nonce;
+    (void)data;
+    (void)len;
+    return -ENOSYS;
+}
+
+int PlatformPoly1305(const uint8_t key[PLATFORM_CRYPTO_KEY_LEN],
+                     const uint8_t *msg, size_t msgLen,
+                     uint8_t tag[PLATFORM_POLY1305_TAG_LEN]) {
+    (void)key;
+    (void)msg;
+    (void)msgLen;
+    (void)tag;
     return -ENOSYS;
 }
 

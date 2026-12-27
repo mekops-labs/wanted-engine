@@ -5,10 +5,29 @@
 
 #include <stdlib.h>
 
+#include "dummy-fs.h"
 #include <platform.h>
 
-void *PlatformExtramMalloc(size_t size) { return malloc(size); }
+static void (*onMalloc)(void *ptr, size_t size);
+static void (*onFree)(void *ptr);
+
+void DummyExtramHooks(void (*mallocHook)(void *ptr, size_t size),
+                      void (*freeHook)(void *ptr)) {
+    onMalloc = mallocHook;
+    onFree = freeHook;
+}
+
+void *PlatformExtramMalloc(size_t size) {
+    void *ptr = malloc(size);
+    if (onMalloc != NULL)
+        onMalloc(ptr, size);
+    return ptr;
+}
 void *PlatformExtramRealloc(void *ptr, size_t size) {
     return realloc(ptr, size);
 }
-void PlatformExtramFree(void *ptr) { free(ptr); }
+void PlatformExtramFree(void *ptr) {
+    if (onFree != NULL)
+        onFree(ptr);
+    free(ptr);
+}

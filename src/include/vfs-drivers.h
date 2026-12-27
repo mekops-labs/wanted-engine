@@ -91,6 +91,9 @@ vfs_driver_t *VfsSha256Init(const wapp_t *wapp, const char *options);
 #ifdef CONFIG_WANTED_VFS_ED25519
 vfs_driver_t *VfsEd25519Init(const wapp_t *wapp, const char *options);
 #endif
+#ifdef CONFIG_WANTED_VFS_CRYPTO
+vfs_driver_t *VfsCryptoInit(const wapp_t *wapp, const char *options);
+#endif
 #ifdef CONFIG_WANTED_VFS_INFLATE
 vfs_driver_t *VfsInflateInit(const wapp_t *wapp, const char *options);
 #endif

@@ -11,6 +11,12 @@ Unreleased
   off.
 - On ESP-IDF, `random_get` returns `EIO` when the generator could not be seeded.
 
+### Added
+
+- The `crypto` driver serves X25519, Ed25519 public keys and signatures,
+  ChaCha20 and Poly1305 at `/dev/crypto`, on Linux. It is off by default
+  (`CONFIG_WANTED_VFS_CRYPTO`).
+
 ### Fixed
 
 - A driver's `EBADMSG` reaches a wapp as `EBADMSG`, where it was `EINVAL`.

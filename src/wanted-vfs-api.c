@@ -774,6 +774,9 @@ static const vfs_driver_table_t core_driver_table[] = {
 #ifdef CONFIG_WANTED_VFS_ED25519
     {"ed25519", VfsEd25519Init},
 #endif
+#ifdef CONFIG_WANTED_VFS_CRYPTO
+    {"crypto", VfsCryptoInit},
+#endif
 #ifdef CONFIG_WANTED_VFS_INFLATE
     {"inflate", VfsInflateInit},
 #endif
