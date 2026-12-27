@@ -6,10 +6,12 @@
 #include "unity_fixture.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <string.h>
 
 #include <curve25519.h>
 #include <ed25519.h>
+#include <sha512.h>
 
 TEST_GROUP(curve25519);
 
@@ -112,10 +114,84 @@ TEST(curve25519, LongMessageVerifies) {
     TEST_ASSERT_EQUAL(1, ed25519_verify(sig, msg, sizeof(msg), pubkey));
 }
 
+/* ── What an operation leaves on the stack ───────────────────────────────── */
+
+#define STACK_LEN (256 * 1024)
+#define STACK_ALIGN 4096
+#define PIECE 8 /* bytes of a secret that count as a leak */
+
+static uint8_t opSeed[32], opMsg[200], opOut[64];
+
+static void *runMul(void *arg) {
+    static const uint8_t base[32] = {9};
+    (void)Curve25519Mul(opSeed, base, opOut);
+    return arg;
+}
+
+static void *runPublic(void *arg) {
+    Curve25519SeedPublic(opSeed, opOut);
+    return arg;
+}
+
+static void *runSign(void *arg) {
+    Curve25519SeedSign(opSeed, opMsg, sizeof(opMsg), opOut);
+    return arg;
+}
+
+/* Copies of any piece of `secret`, as bytes or as SHA-512's swapped words. */
+static size_t leaks(const uint8_t *stack, const uint8_t *secret, size_t len) {
+    size_t found = 0;
+    for (size_t p = 0; p + PIECE <= len; p += PIECE) {
+        uint8_t swapped[PIECE];
+        for (size_t i = 0; i < PIECE; i++)
+            swapped[i] = secret[p + PIECE - 1 - i];
+        for (size_t i = 0; i + PIECE <= STACK_LEN; i++)
+            found += memcmp(stack + i, secret + p, PIECE) == 0 ||
+                     memcmp(stack + i, swapped, PIECE) == 0;
+    }
+    return found;
+}
+
+static void expectCleanStack(void *(*op)(void *), const char *name) {
+    uint8_t expanded[64], nonce[64];
+    sha512_context hash;
+    for (size_t i = 0; i < sizeof(opSeed); i++)
+        opSeed[i] = (uint8_t)(0x51 + 37 * i);
+    sha512(opSeed, sizeof(opSeed), expanded);
+    sha512_init(&hash);
+    sha512_update(&hash, expanded + 32, 32);
+    sha512_update(&hash, opMsg, sizeof(opMsg));
+    sha512_final(&hash, nonce);
+
+    static uint8_t room[STACK_LEN + STACK_ALIGN];
+    uint8_t *stack =
+        room + (STACK_ALIGN - (uintptr_t)room % STACK_ALIGN) % STACK_ALIGN;
+    memset(stack, 0, STACK_LEN);
+    pthread_attr_t attr;
+    pthread_t thread;
+    TEST_ASSERT_EQUAL(0, pthread_attr_init(&attr));
+    TEST_ASSERT_EQUAL(0, pthread_attr_setstack(&attr, stack, STACK_LEN));
+    TEST_ASSERT_EQUAL(0, pthread_create(&thread, &attr, op, NULL));
+    TEST_ASSERT_EQUAL(0, pthread_join(thread, NULL));
+    pthread_attr_destroy(&attr);
+
+    size_t found = leaks(stack, opSeed, sizeof(opSeed)) +
+                   leaks(stack, expanded, sizeof(expanded)) +
+                   leaks(stack, nonce, sizeof(nonce));
+    TEST_ASSERT_EQUAL_MESSAGE(0, found, name);
+}
+
+TEST(curve25519, StackHoldsNoSecret) {
+    expectCleanStack(runMul, "x25519");
+    expectCleanStack(runPublic, "ed25519 public");
+    expectCleanStack(runSign, "ed25519 sign");
+}
+
 TEST_GROUP_RUNNER(curve25519) {
     RUN_TEST_CASE(curve25519, X25519Vectors);
     RUN_TEST_CASE(curve25519, X25519Iterated);
     RUN_TEST_CASE(curve25519, X25519ZeroResultRefused);
     RUN_TEST_CASE(curve25519, Ed25519Vectors);
     RUN_TEST_CASE(curve25519, LongMessageVerifies);
+    RUN_TEST_CASE(curve25519, StackHoldsNoSecret);
 }

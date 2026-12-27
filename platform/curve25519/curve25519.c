@@ -11,6 +11,19 @@
 
 #define EXPANDED_LEN 64 /* a seed hashed into its scalar and nonce prefix */
 
+/* More than the deepest call chain below takes: about 1.7 KB on Xtensa. */
+#define STACK_USE 3072
+
+static void clearStack(void) {
+    uint8_t used[STACK_USE];
+    WantedWipe(used, sizeof(used));
+}
+
+/* The vendored code leaves keys, nonces and temporaries in its dead frames.
+ * Clear that stretch of stack. Called through a volatile pointer, so the frame
+ * is real and lies where theirs did. */
+static void (*volatile const forgetFrames)(void) = clearStack;
+
 /* The ladder's working values; every one of them depends on the scalar. */
 struct ladder_t {
     uint8_t k[CURVE25519_LEN];
@@ -70,6 +83,7 @@ int Curve25519Mul(const uint8_t scalar[CURVE25519_LEN],
     fe_mul(l.x2, l.x2, l.z2);
     fe_tobytes(out, l.x2);
     WantedWipe(&l, sizeof(l));
+    forgetFrames();
 
     uint8_t any = 0;
     for (size_t i = 0; i < CURVE25519_LEN; i++)
@@ -82,6 +96,7 @@ void Curve25519SeedPublic(const uint8_t seed[CURVE25519_LEN],
     uint8_t expanded[EXPANDED_LEN];
     ed25519_create_keypair(pubkey, expanded, seed);
     WantedWipe(expanded, sizeof(expanded));
+    forgetFrames();
 }
 
 /* The public key is derived here, never taken from the caller: signing under a
@@ -93,4 +108,5 @@ void Curve25519SeedSign(const uint8_t seed[CURVE25519_LEN], const uint8_t *msg,
     ed25519_create_keypair(pubkey, expanded, seed);
     ed25519_sign(sig, msg, msgLen, pubkey, expanded);
     WantedWipe(expanded, sizeof(expanded));
+    forgetFrames();
 }
