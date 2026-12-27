@@ -32,7 +32,8 @@ platform/nuttx/
 ```
 
 Shared POSIX sources (`platform/posix/`: `clock.c`, `mutex.c`, `fs.c`,
-`socket.c`, `registry-store.c`, `wapps-image.c`, `sha256.c`) are compiled
+`socket.c`, `registry-store.c`, `wapps-image.c`, `sha256.c`, and
+`crypto-none.c` with `CONFIG_WANTED_VFS_CRYPTO`) are compiled
 into the build alongside this directory. TLS secure sockets come from the
 shared raw-mbedTLS layer (`platform/posix/ssocket-mbedtls.c`), compiled when
 `CONFIG_SYSTEM_WANTED_TLS` enables mbedTLS (`apps/crypto/mbedtls`) and

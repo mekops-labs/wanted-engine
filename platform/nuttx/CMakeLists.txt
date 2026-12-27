@@ -24,6 +24,7 @@ set(sources
     ${CMAKE_SOURCE_DIR}/platform/posix/file-map.c
     ${CMAKE_SOURCE_DIR}/platform/posix/wapps-image.c
     ${CMAKE_SOURCE_DIR}/platform/posix/sha256.c
+    ${CMAKE_SOURCE_DIR}/platform/posix/crypto-none.c
     api/wapps.c
     api/crypto.c
     api/memory.c

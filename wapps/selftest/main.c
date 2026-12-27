@@ -1734,6 +1734,28 @@ static int has_driver(const char *name) {
     return 0;
 }
 
+/* A platform with no crypto backing refuses the grant before the wapp runs.
+ * The cryptocheck wapp covers the platforms that have one. */
+#define CRYPTO_ENOSYS "38" /* the host's errno, not WASI's */
+
+static void crypto_refusal_check(void) {
+    static char buf[1024]; /* off the 4 KiB wapp stack */
+
+    if (!has_driver("crypto") ||
+        read_path("/proc/wanted", buf, sizeof(buf)) <= 0 ||
+        strstr(buf, "platform:\tnuttx") == NULL) {
+        tap_diag("crypto: skipped — no driver, or a platform that backs it");
+        return;
+    }
+    launch_with("cryptono", "{\"image\":\"looper\",\"drivers\":[{\"name\":"
+                            "\"crypto\",\"options\":\"ops=chacha20\"}]}");
+    wait_dead("cryptono");
+    int n = read_path("/proc/wapps/cryptono/launch_error", buf, sizeof(buf));
+    tap_ok(n > 0 && strncmp(buf, CRYPTO_ENOSYS, 2) == 0,
+           "crypto: a grant with no backing is refused with ENOSYS");
+    delete_wapp("cryptono");
+}
+
 /* The supervisor serves an object on wbus and answers a call from a granted
  * wapp. A wapp holding a narrower grant is refused, and one with no grant has
  * no /dev/wbus at all. */
@@ -2006,6 +2028,7 @@ int main(void) {
         {"pipe_runtime_check", pipe_runtime_check},
         {"multi_reader_pipe_check", multi_reader_pipe_check},
         {"wbus_check", wbus_check},
+        {"crypto_refusal_check", crypto_refusal_check},
         {"robustness_checks", robustness_checks},
         {"containment_checks", containment_checks},
         {"memcap_checks", memcap_checks},

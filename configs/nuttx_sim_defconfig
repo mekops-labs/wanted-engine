@@ -1,0 +1,4 @@
+# The NuttX simulator that CI tests: the defaults, plus the crypto driver. This
+# platform has no backing for it, so the selftest checks that a grant is refused.
+
+CONFIG_WANTED_VFS_CRYPTO=y
