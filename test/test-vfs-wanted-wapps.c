@@ -9,6 +9,7 @@
 #include "test-utils.h"
 
 #include <platform.h>
+#include <vfs-devfs.h>
 #include <vfs-pipe.h>
 #include <vfs.h>
 #include <wanted-api.h>
@@ -432,6 +433,32 @@ TEST(vfs_wanted_wapps, RootCtlDelete_ReleasesTerminalSlot) {
     TEST_ASSERT_EQUAL_INT(-ENOENT, OpenLeaf("alpha/state"));
 }
 
+/* Deleting an ended wapp frees the pipe its console stream left unread. */
+TEST(vfs_wanted_wapps, RootCtlDelete_DropsTheEndedConsoleStream) {
+    vfs_ctx_t run = VfsInit();
+    vfs_ctx_t peer = VfsInit();
+    vfs_driver_t *out =
+        VfsPipeConsoleCreate(PipeStoreShared(), "alpha.out", false,
+                             VFS_O_WRONLY, PIPE_EOF_ANY, NULL);
+    TEST_ASSERT_NOT_NULL(out);
+    PipeConsoleOwner(out, "alpha");
+    VfsRegister(run, "<stdout>", out);
+    DevFs_Register(peer, "pipe", PipeDriverCreate(PipeStoreShared()));
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(run, VFS_STDOUT, "old", 3));
+    VfsDestroy(&run);
+
+    wapp_state_t seed = MakeState("alpha", 1, EXITED, 1, 0, 0, 0);
+    DummyWappStateSeed(&seed, 1);
+    int fd = ctl->Open(ctl->ctx, "", VFS_O_WRONLY);
+    TEST_ASSERT_EQUAL_INT(12, ctl->Write(ctl->ctx, fd, "delete alpha", 12));
+
+    int r = VfsOpen(peer, "/dev/pipe/alpha.out", VFS_O_RDONLY | VFS_O_NONBLOCK);
+    char buf[8];
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, VfsRead(peer, r, buf, sizeof(buf)));
+    VfsClose(peer, r);
+    VfsDestroy(&peer);
+}
+
 /* A running wapp cannot be deleted — it must be stopped first. The slot is left
  * intact (-EBUSY) and the wapp stays enumerable. */
 TEST(vfs_wanted_wapps, RootCtlDelete_RunningRejectedEbusy) {
@@ -587,6 +614,7 @@ TEST_GROUP_RUNNER(vfs_wanted_wapps) {
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlCreateIsIdempotent);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDelete_RemovesReservation);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDelete_ReleasesTerminalSlot);
+    RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDelete_DropsTheEndedConsoleStream);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDelete_RunningRejectedEbusy);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDelete_UnknownReturnsEnoent);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDeleteNoName_ReturnsEinval);

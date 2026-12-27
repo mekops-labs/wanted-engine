@@ -747,6 +747,7 @@ static int _ctl_Write(vfs_driver_ctx_t d, int fd, const void *buf,
             int ret = PlatformWappRelease(dname);
             if (ret < 0)
                 return ret;
+            PipeWappDeleted(PipeStoreShared(), dname);
         }
         if (p != NULL)
             memset(p, 0, sizeof(*p));

@@ -1,6 +1,25 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Changed
+
+- `delete <name>` drops the console pipes whose stream ended with that wapp,
+  with their unread bytes. The next open of the name gets a new pipe. A pipe
+  that another wapp's console slot holds, that a peer has open for writing, or
+  that holds another writer's bytes stays.
+
+### Fixed
+
+- Unread output of an ended wapp no longer reaches the reader of its next run,
+  and no longer takes a place in the pipe store after the wapp is deleted.
+- A descriptor a peer left open on an ended wapp's `in` pipe no longer writes
+  to the next run.
+- When wapps with and without `eof` share a pipe, the stream ends only if the
+  last console writer to leave has `eof`.
+
 0.41.0 (2026-12-27)
 -------------------
 

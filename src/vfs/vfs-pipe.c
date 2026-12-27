@@ -30,6 +30,9 @@ typedef struct named_pipe_t {
     size_t data_len;
     int writers;
     int readers;
+    /* The console slots among writers and readers. */
+    int conWriters;
+    int conReaders;
     bool writer_seen; /* a writer has attached at least once → enables EOF */
     /* A console slot's pipe outlives the wapp holding it, so the gap while a
      * writer restarts reads as "nothing yet" rather than end-of-stream. */
@@ -39,6 +42,10 @@ typedef struct named_pipe_t {
     bool end_on_exit;
     /* An eof reader left: writers get -EPIPE until a reader attaches. */
     bool reader_gone;
+    /* The wapp whose end ended the stream, "" for none. */
+    char endedBy[WAPP_MAX_NAME_LEN];
+    /* The wapp whose console wrote every buffered byte, "" for a mix. */
+    char source[WAPP_MAX_NAME_LEN];
     bool active;
     /* Ready events of the wapps blocked on this pipe, one entry per wapp. */
     plat_ready_t *waiters[CONFIG_WANTED_MAX_WAPPS];
@@ -286,6 +293,14 @@ static named_pipe_t *findPipe(pipe_store_t *store, const char *name) {
     return NULL;
 }
 
+/* Free a pipe nobody holds: one with nothing buffered, or one whose name a
+ * deleted wapp gave up, which no later reader can reach. */
+static void releasePipe(named_pipe_t *p) {
+    if (p->writers <= 0 && p->readers <= 0 &&
+        (p->data_len == 0 || p->name[0] == '\0'))
+        p->active = false;
+}
+
 static named_pipe_t *allocPipe(pipe_store_t *store, const char *name) {
     for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
         if (!store->pipes[i].active) {
@@ -362,11 +377,17 @@ static int ringRead(named_pipe_t *p, void *buf, size_t nbyte) {
     return (int)n;
 }
 
-static int ringWrite(named_pipe_t *p, const void *buf, size_t nbyte) {
+/* `from` is the wapp whose console writes, "" for a writer by path. */
+static int ringWrite(named_pipe_t *p, const char *from, const void *buf,
+                     size_t nbyte) {
     size_t space = CONFIG_WANTED_PIPE_BUF_SIZE - p->data_len;
     size_t n = nbyte < space ? nbyte : space;
     if (n == 0)
         return -EAGAIN;
+    if (p->data_len == 0)
+        memcpy(p->source, from, strlen(from) + 1);
+    else if (strcmp(p->source, from) != 0)
+        p->source[0] = '\0';
 
     size_t wpos = (p->rpos + p->data_len) % CONFIG_WANTED_PIPE_BUF_SIZE;
     size_t first = CONFIG_WANTED_PIPE_BUF_SIZE - wpos;
@@ -475,6 +496,8 @@ void *PipeDriver_Open(vfs_ctx_t c, const vfs_driver_t *drv,
          * from "no writer has ever attached" (keep blocking). */
         p->writer_seen = true;
     } else {
+        if (p->reader_gone)
+            p->endedBy[0] = '\0';
         p->readers++;
         p->reader_gone = false;
     }
@@ -506,8 +529,7 @@ int PipeDriver_Close(vfs_ctx_t c, const vfs_driver_t *drv, void *handle) {
         pipeNotify(p);
         /* Keep the pipe alive while data is pending so a later reader (possibly
          * in another wapp) can still drain it. */
-        if (p->writers <= 0 && p->readers <= 0 && p->data_len == 0)
-            p->active = false;
+        releasePipe(p);
         PlatformMutexUnlock(store->lock);
     }
     WantedFree(h);
@@ -563,7 +585,7 @@ int PipeDriver_Write(int wakeFd, plat_ready_t *ready, const vfs_driver_t *drv,
 
     for (;;) {
         PlatformMutexLock(store->lock);
-        int n = p->reader_gone ? -EPIPE : ringWrite(p, buf, nbyte);
+        int n = p->reader_gone ? -EPIPE : ringWrite(p, "", buf, nbyte);
         if (n != -EAGAIN || nonblock) {
             PlatformMutexUnlock(store->lock);
             return n;
@@ -623,7 +645,7 @@ int PipeDriver_ReadDir(vfs_ctx_t c, const vfs_driver_t *drv,
      * point into store->pipes[i].name, valid only while locked. */
     PlatformMutexLock(store->lock);
     for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
-        if (store->pipes[i].active &&
+        if (store->pipes[i].active && store->pipes[i].name[0] != '\0' &&
             (scope == NULL || scopeListed(scope, store->pipes[i].name))) {
             entries[count].name = store->pipes[i].name;
             entries[count].type = VFS_FILETYPE_CHARACTER_DEVICE;
@@ -840,6 +862,7 @@ static int _bDestroy(vfs_driver_t *drv) {
 typedef struct {
     pipe_store_t *store;
     char name[PIPE_NAME_MAX + 1];
+    char owner[WAPP_MAX_NAME_LEN]; /* the wapp that holds the slot */
     bool forRead;
     pipe_eof_t eof;
     const int32_t *exitCode; /* the wapp's, read when the console detaches */
@@ -861,22 +884,27 @@ static void consoleDetach(pipe_console_t *c) {
     named_pipe_t *p = findPipe(c->store, c->name);
     if (p) {
         if (c->forRead) {
+            p->conReaders--;
             if (p->readers > 0)
                 p->readers--;
             if (ends && p->readers <= 0) {
                 p->data_len = 0;
                 p->rpos = 0;
                 p->reader_gone = true;
+                memcpy(p->endedBy, c->owner, sizeof(p->endedBy));
             }
         } else {
+            p->conWriters--;
             if (p->writers > 0)
                 p->writers--;
-            if (ends)
-                p->end_on_exit = true;
+            /* The last console writer to leave decides for the stream. */
+            if (p->conWriters <= 0)
+                p->end_on_exit = ends;
+            if (p->end_on_exit)
+                memcpy(p->endedBy, c->owner, sizeof(p->endedBy));
         }
         pipeNotify(p);
-        if (p->writers <= 0 && p->readers <= 0 && p->data_len == 0)
-            p->active = false;
+        releasePipe(p);
     }
     PlatformMutexUnlock(c->store->lock);
 }
@@ -905,7 +933,7 @@ static int _pcWrite(vfs_driver_ctx_t dctx, int fd, const void *buf,
             p = allocPipe(c->store, c->name);
         int n = -ENOSPC;
         if (p != NULL)
-            n = p->reader_gone ? -EPIPE : ringWrite(p, buf, nbyte);
+            n = p->reader_gone ? -EPIPE : ringWrite(p, c->owner, buf, nbyte);
         if (n != -EAGAIN || nonblock) {
             PlatformMutexUnlock(c->store->lock);
             return n;
@@ -1025,6 +1053,35 @@ static int _pcDestroy(vfs_driver_t *drv) {
     return 0;
 }
 
+void PipeConsoleOwner(vfs_driver_t *drv, const char *wapp) {
+    pipe_console_t *c = (pipe_console_t *)drv->ctx;
+    size_t n = boundedLen(wapp, sizeof(c->owner) - 1);
+    memcpy(c->owner, wapp, n);
+    c->owner[n] = '\0';
+}
+
+void PipeWappDeleted(pipe_store_t *store, const char *wapp) {
+    if (store == NULL || wapp == NULL || wapp[0] == '\0')
+        return;
+    PlatformMutexLock(store->lock);
+    for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
+        named_pipe_t *p = &store->pipes[i];
+        if (!p->active || p->conWriters > 0 || p->conReaders > 0 ||
+            strncmp(p->endedBy, wapp, sizeof(p->endedBy)) != 0)
+            continue;
+        /* Another writer's bytes, or a peer still writing, keep the pipe. */
+        if (!p->reader_gone &&
+            (p->writers > 0 ||
+             (p->data_len > 0 && strcmp(p->source, p->endedBy) != 0)))
+            continue;
+        /* Nameless, it serves the descriptors still open until they close. */
+        p->name[0] = '\0';
+        p->endedBy[0] = '\0';
+        releasePipe(p);
+    }
+    PlatformMutexUnlock(store->lock);
+}
+
 vfs_driver_t *VfsPipeConsoleCreate(pipe_store_t *store, const char *name,
                                    bool forRead, vfs_oflags_t flags,
                                    pipe_eof_t eof, const int32_t *exitCode) {
@@ -1062,10 +1119,14 @@ vfs_driver_t *VfsPipeConsoleCreate(pipe_store_t *store, const char *name,
         return NULL;
     }
     p->persistent = true;
+    if (!forRead || p->reader_gone)
+        p->endedBy[0] = '\0';
     if (forRead) {
+        p->conReaders++;
         p->readers++;
         p->reader_gone = false;
     } else {
+        p->conWriters++;
         p->writers++;
         p->writer_seen = true;
         /* A returning writer resumes the stream, whatever its options. */

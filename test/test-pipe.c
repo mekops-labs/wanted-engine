@@ -979,16 +979,23 @@ TEST_TEAR_DOWN(pipe_eof) {
     estore = NULL;
 }
 
+/* Put slot `path` of `v`, the wapp `owner`, on pipe `name`. */
+static void slotOn(vfs_ctx_t v, const char *owner, const char *path,
+                   const char *name, pipe_eof_t eof) {
+    bool in = strcmp(path, "<stdin>") == 0;
+    vfs_driver_t *drv = VfsPipeConsoleCreate(
+        estore, name, in, in ? VFS_O_RDONLY : VFS_O_WRONLY, eof, &exitCode);
+    TEST_ASSERT_NOT_NULL(drv);
+    PipeConsoleOwner(drv, owner);
+    VfsRegister(v, path, drv);
+}
+
 static void wappOut(const char *name, pipe_eof_t eof) {
-    VfsRegister(wapp, "<stdout>",
-                VfsPipeConsoleCreate(estore, name, false, VFS_O_WRONLY, eof,
-                                     &exitCode));
+    slotOn(wapp, "job", "<stdout>", name, eof);
 }
 
 static void wappIn(const char *name, pipe_eof_t eof) {
-    VfsRegister(
-        wapp, "<stdin>",
-        VfsPipeConsoleCreate(estore, name, true, VFS_O_RDONLY, eof, &exitCode));
+    slotOn(wapp, "job", "<stdin>", name, eof);
 }
 
 TEST(pipe_eof, TheReaderGetsTheBufferedBytesThenEndOfStream) {
@@ -1223,7 +1230,240 @@ TEST(pipe_eof, TwoSlotsOnOnePipeShareOneStreamThatEndsWithTheWapp) {
     VfsClose(peer, r);
 }
 
+/* The wapp "job" ends, and the supervisor deletes it before it runs again. */
+static void wappDeleted(int32_t code) {
+    wappEnds(code);
+    PipeWappDeleted(estore, "job");
+    wapp = VfsInit();
+}
+
+static int peerOpen(const char *path, vfs_oflags_t mode) {
+    int fd = VfsOpen(peer, path, mode | VFS_O_NONBLOCK);
+    TEST_ASSERT_TRUE(fd >= 0);
+    return fd;
+}
+
+/* `fd` reads exactly the bytes of `want`. */
+static void peerGets(int fd, const char *want) {
+    char buf[16] = {0};
+    TEST_ASSERT_EQUAL_INT((int)strlen(want),
+                          VfsRead(peer, fd, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING(want, buf);
+}
+
+TEST(pipe_eof, AReaderThatOpensBeforeTheNextRunGetsOnlyThatRun) {
+    wappOut("job.out", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "old", 3));
+    wappDeleted(0);
+
+    /* The launch attaches the console after the supervisor named the pipe. */
+    int r = peerOpen("/dev/pipe/job.out", VFS_O_RDONLY);
+    char buf[8];
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, VfsRead(peer, r, buf, sizeof(buf)));
+    wappOut("job.out", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "new", 3));
+    peerGets(r, "new");
+    VfsClose(peer, r);
+}
+
+TEST(pipe_eof, AnOpenReaderDrainsTheDeletedRunAndTheNextRunIsApart) {
+    wappOut("job.out", PIPE_EOF_ANY);
+    int last = peerOpen("/dev/pipe/job.out", VFS_O_RDONLY);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "old", 3));
+    wappDeleted(0);
+
+    wappOut("job.out", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "new", 3));
+    int r = peerOpen("/dev/pipe/job.out", VFS_O_RDONLY);
+    peerGets(r, "new");
+    peerGets(last, "old");
+    TEST_ASSERT_EQUAL_INT(0, VfsRead(peer, last, (char[4]){0}, 4));
+    VfsClose(peer, last);
+    VfsClose(peer, r);
+}
+
+TEST(pipe_eof, AWriterOfADeletedRunDoesNotReachTheNextRun) {
+    wappIn("job.in", PIPE_EOF_ANY);
+    int w = peerOpen("/dev/pipe/job.in", VFS_O_WRONLY);
+    wappDeleted(0);
+
+    wappIn("job.in", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(-EPIPE, VfsWrite(peer, w, "x", 1));
+    VfsClose(peer, w);
+}
+
+TEST(pipe_eof, DeletedRunsLeaveNoPipesBehind) {
+    for (int i = 0; i <= CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
+        char name[16];
+        (void)snprintf(name, sizeof(name), "j%d.out", i);
+        wappOut(name, PIPE_EOF_ANY);
+        int r = -1;
+        if (i % 2 != 0) {
+            char path[32];
+            (void)snprintf(path, sizeof(path), "/dev/pipe/%s", name);
+            r = peerOpen(path, VFS_O_RDONLY);
+        }
+        TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "x", 1));
+        wappDeleted(0);
+        if (r >= 0)
+            VfsClose(peer, r);
+    }
+}
+
+TEST(pipe_eof, AnEndedRunKeepsItsOutputUntilTheWappIsDeleted) {
+    /* The consumer launches late, and a second producer launch fails after its
+     * console attached. */
+    wappOut("job.out", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "old", 3));
+    wappEnds(0);
+    wapp = VfsInit();
+    wappOut("job.out", PIPE_EOF_ANY);
+    wappEnds(WAPP_EXIT_CODE_NONE);
+
+    int r = peerOpen("/dev/pipe/job.out", VFS_O_RDONLY);
+    peerGets(r, "old");
+    TEST_ASSERT_EQUAL_INT(0, VfsRead(peer, r, (char[4]){0}, 4));
+    VfsClose(peer, r);
+}
+
+TEST(pipe_eof, DeletingAServiceKeepsItsStream) {
+    /* A restart deletes the wapp too. */
+    wappOut("svc.out", PIPE_EOF_NONE);
+    int r = peerOpen("/dev/pipe/svc.out", VFS_O_RDONLY);
+    TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "a", 1));
+    wappDeleted(0);
+    wappOut("svc.out", PIPE_EOF_NONE);
+    TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "b", 1));
+    peerGets(r, "ab");
+    VfsClose(peer, r);
+}
+
+TEST(pipe_eof, DeletingAFailedEofOkRunKeepsItsStream) {
+    wappOut("job.out", PIPE_EOF_OK);
+    TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "a", 1));
+    wappDeleted(3);
+    TEST_ASSERT_EQUAL_INT(1, peerRead("/dev/pipe/job.out"));
+}
+
+TEST(pipe_eof, APipelineConsoleFollowsAProducerAcrossItsDeletion) {
+    vfs_ctx_t sink = VfsInit();
+    slotOn(sink, "sink", "<stdin>", "x", PIPE_EOF_NONE);
+    wappOut("x", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "a", 1));
+    wappDeleted(0);
+
+    wappOut("x", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "b", 1));
+    char buf[4] = {0};
+    TEST_ASSERT_EQUAL_INT(2, VfsRead(sink, VFS_STDIN, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("ab", buf);
+    VfsDestroy(&sink);
+}
+
+TEST(pipe_eof, DeletingAWappKeepsWhatAPeerWroteAfterItEnded) {
+    wappOut("feed", PIPE_EOF_ANY);
+    int r = peerOpen("/dev/pipe/feed", VFS_O_RDONLY);
+    wappEnds(0);
+    int w = peerOpen("/dev/pipe/feed", VFS_O_WRONLY);
+    TEST_ASSERT_EQUAL_INT(4, VfsWrite(peer, w, "mine", 4));
+    VfsClose(peer, w);
+    VfsClose(peer, r);
+
+    PipeWappDeleted(estore, "job");
+    TEST_ASSERT_EQUAL_INT(4, peerRead("/dev/pipe/feed"));
+    wapp = VfsInit();
+}
+
+TEST(pipe_eof, AConsumerThatLeftUnreadBytesDoesNotKeepADeletedRun) {
+    wappOut("x", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "old", 3));
+    wappEnds(0);
+    vfs_ctx_t sink = VfsInit();
+    slotOn(sink, "sink", "<stdin>", "x", PIPE_EOF_NONE);
+    VfsDestroy(&sink);
+
+    PipeWappDeleted(estore, "job");
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, peerRead("/dev/pipe/x"));
+    wapp = VfsInit();
+}
+
+TEST(pipe_eof, APeerThatWroteNothingDoesNotKeepADeletedRun) {
+    int w = peerOpen("/dev/pipe/feed", VFS_O_WRONLY);
+    wappOut("feed", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "old", 3));
+    wappEnds(0);
+    VfsClose(peer, w);
+
+    PipeWappDeleted(estore, "job");
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, peerRead("/dev/pipe/feed"));
+    wapp = VfsInit();
+}
+
+TEST(pipe_eof, DeletingAWappKeepsThePipeOfAnOpenPeerWriter) {
+    wappOut("feed", PIPE_EOF_ANY);
+    int w = peerOpen("/dev/pipe/feed", VFS_O_WRONLY);
+    wappDeleted(0);
+    TEST_ASSERT_EQUAL_INT(4, VfsWrite(peer, w, "mine", 4));
+    TEST_ASSERT_EQUAL_INT(4, peerRead("/dev/pipe/feed"));
+    VfsClose(peer, w);
+}
+
+TEST(pipe_eof, DeletingTheLastWriterKeepsAnotherWappsBytes) {
+    vfs_ctx_t other = VfsInit();
+    slotOn(other, "other", "<stdout>", "feed", PIPE_EOF_NONE);
+    wappOut("feed", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(1, VfsWrite(other, VFS_STDOUT, "A", 1));
+    VfsDestroy(&other);
+    TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "B", 1));
+    wappDeleted(0);
+    TEST_ASSERT_EQUAL_INT(2, peerRead("/dev/pipe/feed"));
+}
+
+TEST(pipe_eof, DeletingAWappKeepsWhatAPeerWroteBeforeItEnded) {
+    wappOut("feed", PIPE_EOF_ANY);
+    int w = peerOpen("/dev/pipe/feed", VFS_O_WRONLY);
+    TEST_ASSERT_EQUAL_INT(4, VfsWrite(peer, w, "mine", 4));
+    VfsClose(peer, w);
+    TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "x", 1));
+    wappDeleted(0);
+    TEST_ASSERT_EQUAL_INT(5, peerRead("/dev/pipe/feed"));
+}
+
+TEST(pipe_eof, TheLastConsoleWriterDecidesWhetherASharedStreamEnds) {
+    vfs_ctx_t svc = VfsInit();
+    slotOn(svc, "svc", "<stdout>", "feed", PIPE_EOF_NONE);
+    wappOut("feed", PIPE_EOF_ANY);
+    wappEnds(0);
+    TEST_ASSERT_EQUAL_INT(2, VfsWrite(svc, VFS_STDOUT, "up", 2));
+    VfsDestroy(&svc);
+    PipeWappDeleted(estore, "job");
+
+    int r = peerOpen("/dev/pipe/feed", VFS_O_RDONLY);
+    peerGets(r, "up");
+    char buf[4];
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, VfsRead(peer, r, buf, sizeof(buf)));
+    VfsClose(peer, r);
+    wapp = VfsInit();
+}
+
 TEST_GROUP_RUNNER(pipe_eof) {
+    RUN_TEST_CASE(pipe_eof, AReaderThatOpensBeforeTheNextRunGetsOnlyThatRun);
+    RUN_TEST_CASE(pipe_eof,
+                  AnOpenReaderDrainsTheDeletedRunAndTheNextRunIsApart);
+    RUN_TEST_CASE(pipe_eof, AWriterOfADeletedRunDoesNotReachTheNextRun);
+    RUN_TEST_CASE(pipe_eof, DeletedRunsLeaveNoPipesBehind);
+    RUN_TEST_CASE(pipe_eof, AnEndedRunKeepsItsOutputUntilTheWappIsDeleted);
+    RUN_TEST_CASE(pipe_eof, DeletingAServiceKeepsItsStream);
+    RUN_TEST_CASE(pipe_eof, DeletingAFailedEofOkRunKeepsItsStream);
+    RUN_TEST_CASE(pipe_eof, APipelineConsoleFollowsAProducerAcrossItsDeletion);
+    RUN_TEST_CASE(pipe_eof, DeletingAWappKeepsWhatAPeerWroteAfterItEnded);
+    RUN_TEST_CASE(pipe_eof,
+                  TheLastConsoleWriterDecidesWhetherASharedStreamEnds);
+    RUN_TEST_CASE(pipe_eof, AConsumerThatLeftUnreadBytesDoesNotKeepADeletedRun);
+    RUN_TEST_CASE(pipe_eof, APeerThatWroteNothingDoesNotKeepADeletedRun);
+    RUN_TEST_CASE(pipe_eof, DeletingAWappKeepsThePipeOfAnOpenPeerWriter);
+    RUN_TEST_CASE(pipe_eof, DeletingTheLastWriterKeepsAnotherWappsBytes);
+    RUN_TEST_CASE(pipe_eof, DeletingAWappKeepsWhatAPeerWroteBeforeItEnded);
     RUN_TEST_CASE(pipe_eof, TwoSlotsOnOnePipeShareOneStreamThatEndsWithTheWapp);
     RUN_TEST_CASE(pipe_eof, TheReaderGetsTheBufferedBytesThenEndOfStream);
     RUN_TEST_CASE(pipe_eof, WithoutEofTheStreamDoesNotEnd);

@@ -83,6 +83,8 @@ write /dev/wanted/ctl delete app1
 
 It frees a `create` reservation (`created`/`not_started`) and/or a terminal platform slot (`exited`/`failure`). Every `start` allocates a fresh wapp record, so a terminal slot is never implicitly reused by the next `start` — `delete` is the only way to release it, including to restart the same name.
 
+`delete` also drops each console pipe whose stream ended with the wapp (`eof`, or `eof=ok` after exit code 0), unread bytes included. The next open of that name gets a new pipe. A peer that still has the old pipe open reads its remaining bytes, then end of stream. A pipe stays when another wapp's console slot holds it, when a peer has it open for writing (except an `in` pipe), or when its unread bytes include another writer's.
+
 | Target state | Result |
 |--------------|--------|
 | `created` / `not_started` | Reservation freed; name → `-ENOENT`. |

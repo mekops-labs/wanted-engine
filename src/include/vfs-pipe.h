@@ -58,6 +58,15 @@ typedef enum {
     PIPE_EOF_OK,
 } pipe_eof_t;
 
+/* Name `wapp` as the wapp whose end ends the stream of console driver `drv`, so
+ * PipeWappDeleted can find the pipe. */
+void PipeConsoleOwner(vfs_driver_t *drv, const char *wapp);
+
+/* The deleted `wapp` gives up the console streams that ended with it: the next
+ * open of the name gets a new pipe, and an open descriptor keeps the old one. A
+ * pipe that others still write, or that a console slot holds, stays. */
+void PipeWappDeleted(pipe_store_t *store, const char *wapp);
+
 /* Parse a pipe console's name=<pipe> and eof options; `name` is "" when none
  * is pinned. -ENAMETOOLONG or -EINVAL for a bad name or option. */
 int PipeConsoleOptions(const char *options, char *name, size_t cap,

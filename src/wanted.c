@@ -162,7 +162,7 @@ static int installConsoleSlot(wapp_data_t *ctx, const wapp_t *wapp, int idx,
                       pname, strerror(-rc));
             return rc;
         }
-        const vfs_driver_t *drv =
+        vfs_driver_t *drv =
             VfsPipeConsoleCreate(PipeStoreShared(), pname, idx == 0,
                                  VFS_O_RDONLY, eof, &ctx->exit_code);
         if (drv == NULL) {
@@ -170,6 +170,7 @@ static int installConsoleSlot(wapp_data_t *ctx, const wapp_t *wapp, int idx,
                       CONSOLE_SLOT[idx], pname);
             return -ENOSPC;
         }
+        PipeConsoleOwner(drv, wapp->name);
         return VfsRegister(ctx->vfs, path, withWake(ctx->vfs, drv));
     }
 
