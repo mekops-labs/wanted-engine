@@ -1,24 +1,23 @@
 Changelog
 =========
 
-Unreleased
-----------
+0.41.0 (2026-12-27)
+-------------------
 
 ### Security
 
-- On ESP-IDF, `random_get` reads a ChaCha20 generator seeded at boot with the
-  ADC entropy source on. Its output is cryptographically strong with Wi-Fi and
-  Bluetooth off.
+- On ESP-IDF, `random_get` reads a ChaCha20 generator seeded from hardware
+  entropy at boot, so its output no longer depends on an active radio.
 - On ESP-IDF, `random_get` returns `EIO` when the generator could not be seeded.
-- On Linux, Ed25519 verification refuses a public key of small order, for which a
-  signature can be forged without the private key. ESP-IDF and NuttX already did.
+- On Linux, Ed25519 verification refuses a public key of small order, for which
+  a signature can be forged. ESP-IDF and NuttX already did.
 
 ### Added
 
 - The `crypto` driver serves X25519, Ed25519 public keys and signatures,
-  ChaCha20 and Poly1305 at `/dev/crypto`, on Linux and ESP-IDF. It is off by
-  default (`CONFIG_WANTED_VFS_CRYPTO`). NuttX has no backing: a build with the
-  driver refuses the grant with `ENOSYS`.
+  ChaCha20 and Poly1305 at `/dev/crypto`, on Linux and ESP-IDF.
+- `CONFIG_WANTED_VFS_CRYPTO` builds the `crypto` driver and is off by default.
+  On NuttX the grant fails the launch with `ENOSYS`.
 
 ### Changed
 
