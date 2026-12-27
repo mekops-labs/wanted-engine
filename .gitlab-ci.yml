@@ -50,6 +50,7 @@ stages:
     - just setconfig WANTED_VFS_POWER=y
     - just setconfig WANTED_VFS_RTC=y
     - just setconfig WANTED_VFS_LORA=y
+    - just setconfig WANTED_VFS_CRYPTO=y
     - just setconfig WANTED_VFS_BLE=y
     - just setconfig WANTED_BLE_SCAN=y
     - just setconfig WANTED_BLE_CENTRAL=y
@@ -167,6 +168,7 @@ coverage:
     - just setconfig WANTED_VFS_POWER=y
     - just setconfig WANTED_VFS_RTC=y
     - just setconfig WANTED_VFS_LORA=y
+    - just setconfig WANTED_VFS_CRYPTO=y
     - just setconfig WANTED_VFS_BLE=y
     - just setconfig WANTED_BLE_SCAN=y
     - just setconfig WANTED_BLE_CENTRAL=y

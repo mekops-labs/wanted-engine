@@ -52,7 +52,7 @@ set(vendor_srcs
     ${ENGINE}/vendor/uzlib/src/tinflate.c
     ${ENGINE}/vendor/uzlib/src/crc32.c
     ${ENGINE}/vendor/uzlib/src/adler32.c
-    # ed25519 (orlp/ed25519, verify-only): backs PlatformEd25519Verify
+    # ed25519 (orlp/ed25519), verification only: backs PlatformEd25519Verify
     # (crypto.c) -- no ECC peripheral / mbedTLS Ed25519 on this chip.
     ${ENGINE}/vendor/ed25519/src/verify.c
     ${ENGINE}/vendor/ed25519/src/sha512.c
@@ -67,6 +67,7 @@ set(platform_srcs
     # ESP-IDF core primitives + wapp lifecycle
     ${ENGINE}/platform/esp-idf/memory.c
     ${ENGINE}/platform/esp-idf/random.c
+    ${ENGINE}/platform/chacha-rng/chacha-rng.c
     ${ENGINE}/platform/esp-idf/clock-sleep.c
     ${ENGINE}/platform/esp-idf/fs-volume.c
     ${ENGINE}/platform/esp-idf/wapps.c
@@ -97,7 +98,8 @@ set(platform_srcs
     # PlatformSha256* backed by mbedtls_sha256_context, transparently
     # accelerated by the ESP32-S3's SHA peripheral (on by default).
     ${ENGINE}/platform/esp-idf/sha256.c
-    # PlatformEd25519Verify over the vendored ed25519 (in vendor_srcs).
+    # PlatformEd25519Verify over the vendored ed25519 (in vendor_srcs), and the
+    # /dev/crypto operations when that driver is built.
     ${ENGINE}/platform/esp-idf/crypto.c
     # PlatformExtram* routes WantedMalloc into PSRAM (heap_caps_malloc).
     ${ENGINE}/platform/esp-idf/extram.c)
@@ -137,6 +139,12 @@ if((CONFIG_WANTED_WAMR_INTERP_FAST AND NOT CONFIG_WAMR_INTERP_FAST)
             "in the engine configuration, but CONFIG_WAMR_INTERP_FAST="
             "'${CONFIG_WAMR_INTERP_FAST}' in sdkconfig. Build through "
             "`make build`, which sets sdkconfig from the board defconfig.")
+endif()
+
+# ESP-IDF's requirements pass runs before sdkconfig is read.
+if(NOT CMAKE_BUILD_EARLY_EXPANSION AND NOT CONFIG_MBEDTLS_CHACHA20_C)
+    message(
+        FATAL_ERROR "random.c requires CONFIG_MBEDTLS_CHACHA20_C in sdkconfig")
 endif()
 
 # Configurable drivers, gated like src/CMakeLists.txt. Their component REQUIRES
@@ -216,6 +224,24 @@ if(CONFIG_WANTED_VFS_BLE)
         list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-ble-sock.c)
     endif()
     list(APPEND platform_srcs ${ENGINE}/platform/esp-idf/ble.c)
+endif()
+if(CONFIG_WANTED_VFS_CRYPTO)
+    if(NOT CONFIG_MBEDTLS_POLY1305_C)
+        message(
+            FATAL_ERROR
+                "CONFIG_WANTED_VFS_CRYPTO requires CONFIG_MBEDTLS_POLY1305_C in sdkconfig"
+        )
+    endif()
+    list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-crypto.c)
+    list(APPEND platform_srcs ${ENGINE}/platform/curve25519/curve25519.c)
+    list(APPEND vendor_srcs ${ENGINE}/vendor/ed25519/src/sign.c
+         ${ENGINE}/vendor/ed25519/src/keypair.c)
+    # The curve arithmetic is the cost of a handshake: build it at -O2.
+    set_source_files_properties(
+        ${ENGINE}/platform/curve25519/curve25519.c
+        ${ENGINE}/vendor/ed25519/src/fe.c ${ENGINE}/vendor/ed25519/src/ge.c
+        ${ENGINE}/vendor/ed25519/src/sc.c ${ENGINE}/vendor/ed25519/src/sha512.c
+        PROPERTIES COMPILE_OPTIONS "-O2")
 endif()
 if(CONFIG_WANTED_VFS_OTA)
     list(APPEND vfs_srcs ${ENGINE}/src/vfs/vfs-ota.c)
@@ -372,6 +398,8 @@ idf_component_register(
     ${ENGINE}/src/include
     ${ENGINE}/platform/include
     ${ENGINE}/platform/esp-idf/include
+    ${ENGINE}/platform/curve25519
+    ${ENGINE}/platform/chacha-rng
     ${ENGINE}/vendor/tiny-json
     ${ENGINE}/vendor/c9
     ${ENGINE}/vendor/cwalk/include
@@ -382,6 +410,7 @@ idf_component_register(
     ${WANTED_BOARD_REQUIRES}
     wamr
     esp_hw_support
+    bootloader_support
     pthread
     esp_partition
     lwip

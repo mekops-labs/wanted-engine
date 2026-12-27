@@ -1,0 +1,20 @@
+{
+    "system": {},
+    "supervisor": {
+        "imagePath": "./wasm/supervisor/cryptocheck/supervisor.tar",
+        "params": {
+            "privileged": true,
+            "console": {
+                "in":  {"name": "platform"},
+                "out": {"name": "platform"},
+                "err": {"name": "platform"}
+            },
+            "drivers": [
+                {"name": "wanted"},
+                {"name": "ed25519"},
+                {"name": "crypto",
+                 "options": "ops=x25519,ed25519,chacha20,poly1305"}
+            ]
+        }
+    }
+}

@@ -35,6 +35,9 @@ endif()
 if(NOT CONFIG_WANTED_VFS_ED25519)
     _drop_test_src(test-vfs-ed25519.c)
 endif()
+if(NOT CONFIG_WANTED_VFS_CRYPTO)
+    _drop_test_src(test-vfs-crypto.c)
+endif()
 if(NOT CONFIG_WANTED_VFS_INFLATE)
     _drop_test_src(test-vfs-inflate.c)
 endif()
@@ -98,11 +101,13 @@ execute_process(
 
 set(tiny_json_src ${CMAKE_SOURCE_DIR}/vendor/tiny-json/tiny-json.c)
 
-# vendor/ed25519 (verify-only subset), compiled here to validate it against RFC
-# 8032 vectors directly. Not linked into libwanted.a — only NuttX's own Makefile
-# build (not CMake) uses this vendor library.
+# vendor/ed25519, compiled here to validate it against RFC 8032 vectors
+# directly. Not linked into libwanted.a — only the NuttX and ESP-IDF builds use
+# it.
 set(ed25519_vendor_src
     ${CMAKE_SOURCE_DIR}/vendor/ed25519/src/verify.c
+    ${CMAKE_SOURCE_DIR}/vendor/ed25519/src/sign.c
+    ${CMAKE_SOURCE_DIR}/vendor/ed25519/src/keypair.c
     ${CMAKE_SOURCE_DIR}/vendor/ed25519/src/sha512.c
     ${CMAKE_SOURCE_DIR}/vendor/ed25519/src/ge.c
     ${CMAKE_SOURCE_DIR}/vendor/ed25519/src/sc.c
@@ -128,6 +133,8 @@ add_executable(
     ${CMAKE_SOURCE_DIR}/platform/posix/file-map.c
     ${CMAKE_SOURCE_DIR}/platform/posix/registry-files.c
     ${CMAKE_SOURCE_DIR}/platform/registry/registry-page.c
+    ${CMAKE_SOURCE_DIR}/platform/curve25519/curve25519.c
+    ${CMAKE_SOURCE_DIR}/platform/chacha-rng/chacha-rng.c
     ${CMAKE_CURRENT_BINARY_DIR}/runner.c)
 target_link_libraries(tests unity ${project} platform_dummy)
 target_compile_definitions(
@@ -156,4 +163,6 @@ target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/vendor/tiny-json)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/vendor/c9)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/vendor/ed25519/src)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/dummy)
+target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/curve25519)
+target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/chacha-rng)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/platform/include)

@@ -19,6 +19,9 @@ junit_run syscontrol -- just syscontrol
 junit_run image-verify -- just image-verify
 junit_run image-verify-keyed -- just image-verify-keyed
 junit_run live-update -- just live-update
+if grep -q '^CONFIG_WANTED_VFS_CRYPTO=y' "$BUILD_DIR/.config"; then
+    junit_run cryptocheck -- just cryptocheck
+fi
 
 junit_write "$REPORT" integration
 echo "==> integration report: $REPORT"

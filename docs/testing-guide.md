@@ -18,7 +18,8 @@ The engine has three test tiers, each catching a different class of failure. All
 | Live update | `just live-update` | The supervisor image is swapped under a running engine |
 | Image verification | `just image-verify` | Every state the registry load check reports, refusing and reporting |
 | Image verification (keyed) | `just image-verify-keyed` | An accepted image, and one signed under another identity, against a compiled-in test key |
-| Integration (all of the above) | `just integration` | Runs smoke + selftest + syscontrol + image-verify + live-update as one suite; emits a JUnit report |
+| Crypto | `just cryptocheck` | Every `/dev/crypto` node against its RFC vectors, run from inside WASM; needs a build with `CONFIG_WANTED_VFS_CRYPTO` |
+| Integration (all of the above) | `just integration` | Runs smoke + selftest + syscontrol + image-verify + live-update as one suite, and cryptocheck on a build with the driver; emits a JUnit report |
 
 ## Unit suite (ctest)
 
@@ -75,6 +76,8 @@ The `loracheck` wapp checks a board's radio by hand, from the `wsh` debug shell,
 The `fbpattern` wapp checks a board's `mono1` panel by hand, with a launch config that grants `fb` with `screens=<name>` and the arguments `["<name>"]`, `["<name>","pattern=checker"]` or `["<name>","blank=3"]`. It draws a border, a ruler, an F and a checkerboard (`image`, the default), a full white screen (`fill`), a black one (`clear`) or alternating pixels (`checker`), flushes, and with `blank=<seconds>` holds the panel blank for that long.
 
 A standalone script, `test/devcheck.sh`, boots the `devcheck` wapp as the supervisor and round-trips the `sha256` / `ed25519` / `inflate` offload devices end to end (WASI → VFS → driver), powering the engine off after one pass.
+
+`just cryptocheck` does the same with the `cryptocheck` wapp and `/dev/crypto`. It runs the vectors of RFC 7748, RFC 8032 and RFC 8439 with every input split into 7-byte writes, checks that an all-zero shared secret is refused, and seals and opens one `chacha20-poly1305@openssh.com` packet whose expected bytes come from an independent implementation. It also checks that `/dev/ed25519` refuses forged signatures under every public key of small order.
 
 ## Cross-architecture selftest (OpenWRT qemu)
 

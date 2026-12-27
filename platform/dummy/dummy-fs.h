@@ -152,3 +152,11 @@ void *DummyNetLastSock(void);
 /* Set the value PlatformNetLocalAddr writes on success ("" or NULL restores
  * the default -ENOTSUP, matching a transport with nothing to report). */
 void DummyNetSetLocalAddr(const char *addr);
+
+/* The operations /dev/crypto's stand-ins offer, and what each one returns. */
+void DummyCryptoSet(unsigned ops, int rc);
+void DummyCryptoReset(void);
+
+/* Watch the engine allocator; the free hook runs before the memory goes. */
+void DummyExtramHooks(void (*mallocHook)(void *ptr, size_t size),
+                      void (*freeHook)(void *ptr));

@@ -40,6 +40,7 @@ typedef uint8_t __wasi_sdflags_t;
 #define __WASI_ERRNO_ACCES 2
 #define __WASI_ERRNO_AGAIN 6
 #define __WASI_ERRNO_BADF 8
+#define __WASI_ERRNO_BADMSG 9
 #define __WASI_ERRNO_BUSY 10
 #define __WASI_ERRNO_CHILD 12
 #define __WASI_ERRNO_CONNABORTED 13

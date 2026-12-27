@@ -82,6 +82,7 @@ __wasi_errno_t WasiErrno(int errnum) {
         CASE_RET(EOVERFLOW, __WASI_ERRNO_OVERFLOW);
         CASE_RET(ENOLCK, __WASI_ERRNO_NOLCK);
         CASE_RET(ENOTSUP, __WASI_ERRNO_NOTSUP);
+        CASE_RET(EBADMSG, __WASI_ERRNO_BADMSG);
     default:
         break;
     }

@@ -1,6 +1,28 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Security
+
+- On ESP-IDF, `random_get` reads a ChaCha20 generator seeded at boot with the
+  ADC entropy source on. Its output is cryptographically strong with Wi-Fi and
+  Bluetooth off.
+- On ESP-IDF, `random_get` returns `EIO` when the generator could not be seeded.
+- On Linux, Ed25519 verification refuses a public key of small order, for which a
+  signature can be forged without the private key. ESP-IDF and NuttX already did.
+
+### Added
+
+- The `crypto` driver serves X25519, Ed25519 public keys and signatures,
+  ChaCha20 and Poly1305 at `/dev/crypto`, on Linux and ESP-IDF. It is off by
+  default (`CONFIG_WANTED_VFS_CRYPTO`).
+
+### Fixed
+
+- A driver's `EBADMSG` reaches a wapp as `EBADMSG`, where it was `EINVAL`.
+
 0.40.3 (2026-12-26)
 -------------------
 

@@ -142,6 +142,14 @@ config WANTED_VFS_ED25519
 	  For wapps verifying their own payloads; engine image verification does
 	  not use it.
 
+config WANTED_VFS_CRYPTO
+	bool "crypto — native primitives for wapps"
+	default n
+	help
+	  /dev/crypto: X25519, Ed25519 public keys and signatures, ChaCha20 and
+	  Poly1305, one node per operation. The grant names the operations; the
+	  wapp supplies every key. Verification stays with ed25519.
+
 config WANTED_VFS_CONFIG
 	bool "config — read-only config-file injection"
 	default y

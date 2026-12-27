@@ -18,6 +18,10 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # until its persist partition is reformatted.
 CONFIG_LITTLEFS_OBJ_NAME_LEN=96
 
+# The cipher behind random_get. Software only, so it cannot run out of DMA
+# memory the way the AES peripheral's driver can.
+CONFIG_MBEDTLS_CHACHA20_C=y
+
 # POSIX threads for the wapp lifecycle (matches the Linux/NuttX platform).
 CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8192
 

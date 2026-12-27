@@ -262,8 +262,13 @@ build:
         else
             echo '# BLE disabled in engine config' >sdkconfig.ble
         fi
-        rm -f "$ble_cfg"
         SDKCONFIG_DEFAULTS="$SDKCONFIG_DEFAULTS;sdkconfig.ble"
+        # The mbedTLS module /dev/crypto adds; ChaCha20 is always on.
+        if grep -qx 'CONFIG_WANTED_VFS_CRYPTO=y' "$ble_cfg"; then
+            echo 'CONFIG_MBEDTLS_POLY1305_C=y' >sdkconfig.crypto
+            SDKCONFIG_DEFAULTS="$SDKCONFIG_DEFAULTS;sdkconfig.crypto"
+        fi
+        rm -f "$ble_cfg"
         # sdkconfig is generated from the defaults only when absent, so drop it
         # when the defaults change — another board, or an edited fragment.
         stamp=$(IFS=';'; cat $SDKCONFIG_DEFAULTS | cksum)
@@ -348,6 +353,11 @@ image-verify:
 image-verify-keyed:
     BUILD_DIR=build-verify DEFCONFIG=imageverify just build
     ./test/image-verify.sh ./build-verify/cmd/wanted-cli --keyed
+
+# Run every /dev/crypto node against its RFC vectors, from inside WASM. Needs a
+# build with WANTED_VFS_CRYPTO.
+cryptocheck:
+    ./test/cryptocheck.sh ./{{ build_dir }}/cmd/wanted-cli
 
 # Run the system-control (poweroff/reboot/exit) checks on Linux.
 syscontrol:

@@ -182,7 +182,7 @@ All external dependencies as git submodules. Do not modify these directly.
 | `c9` | 9P2000 protocol client (`vfs-9p`) |
 | `uzlib` | DEFLATE decoder behind `/dev/inflate` |
 
-`third_party/` holds the NuttX and nuttx-apps forks (sim and board builds); `wapps/sheriff` is the production supervisor's own repo. Vendored Ed25519 (`orlp/ed25519`, verify-only) is carried in-tree rather than as a submodule.
+`third_party/` holds the NuttX and nuttx-apps forks (sim and board builds); `wapps/sheriff` is the production supervisor's own repo. Vendored Ed25519 (`orlp/ed25519`, a subset) is carried in-tree rather than as a submodule.
 
 After cloning: `git submodule update --init --recursive`
 
