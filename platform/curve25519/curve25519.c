@@ -19,9 +19,9 @@ static void clearStack(void) {
     WantedWipe(used, sizeof(used));
 }
 
-/* The vendored code leaves keys, nonces and temporaries in its dead frames.
- * Clear that stretch of stack. Called through a volatile pointer, so the frame
- * is real and lies where theirs did. */
+/* The compiler and the vendored code leave keys, nonces and temporaries in dead
+ * frames. Each operation runs in a function of its own, and this clears that
+ * stretch of stack once it has returned. */
 static void (*volatile const forgetFrames)(void) = clearStack;
 
 /* The ladder's working values; every one of them depends on the scalar. */
@@ -52,9 +52,9 @@ static void step(struct ladder_t *l) {
     fe_mul(l->z2, l->b, l->a);
 }
 
-int Curve25519Mul(const uint8_t scalar[CURVE25519_LEN],
-                  const uint8_t point[CURVE25519_LEN],
-                  uint8_t out[CURVE25519_LEN]) {
+static int mul(const uint8_t scalar[CURVE25519_LEN],
+               const uint8_t point[CURVE25519_LEN],
+               uint8_t out[CURVE25519_LEN]) {
     struct ladder_t l;
     memcpy(l.k, scalar, sizeof(l.k));
     l.k[0] &= 248;
@@ -83,7 +83,6 @@ int Curve25519Mul(const uint8_t scalar[CURVE25519_LEN],
     fe_mul(l.x2, l.x2, l.z2);
     fe_tobytes(out, l.x2);
     WantedWipe(&l, sizeof(l));
-    forgetFrames();
 
     uint8_t any = 0;
     for (size_t i = 0; i < CURVE25519_LEN; i++)
@@ -91,22 +90,49 @@ int Curve25519Mul(const uint8_t scalar[CURVE25519_LEN],
     return any == 0 ? -EBADMSG : 0;
 }
 
-void Curve25519SeedPublic(const uint8_t seed[CURVE25519_LEN],
-                          uint8_t pubkey[CURVE25519_LEN]) {
+static void seedPublic(const uint8_t seed[CURVE25519_LEN],
+                       uint8_t pubkey[CURVE25519_LEN]) {
     uint8_t expanded[EXPANDED_LEN];
     ed25519_create_keypair(pubkey, expanded, seed);
     WantedWipe(expanded, sizeof(expanded));
-    forgetFrames();
 }
 
 /* The public key is derived here, never taken from the caller: signing under a
  * public key that does not match the seed reveals the private key. */
-void Curve25519SeedSign(const uint8_t seed[CURVE25519_LEN], const uint8_t *msg,
-                        size_t msgLen, uint8_t sig[CURVE25519_SIG_LEN]) {
+static void seedSign(const uint8_t seed[CURVE25519_LEN], const uint8_t *msg,
+                     size_t msgLen, uint8_t sig[CURVE25519_SIG_LEN]) {
     uint8_t expanded[EXPANDED_LEN];
     uint8_t pubkey[CURVE25519_LEN];
     ed25519_create_keypair(pubkey, expanded, seed);
     ed25519_sign(sig, msg, msgLen, pubkey, expanded);
     WantedWipe(expanded, sizeof(expanded));
+}
+
+/* Called through volatile pointers so that none is inlined: a frame merged into
+ * its caller's would outlive the clearing. */
+static int (*volatile const mulCall)(const uint8_t *, const uint8_t *,
+                                     uint8_t *) = mul;
+static void (*volatile const publicCall)(const uint8_t *,
+                                         uint8_t *) = seedPublic;
+static void (*volatile const signCall)(const uint8_t *, const uint8_t *, size_t,
+                                       uint8_t *) = seedSign;
+
+int Curve25519Mul(const uint8_t scalar[CURVE25519_LEN],
+                  const uint8_t point[CURVE25519_LEN],
+                  uint8_t out[CURVE25519_LEN]) {
+    int rc = mulCall(scalar, point, out);
+    forgetFrames();
+    return rc;
+}
+
+void Curve25519SeedPublic(const uint8_t seed[CURVE25519_LEN],
+                          uint8_t pubkey[CURVE25519_LEN]) {
+    publicCall(seed, pubkey);
+    forgetFrames();
+}
+
+void Curve25519SeedSign(const uint8_t seed[CURVE25519_LEN], const uint8_t *msg,
+                        size_t msgLen, uint8_t sig[CURVE25519_SIG_LEN]) {
+    signCall(seed, msg, msgLen, sig);
     forgetFrames();
 }
