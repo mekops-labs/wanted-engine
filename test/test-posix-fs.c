@@ -12,7 +12,9 @@
 #define PlatformReadSmallFile RealReadSmallFile
 #include "../platform/posix/fs.c"
 
+#include <signal.h>
 #include <stdlib.h>
+#include <sys/wait.h>
 
 #include "unity_fixture.h"
 
@@ -137,6 +139,29 @@ TEST(posix_fs, UnreadableParent_StillWorks) {
     TEST_ASSERT_EQUAL_INT(0, unlinked);
 }
 
+/* A rename anywhere on the host while a path goes through "..". */
+TEST(posix_fs, ParentPath_WorksWhileFilesAreRenamed) {
+    enum { RUNS = 20000 };
+    int failed = 0;
+    pid_t pid = fork();
+
+    TEST_ASSERT_TRUE(pid >= 0);
+    if (pid == 0) {
+        for (;;) {
+            (void)renameat(baseFd, "out/victim", baseFd, "out/stray");
+            (void)renameat(baseFd, "out/stray", baseFd, "out/victim");
+        }
+    }
+    for (int i = 0; i < RUNS && failed == 0; i++) {
+        failed = RealFsMkdir(inFd, "sub/../d");
+        if (failed == 0)
+            failed = RealFsRmdir(inFd, "sub/../d");
+    }
+    (void)kill(pid, SIGKILL);
+    (void)waitpid(pid, NULL, 0);
+    TEST_ASSERT_EQUAL_INT(0, failed);
+}
+
 TEST(posix_fs, PathsInside_StillWork) {
     TEST_ASSERT_EQUAL_INT(0, RealFsMkdir(inFd, "sub/d/"));
     TEST_ASSERT_EQUAL_INT(0, RealFsRmdir(inFd, "sub/d/"));
@@ -160,5 +185,6 @@ TEST_GROUP_RUNNER(posix_fs) {
     RUN_TEST_CASE(posix_fs, SymlinkedParent_RefusesEscape);
 #endif
     RUN_TEST_CASE(posix_fs, UnreadableParent_StillWorks);
+    RUN_TEST_CASE(posix_fs, ParentPath_WorksWhileFilesAreRenamed);
     RUN_TEST_CASE(posix_fs, PathsInside_StillWork);
 }

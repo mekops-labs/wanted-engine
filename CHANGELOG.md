@@ -10,6 +10,8 @@ Unreleased
   `wapps` partition. It read such an image at the wrong offset.
 - On ESP-IDF, the first boot checks each stored image against its digest.
 - A registry record that cannot be read is no longer reported as missing.
+- On Linux, opening a path that contains `..` no longer fails with `EAGAIN` when
+  a file is renamed on the host at that moment.
 
 0.42.1 (2026-12-28)
 -------------------
