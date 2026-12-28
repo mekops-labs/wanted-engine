@@ -8,9 +8,12 @@ SHERIFF_MK_DIR := $(dir $(lastword $(MAKEFILE_LIST)))
 .PHONY: FORCE
 FORCE:
 
-# $(call sheriff-install,<built file>,<destination>)
-sheriff-install = cmp -s $(1) $(2) || cp $(1) $(2)
-
-# $(call sheriff-version,<destination>): the tree's registry version.
-sheriff-version = $(SHERIFF_MK_DIR)registry-version.sh $(SHERIFF_SRC) \
-	> $(1).tmp && { cmp -s $(1).tmp $(1) || mv $(1).tmp $(1); }; rm -f $(1).tmp
+# $(call sheriff-build,<wasm name>,<destination>,<version file>)
+# Sheriff starts the seeded installer by the version compiled into it, so one
+# lookup gives both that version and the version file.
+sheriff-build = set -e; \
+	version=$$($(SHERIFF_MK_DIR)registry-version.sh $(SHERIFF_SRC)); \
+	(cd $(SHERIFF_SRC) && $(ZIG) build -Dflasher-version="$$version"); \
+	built=$(SHERIFF_SRC)/zig-out/bin/$(1); \
+	cmp -s "$$built" $(2) || cp "$$built" $(2); \
+	[ "$$(cat $(3) 2>/dev/null)" = "$$version" ] || echo "$$version" > $(3)

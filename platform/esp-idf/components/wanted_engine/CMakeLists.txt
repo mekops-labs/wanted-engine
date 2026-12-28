@@ -376,6 +376,24 @@ if(EXISTS "${_supervisor_dir}/app.version")
         APPEND
         PROPERTY CMAKE_CONFIGURE_DEPENDS "${_supervisor_dir}/app.version")
 endif()
+
+# Sheriff starts the installer by its own version. A firmware whose two differ
+# runs, but cannot install the next one. A board's own supervisor is not
+# checked.
+set(_flasher_version_file "${ENGINE}/wapps/flasher/flasher.version")
+if(" ${CONFIG_WANTED_SEED_WAPPS} " MATCHES " flasher "
+   AND NOT WANTED_BOARD_SUPERVISOR_TAR
+   AND NOT _supervisor_version STREQUAL ""
+   AND EXISTS "${_flasher_version_file}")
+    file(READ "${_flasher_version_file}" _flasher_version)
+    string(STRIP "${_flasher_version}" _flasher_version)
+    if(NOT _supervisor_version STREQUAL _flasher_version)
+        message(
+            FATAL_ERROR
+                "supervisor ${_supervisor_version} cannot start the seeded "
+                "flasher ${_flasher_version}. Rebuild both: make wasm sheriff")
+    endif()
+endif()
 # Both are read at configure time while EMBED_FILES re-links the tar at build
 # time, so a rebuilt supervisor must force a reconfigure to keep the stamped
 # version and the embedded image the same build.

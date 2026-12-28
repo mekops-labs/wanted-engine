@@ -83,9 +83,7 @@ include $(DIR)../../wapps/sheriff-wasm.mk
 # the wasm, so it cannot name a version the image is not.
 $(VARIANT_DIR)/app.wasm $(VARIANT_DIR)/app.version &: FORCE
 	mkdir -p $(VARIANT_DIR)
-	cd $(SHERIFF_SRC) && $(ZIG) build
-	$(call sheriff-install,$(SHERIFF_SRC)/zig-out/bin/sheriff.wasm,$(VARIANT_DIR)/app.wasm)
-	$(call sheriff-version,$(VARIANT_DIR)/app.version)
+	$(call sheriff-build,sheriff.wasm,$(VARIANT_DIR)/app.wasm,$(VARIANT_DIR)/app.version)
 endif
 
 # wifi-connect's app.wasm is compiled from the wapps/wifi-connect/ source tree.

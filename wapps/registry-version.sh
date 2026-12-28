@@ -8,17 +8,26 @@
 # Usage: registry-version.sh <repo>
 #   0.3.3          built at a tag
 #   0.3.3-abc123   built past a tag: the tag plus the 6-character commit
+#   0.0.0-abc123   no tag in the history, such as a shallow clone
+# Fails when git cannot read the repository.
 
 set -euo pipefail
 cd "${1:?usage: registry-version.sh <repo>}"
+
+# The checkout may belong to another user, as in a CI job's container.
+git() { command git -c safe.directory="$PWD" "$@"; }
+
+# `git describe` fails the same way for a missing tag and an unreadable one,
+# so read the history and every tag first and let an error stop the script.
+git rev-list HEAD >/dev/null
+git for-each-ref --format='%(objecttype) %(*objecttype)' refs/tags >/dev/null
 
 if tag=$(git describe --tags --exact-match 2>/dev/null); then
     printf '%s\n' "${tag#v}"
     exit 0
 fi
 
-# No tag is a shallow clone or a fresh history, not a failure: the commit alone
-# identifies the source.
+# No tag is not a failure: the commit alone identifies the source.
 if tag=$(git describe --tags --abbrev=0 2>/dev/null); then
     printf '%s-%s\n' "${tag#v}" "$(git rev-parse --short=6 HEAD)"
 else

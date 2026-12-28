@@ -25,9 +25,7 @@ all: $(WASM) $(VERSION)
 include $(DIR)../sheriff-wasm.mk
 
 $(WASM) $(VERSION) &: FORCE
-	cd $(SHERIFF_SRC) && $(ZIG) build
-	$(call sheriff-install,$(SHERIFF_SRC)/zig-out/bin/flasher.wasm,$(WASM))
-	$(call sheriff-version,$(VERSION))
+	$(call sheriff-build,flasher.wasm,$(WASM),$(VERSION))
 
 clean:
 	rm -f $(WASM) $(VERSION)
