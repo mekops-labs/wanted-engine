@@ -619,7 +619,6 @@ static bool extentsFit(const blob_rec_t *b) {
 /* 1 when the blob's bytes are where its record says, 0 when they are not, and
  * a negative errno when they could not be read. */
 static int blobInPlace(const blob_rec_t *b) {
-    uint8_t digest[REGISTRY_DIGEST_LEN];
     const uint8_t *ptr = NULL;
     void *handle = NULL;
     void *sha;
@@ -633,6 +632,8 @@ static int blobInPlace(const blob_rec_t *b) {
     rc = g.cfg->flash->map(g.cfg->flashCtx, b->ext, b->nExt, b->length, &ptr,
                            &handle);
     if (rc == 0) {
+        uint8_t digest[REGISTRY_DIGEST_LEN];
+
         PlatformSha256Update(sha, ptr, b->length);
         PlatformSha256Final(sha, digest);
         g.cfg->flash->unmap(g.cfg->flashCtx, handle);
