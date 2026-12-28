@@ -262,6 +262,8 @@ static int pendingConfigure(struct vfs_driver_ctx_t *d, const char *name,
     if (p != NULL) {
         rc = WantedParseWappConfigJson(buf, nbyte, &p->cfg);
         p->configured = rc >= 0;
+        if (rc < 0) /* the parser may leave the old config, or half of this */
+            WantedWipe(&p->cfg, sizeof(p->cfg));
         if (rc < 0 && !reserved)
             pendingDrop(d, name, 0);
     }

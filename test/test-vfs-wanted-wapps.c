@@ -567,6 +567,28 @@ TEST(vfs_wanted_wapps, FreedReservationHoldsNoConfig) {
     TEST_ASSERT_EQUAL(0, leftBytes);
 }
 
+/* A refused config leaves nothing of itself or of the config before it. */
+TEST(vfs_wanted_wapps, StartAfterARefusedConfigHasNoGrants) {
+    static char big[WANTED_CTRL_JSON_MAX + 1];
+    memset(big, ' ', sizeof(big) - 1);
+    CreateWapp("w0");
+    TEST_ASSERT_GREATER_THAN(
+        0, writeConfig("w0/config", "{\"privileged\":true,\"args\":[\"x\"]}"));
+    TEST_ASSERT_EQUAL_INT(-EMSGSIZE, writeConfig("w0/config", big));
+    TEST_ASSERT_EQUAL_INT(9, startDuring("w0", NULL));
+    bool oldGrant = launched->cfg.privileged || launched->cfg.argsCnt > 0;
+    WantedFree(launched);
+
+    CreateWapp("w1");
+    TEST_ASSERT_LESS_THAN(
+        0, writeConfig("w1/config", "{\"privileged\":true,\"burstMs\":-5}"));
+    TEST_ASSERT_EQUAL_INT(9, startDuring("w1", NULL));
+    bool refusedGrant = launched->cfg.privileged;
+    WantedFree(launched);
+    TEST_ASSERT_FALSE(oldGrant);
+    TEST_ASSERT_FALSE(refusedGrant);
+}
+
 TEST(vfs_wanted_wapps, RootCtlCreateIsIdempotent) {
     int fd = ctl->Open(ctl->ctx, "", VFS_O_WRONLY);
     /* Re-creating the same name reuses its slot rather than exhausting the
@@ -795,6 +817,7 @@ TEST_GROUP_RUNNER(vfs_wanted_wapps) {
     RUN_TEST_CASE(vfs_wanted_wapps, DeleteDuringALaunchFreesTheReservationOnce);
     RUN_TEST_CASE(vfs_wanted_wapps, ReservationMadeDuringALaunchStays);
     RUN_TEST_CASE(vfs_wanted_wapps, FreedReservationHoldsNoConfig);
+    RUN_TEST_CASE(vfs_wanted_wapps, StartAfterARefusedConfigHasNoGrants);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlCreateIsIdempotent);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDelete_RemovesReservation);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDelete_ReleasesTerminalSlot);

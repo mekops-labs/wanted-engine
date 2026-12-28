@@ -19,6 +19,8 @@ Unreleased
   read `28` (`ENOSPC`).
 - A reservation made while a wapp of the same name starts is kept. The end of
   the launch dropped it.
+- A refused config write leaves no config behind. `start <image>` ran the wapp
+  with the grants of the config before it, or with part of the refused one.
 
 0.42.0 (2026-12-28)
 -------------------
