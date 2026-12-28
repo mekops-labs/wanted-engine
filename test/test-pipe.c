@@ -1600,7 +1600,46 @@ TEST(pipe_eof, AReaderThatLosesUnreadBytesGetsAnError) {
     TEST_ASSERT_EQUAL_INT(1, lost);
 }
 
+TEST(pipe_eof, AReaderThatGotEveryByteSeesTheEndHoweverLate) {
+    int held[CONFIG_WANTED_PIPE_MAX_PIPES];
+    for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
+        wappOut("job.out", PIPE_EOF_ANY);
+        held[i] = peerOpen("/dev/pipe/job.out", VFS_O_RDONLY);
+        TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "old", 3));
+        wappDeleted(0);
+    }
+    peerGets(held[0], "old");
+    /* Its place is taken and used again many times. */
+    for (int i = 0; i < 40; i++) {
+        wappOut("job.out", PIPE_EOF_ANY);
+        wappDeleted(0);
+    }
+    TEST_ASSERT_EQUAL_INT(0, VfsRead(peer, held[0], (char[4]){0}, 4));
+    for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++)
+        VfsClose(peer, held[i]);
+}
+
+TEST(pipe_eof, ManyFailedWappsDoNotKeepTheOutputOfTheNextOne) {
+    for (int i = 0; i < CONFIG_WANTED_MAX_WAPPS; i++) {
+        char name[WAPP_MAX_NAME_LEN];
+        snprintf(name, sizeof(name), "failed%d", i);
+        slotOn(wapp, name, "<stdout>", "feed", PIPE_EOF_OK);
+        TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "x", 1));
+        wappEnds(3);
+        PipeWappDeleted(estore, name);
+        wapp = VfsInit();
+    }
+    wappOut("feed", PIPE_EOF_ANY);
+    while (peerRead("/dev/pipe/feed") > 0)
+        ;
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "old", 3));
+    wappDeleted(0);
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, peerRead("/dev/pipe/feed"));
+}
+
 TEST_GROUP_RUNNER(pipe_eof) {
+    RUN_TEST_CASE(pipe_eof, AReaderThatGotEveryByteSeesTheEndHoweverLate);
+    RUN_TEST_CASE(pipe_eof, ManyFailedWappsDoNotKeepTheOutputOfTheNextOne);
     RUN_TEST_CASE(pipe_eof, ACleanRunTakesTheOutputOfItsFailedRunsWithIt);
     RUN_TEST_CASE(pipe_eof, AReaderThatLosesUnreadBytesGetsAnError);
     RUN_TEST_CASE(pipe_eof, ADeletedRunGoesWithTheConsumerThatHeldItsPipe);

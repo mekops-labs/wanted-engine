@@ -32,9 +32,10 @@ typedef struct {
     bool wrote;                   /* it wrote some of the buffered bytes */
 } pipe_feeder_t;
 
+typedef struct pipe_handle_t pipe_handle_t;
+
 typedef struct named_pipe_t {
-    uint32_t gen; /* counts the uses of this store entry */
-    uint32_t cut; /* bit n: the use n+1 before this one lost unread bytes */
+    pipe_handle_t *handles; /* the descriptors open on it */
     char name[PIPE_NAME_MAX + 1];
     uint8_t buf[CONFIG_WANTED_PIPE_BUF_SIZE];
     size_t rpos;
@@ -86,12 +87,14 @@ typedef struct pipe_scope_t {
     pipe_grant_t rt[CONFIG_WANTED_PIPE_RUNTIME_GRANTS];
 } pipe_scope_t;
 
-typedef struct pipe_handle_t {
-    named_pipe_t *pipe; /* NULL for root directory handle */
-    uint32_t gen;       /* the pipe's, at the open */
+struct pipe_handle_t {
+    named_pipe_t *pipe;  /* NULL for root directory handle */
+    pipe_handle_t *next; /* in the pipe's handles */
     int flags;
     bool is_root;
-} pipe_handle_t;
+    bool stale; /* another pipe took the store entry */
+    bool cut;   /* and unread bytes were lost with it */
+};
 
 /* ── Shared store lifecycle ──────────────────────────────────────────────────
  */
@@ -329,27 +332,24 @@ static named_pipe_t *allocPipe(pipe_store_t *store, const char *name) {
     }
     if (p == NULL)
         return NULL;
-    uint32_t gen = p->gen + 1;
-    uint32_t cut = (p->cut << 1) | (p->active && p->data_len > 0 ? 1U : 0U);
+    for (pipe_handle_t *h = p->handles; h != NULL; h = h->next) {
+        h->stale = true;
+        h->cut = p->data_len > 0;
+    }
     memset(p, 0, sizeof(*p));
-    p->gen = gen;
-    p->cut = cut;
     strncpy(p->name, name, PIPE_NAME_MAX);
     p->name[PIPE_NAME_MAX] = '\0';
     p->active = true;
     return p;
 }
 
-/* Whether `h` lost its pipe: another one took the store entry. */
-static bool handleStale(const pipe_handle_t *h) {
-    return h->gen != h->pipe->gen;
-}
-
-/* What a reader of a lost pipe gets: end of stream, or -EIO when it had unread
- * bytes, also when that is too long ago to tell. */
-static int staleRead(const pipe_handle_t *h) {
-    uint32_t age = h->pipe->gen - h->gen;
-    return age > 32 || ((h->pipe->cut >> (age - 1)) & 1U) != 0 ? -EIO : 0;
+static void handleUnlink(named_pipe_t *p, const pipe_handle_t *h) {
+    for (pipe_handle_t **at = &p->handles; *at != NULL; at = &(*at)->next) {
+        if (*at != h)
+            continue;
+        *at = h->next;
+        return;
+    }
 }
 
 /* The entry of `wapp` among the feeders, or a free one for "". */
@@ -359,6 +359,21 @@ static pipe_feeder_t *feederFind(named_pipe_t *p, const char *wapp) {
             return &p->feeders[i];
     }
     return NULL;
+}
+
+/* An entry for a wapp that attaches. When none is free, one that left without
+ * ending the stream gives up its own; its bytes then count as foreign. */
+static pipe_feeder_t *feederNew(named_pipe_t *p) {
+    pipe_feeder_t *f = feederFind(p, "");
+    for (size_t i = 0; f == NULL && i < CONFIG_WANTED_MAX_WAPPS; i++) {
+        pipe_feeder_t *at = &p->feeders[i];
+        if (at->slots > 0 || at->ends)
+            continue;
+        p->foreign = p->foreign || at->wrote;
+        memset(at, 0, sizeof(*at));
+        f = at;
+    }
+    return f;
 }
 
 static bool feedersLeft(const named_pipe_t *p) {
@@ -581,12 +596,15 @@ void *PipeDriver_Open(vfs_ctx_t c, const vfs_driver_t *drv,
         p->goneReader[0] = '\0';
     }
     pipeNotify(p);
-    h->gen = p->gen;
-    PlatformMutexUnlock(store->lock);
-
     h->pipe = p;
     h->flags = flags;
     h->is_root = false;
+    h->stale = false;
+    h->cut = false;
+    h->next = p->handles;
+    p->handles = h;
+    PlatformMutexUnlock(store->lock);
+
     if (out_err)
         *out_err = 0;
     return h;
@@ -602,7 +620,8 @@ int PipeDriver_Close(vfs_ctx_t c, const vfs_driver_t *drv, void *handle) {
         pipe_store_t *store = (pipe_store_t *)drv->ctx;
         named_pipe_t *p = h->pipe;
         PlatformMutexLock(store->lock);
-        if (!handleStale(h)) {
+        if (!h->stale) {
+            handleUnlink(p, h);
             if ((h->flags & 3) == VFS_O_WRONLY)
                 p->writers--;
             else
@@ -630,8 +649,8 @@ int PipeDriver_Read(int wakeFd, plat_ready_t *ready, const vfs_driver_t *drv,
 
     for (;;) {
         PlatformMutexLock(store->lock);
-        if (handleStale(h)) {
-            int n = staleRead(h);
+        if (h->stale) {
+            int n = h->cut ? -EIO : 0;
             PlatformMutexUnlock(store->lock);
             return n;
         }
@@ -672,8 +691,8 @@ int PipeDriver_Write(int wakeFd, plat_ready_t *ready, const vfs_driver_t *drv,
 
     for (;;) {
         PlatformMutexLock(store->lock);
-        int n = handleStale(h) || p->reader_gone ? -EPIPE
-                                                 : ringWrite(p, "", buf, nbyte);
+        int n =
+            h->stale || p->reader_gone ? -EPIPE : ringWrite(p, "", buf, nbyte);
         if (n != -EAGAIN || nonblock) {
             PlatformMutexUnlock(store->lock);
             return n;
@@ -702,7 +721,7 @@ static int pipePoll(vfs_ctx_t c, const vfs_driver_t *drv, void *handle,
     PlatformMutexLock(store->lock);
     bool writer = (h->flags & 3) == VFS_O_WRONLY;
     int r = VFS_POLL_HUP | (writer ? VFS_POLL_OUT : VFS_POLL_IN);
-    if (!handleStale(h))
+    if (!h->stale)
         r = ringPoll(h->pipe, writer, avail);
     PlatformMutexUnlock(store->lock);
     return r;
@@ -903,7 +922,7 @@ static void _bWatch(vfs_driver_ctx_t dctx, int fd, plat_ready_t *ready,
     if (h == NULL || h->pipe == NULL || ready == NULL)
         return;
     PlatformMutexLock(s->store->lock);
-    if (arm && !handleStale(h))
+    if (arm && !h->stale)
         waitAdd(h->pipe, ready);
     else if (!arm)
         waitDel(h->pipe, ready);
@@ -1170,7 +1189,7 @@ void PipeConsoleOwner(vfs_driver_t *drv, const char *wapp) {
     named_pipe_t *p = findPipe(c->store, c->name);
     pipe_feeder_t *f = p != NULL ? feederFind(p, c->owner) : NULL;
     if (p != NULL && f == NULL)
-        f = feederFind(p, "");
+        f = feederNew(p);
     /* Without an entry its bytes count as foreign, so they stay. */
     if (f != NULL) {
         memcpy(f->wapp, c->owner, sizeof(f->wapp));
