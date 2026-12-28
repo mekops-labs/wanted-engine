@@ -82,4 +82,33 @@ make -s -C "$T" all SHERIFF_SRC="$T/badtag" OUT="$T/badout" >/dev/null 2>&1
 check "build stops on a failed lookup" "$([ $? -ne 0 ] && echo stopped)" stopped
 check "no output on a failed lookup" "$(ls "$T/badout")" ""
 
+# A stand-in for podman that fails to build the wapps: `make build` must not go
+# on to package the wasm of an earlier build.
+cat >"$T/runner" <<RUN
+#!/bin/bash
+echo "\$*" >>"$T/runner.log"
+[[ "\$*" != *"make -C wapps"* ]]
+RUN
+chmod +x "$T/runner"
+
+board_build() { # board_build <what> <config line>...
+    local what=$1
+    shift
+    mkdir -p "$T/build"
+    printf '%s\n' "$@" >"$T/build/.config"
+    : >"$T/runner.log"
+    make -s -C "$ROOT" build RUNNER_CMD="$T/runner" BUILD_DIR="$T/build" \
+        DEFCONFIG= SDK= BOARD_DIR= >/dev/null 2>&1
+    check "$what build stops without its wapps" \
+        "$([ $? -ne 0 ] && echo stopped)" stopped
+    check "$what build ends at the wapps" \
+        "$(tail -n 1 "$T/runner.log" | grep -o 'make -C wapps')" \
+        "make -C wapps"
+}
+
+board_build "ESP32" 'CONFIG_WANTED_TARGET="esp-idf"' \
+    CONFIG_WANTED_SUPERVISOR_SHERIFF=y
+board_build "RP2350" 'CONFIG_WANTED_TARGET="nuttx"' \
+    'CONFIG_WANTED_TARGET_NUTTX_BOARD="feather:sheriff"'
+
 [ "$fails" -eq 0 ]
