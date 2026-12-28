@@ -117,6 +117,9 @@ void DummyWappStateReset(void);
  * into a known status without a real WASM runtime. */
 int DummyWappStateSeed(const wapp_state_t *states, size_t count);
 
+/* Called inside PlatformWappStart, before the wapp has a slot. */
+void DummyWappStartHook(void (*hook)(wapp_t *wapp));
+
 /* ── Network mock control (dummy-net.c) ─────────────────────────────────── */
 
 /* Reset socket pool, buffers, and controllable results. Call in TEST_SETUP. */
@@ -160,3 +163,6 @@ void DummyCryptoReset(void);
 /* Watch the engine allocator; the free hook runs before the memory goes. */
 void DummyExtramHooks(void (*mallocHook)(void *ptr, size_t size),
                       void (*freeHook)(void *ptr));
+
+/* PlatformExtramMalloc fails for `min` to `max` bytes; 0, 0 lifts it. */
+void DummyExtramRefuse(size_t min, size_t max);

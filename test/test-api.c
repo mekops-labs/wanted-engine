@@ -11,6 +11,7 @@
 
 #include <wanted-api.h>
 
+#include "dummy-fs.h"
 #include "external_symbols.h"
 
 /***************************************/
@@ -236,6 +237,19 @@ TEST(wanted_api, everyLaunchFailureLeavesAnErrno) {
     TEST_ASSERT_EQUAL_INT32(EINVAL, r.ctx.launch_error);
 }
 
+/* A console pipe the engine has no memory for is not a full store. */
+TEST(wanted_api, consolePipeWithoutMemoryRecordsEnomem) {
+    static run_t r;
+
+    startRun(&r, "nomem", trapWasm, sizeof(trapWasm));
+    strcpy(r.wapp.cfg.console[1].name, "pipe");
+    DummyExtramRefuse(CONFIG_WANTED_PIPE_BUF_SIZE, CONFIG_WANTED_PIPE_BUF_SIZE);
+    int rc = WantedWappRun(&r.ctx);
+    DummyExtramRefuse(0, 0);
+    TEST_ASSERT_TRUE(rc < 0);
+    TEST_ASSERT_EQUAL_INT32(ENOMEM, r.ctx.launch_error);
+}
+
 /* Reusing a previously stopped context clears stopRequested before the run. */
 TEST(wanted_api, trapAfterStopStillFails) {
     static run_t r;
@@ -284,5 +298,6 @@ TEST_GROUP_RUNNER(wanted_api) {
     RUN_TEST_CASE(wanted_api, trapAfterStopStillFails);
     RUN_TEST_CASE(wanted_api, aFailedLaunchRecordsItsErrno);
     RUN_TEST_CASE(wanted_api, everyLaunchFailureLeavesAnErrno);
+    RUN_TEST_CASE(wanted_api, consolePipeWithoutMemoryRecordsEnomem);
     RUN_TEST_CASE(wanted_api, cpuTimeFollowsTheRun);
 }

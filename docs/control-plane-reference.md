@@ -149,7 +149,7 @@ slow teardown.
 |------|--------|----------------|
 | `state` | r | Lifecycle token: `created`, `not_started`, `starting`, `running`, `exited`, `failure`. A bare `create` reservation (no config yet) reads `created`; once its `config` is written it reads `not_started`. Kept on the control plane because it spans the pre-launch lifecycle the read-only `/proc` view cannot see. |
 | `ctl` | w | `start [<image>]` launches the instance (optional explicit image overrides `config.image`); `stop` terminates it. The instance name comes from the path. |
-| `config` | w | JSON launch config (see below). Buffered and consumed by the next `start` for this name, then cleared. |
+| `config` | w | JSON launch config (see below). Buffered and consumed by the next `start` for this name, then cleared. A refused write leaves no config, and `state` reads `created`. |
 | `pipes` | r/w | The pipe names a running wapp reaches beyond its launch config. `grant <clauses>` adds and `revoke <clauses>` removes `read=<name>` and `write=<name>` clauses (the form of a `pipe` grant's `options`), applied whole or not at all. A read lists the runtime clauses, one per line. See [Runtime pipe grants](#runtime-pipe-grants). |
 
 ### Runtime pipe grants

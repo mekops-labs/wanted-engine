@@ -25,6 +25,8 @@
 #include <wasi/wasi-internal.h>
 #include <wasi/wasi_types.h>
 
+#include "dummy-fs.h"
+
 /* Each test group that needs a VFS with a pipe driver gets its own fixture.
  * The pipe storage now lives in a shared pipe_store_t the fixture owns; the
  * driver only references it, so the store is freed separately in teardown. */
@@ -95,6 +97,94 @@ TEST(pipe_open_close, OpenRdwrRejected) {
     TEST_ASSERT_EQUAL_INT(-EINVAL, fd);
 }
 
+/* ── Memory held ─────────────────────────────────────────────────────────── */
+
+#define HELD_MAX 64
+static struct {
+    void *ptr;
+    size_t size;
+} held[HELD_MAX];
+
+static void heldMalloc(void *ptr, size_t size) {
+    for (size_t i = 0; ptr != NULL && i < HELD_MAX; i++) {
+        if (held[i].ptr != NULL)
+            continue;
+        held[i].ptr = ptr;
+        held[i].size = size;
+        return;
+    }
+}
+
+static void heldFree(void *ptr) {
+    for (size_t i = 0; ptr != NULL && i < HELD_MAX; i++) {
+        if (held[i].ptr == ptr)
+            held[i].ptr = NULL;
+    }
+}
+
+static size_t heldBytes(void) {
+    size_t sum = 0;
+    for (size_t i = 0; i < HELD_MAX; i++)
+        sum += held[i].ptr != NULL ? held[i].size : 0;
+    return sum;
+}
+
+static void heldStart(void) {
+    memset(held, 0, sizeof(held));
+    DummyExtramHooks(heldMalloc, heldFree);
+}
+
+TEST(pipe_open_close, OnlyAPipeInUseHoldsABuffer) {
+    heldStart();
+    pipe_store_t *st = PipeStoreNew();
+    size_t empty = heldBytes();
+    PipeStoreFree(st);
+    size_t freed = heldBytes();
+
+    int fd = VfsOpen(vfs, "/dev/pipe/held", VFS_O_WRONLY);
+    size_t open = heldBytes();
+    VfsClose(vfs, fd);
+    size_t closed = heldBytes();
+    DummyExtramHooks(NULL, NULL);
+
+    TEST_ASSERT_TRUE(fd >= 0);
+    TEST_ASSERT_LESS_THAN(
+        CONFIG_WANTED_PIPE_MAX_PIPES * CONFIG_WANTED_PIPE_BUF_SIZE, empty);
+    TEST_ASSERT_EQUAL(0, freed);
+    TEST_ASSERT_GREATER_OR_EQUAL(CONFIG_WANTED_PIPE_BUF_SIZE, open);
+    TEST_ASSERT_LESS_THAN(2 * CONFIG_WANTED_PIPE_BUF_SIZE, open);
+    TEST_ASSERT_EQUAL(0, closed);
+}
+
+TEST(pipe_open_close, OpenWithoutMemoryReturnsEnomem) {
+    DummyExtramRefuse(CONFIG_WANTED_PIPE_BUF_SIZE, SIZE_MAX);
+    int fd = VfsOpen(vfs, "/dev/pipe/none", VFS_O_WRONLY);
+    DummyExtramRefuse(0, 0);
+    TEST_ASSERT_EQUAL_INT(-ENOMEM, fd);
+    fd = VfsOpen(vfs, "/dev/pipe/none", VFS_O_WRONLY);
+    TEST_ASSERT_TRUE(fd >= 0);
+    VfsClose(vfs, fd);
+}
+
+/* Bytes nobody has read keep the buffer after the writer left. */
+TEST(pipe_open_close, UnreadBytesKeepTheBufferUntilRead) {
+    char got[4] = {0};
+    heldStart();
+    int fd = VfsOpen(vfs, "/dev/pipe/kept", VFS_O_WRONLY);
+    VfsWrite(vfs, fd, "abc", 3);
+    VfsClose(vfs, fd);
+    size_t unread = heldBytes();
+    fd = VfsOpen(vfs, "/dev/pipe/kept", VFS_O_RDONLY);
+    int n = VfsRead(vfs, fd, got, 3);
+    VfsClose(vfs, fd);
+    size_t read = heldBytes();
+    DummyExtramHooks(NULL, NULL);
+    TEST_ASSERT_EQUAL(CONFIG_WANTED_PIPE_BUF_SIZE, unread);
+    TEST_ASSERT_EQUAL(3, n);
+    TEST_ASSERT_EQUAL_STRING("abc", got);
+    TEST_ASSERT_EQUAL(0, read);
+}
+
 TEST(pipe_open_close, SamePipeOpenedAsBothEnds) {
     int reader = VfsOpen(vfs, "/dev/pipe/dual", VFS_O_RDONLY);
     int writer = VfsOpen(vfs, "/dev/pipe/dual", VFS_O_WRONLY);
@@ -111,6 +201,9 @@ TEST_GROUP_RUNNER(pipe_open_close) {
     RUN_TEST_CASE(pipe_open_close, OpenNamedPipeWriteOnly);
     RUN_TEST_CASE(pipe_open_close, OpenRdwrRejected);
     RUN_TEST_CASE(pipe_open_close, SamePipeOpenedAsBothEnds);
+    RUN_TEST_CASE(pipe_open_close, OnlyAPipeInUseHoldsABuffer);
+    RUN_TEST_CASE(pipe_open_close, OpenWithoutMemoryReturnsEnomem);
+    RUN_TEST_CASE(pipe_open_close, UnreadBytesKeepTheBufferUntilRead);
 }
 
 /***************************************/
@@ -433,27 +526,27 @@ TEST_TEAR_DOWN(pipe_console) {
 static void consoleOut(const char *name) {
     VfsRegister(cvfs, "<stdout>",
                 VfsPipeConsoleCreate(cstore, name, false, VFS_O_WRONLY,
-                                     PIPE_EOF_NONE, NULL));
+                                     PIPE_EOF_NONE, NULL, NULL));
 }
 
 static void consoleOutNonblock(const char *name) {
     VfsRegister(cvfs, "<stdout>",
                 VfsPipeConsoleCreate(cstore, name, false,
                                      VFS_O_WRONLY | VFS_O_NONBLOCK,
-                                     PIPE_EOF_NONE, NULL));
+                                     PIPE_EOF_NONE, NULL, NULL));
 }
 
 static void consoleInNonblock(const char *name) {
     VfsRegister(cvfs, "<stdin>",
                 VfsPipeConsoleCreate(cstore, name, true,
                                      VFS_O_RDONLY | VFS_O_NONBLOCK,
-                                     PIPE_EOF_NONE, NULL));
+                                     PIPE_EOF_NONE, NULL, NULL));
 }
 
 static void consoleIn(const char *name) {
     VfsRegister(cvfs, "<stdin>",
                 VfsPipeConsoleCreate(cstore, name, true, VFS_O_RDONLY,
-                                     PIPE_EOF_NONE, NULL));
+                                     PIPE_EOF_NONE, NULL, NULL));
 }
 
 /* A console writer delivers or refuses; it never discards buffered bytes to
@@ -528,11 +621,11 @@ TEST(pipe_console, AConsoleOnAFullStoreIsNotCreated) {
     for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
         snprintf(name, sizeof(name), "f%d", i);
         held[i] = VfsPipeConsoleCreate(cstore, name, true, VFS_O_RDONLY,
-                                       PIPE_EOF_NONE, NULL);
+                                       PIPE_EOF_NONE, NULL, NULL);
         TEST_ASSERT_NOT_NULL(held[i]);
     }
     TEST_ASSERT_NULL(VfsPipeConsoleCreate(cstore, "extra", true, VFS_O_RDONLY,
-                                          PIPE_EOF_NONE, NULL));
+                                          PIPE_EOF_NONE, NULL, NULL));
     for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++)
         held[i]->Destroy(held[i]);
 }
@@ -607,7 +700,7 @@ TEST(pipe_wake, WriteToAFullRingEndsOnTheWake) {
 TEST(pipe_wake, ConsoleReadEndsOnTheWake) {
     VfsRegister(wvfs, "<stdin>",
                 withWake(VfsPipeConsoleCreate(wstore, "in", true, VFS_O_RDONLY,
-                                              PIPE_EOF_NONE, NULL)));
+                                              PIPE_EOF_NONE, NULL, NULL)));
 
     PlatformWakeRaise(wake);
     char buf[8];
@@ -672,10 +765,10 @@ TEST(pipe_names, ABadCharacterIsRefusedAtOpen) {
 }
 
 TEST(pipe_names, ConsoleRefusesABadName) {
+    TEST_ASSERT_NULL(VfsPipeConsoleCreate(store, "a b", false, 0, PIPE_EOF_NONE,
+                                          NULL, NULL));
     TEST_ASSERT_NULL(
-        VfsPipeConsoleCreate(store, "a b", false, 0, PIPE_EOF_NONE, NULL));
-    TEST_ASSERT_NULL(
-        VfsPipeConsoleCreate(store, "", false, 0, PIPE_EOF_NONE, NULL));
+        VfsPipeConsoleCreate(store, "", false, 0, PIPE_EOF_NONE, NULL, NULL));
 }
 
 TEST(pipe_names, ConsoleOptionsParseNameAndEof) {
@@ -983,8 +1076,9 @@ TEST_TEAR_DOWN(pipe_eof) {
 static void slotOn(vfs_ctx_t v, const char *owner, const char *path,
                    const char *name, pipe_eof_t eof) {
     bool in = strcmp(path, "<stdin>") == 0;
-    vfs_driver_t *drv = VfsPipeConsoleCreate(
-        estore, name, in, in ? VFS_O_RDONLY : VFS_O_WRONLY, eof, &exitCode);
+    vfs_driver_t *drv =
+        VfsPipeConsoleCreate(estore, name, in, in ? VFS_O_RDONLY : VFS_O_WRONLY,
+                             eof, &exitCode, NULL);
     TEST_ASSERT_NOT_NULL(drv);
     PipeConsoleOwner(drv, owner);
     VfsRegister(v, path, drv);
@@ -1115,7 +1209,7 @@ TEST(pipe_eof, AnOutputWriterIsToldWhenItsInPeerEnded) {
     vfs_ctx_t sink = VfsInit();
     VfsRegister(sink, "<stdin>",
                 VfsPipeConsoleCreate(estore, "x", true, VFS_O_RDONLY,
-                                     PIPE_EOF_ANY, NULL));
+                                     PIPE_EOF_ANY, NULL, NULL));
     TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "a", 1));
     VfsDestroy(&sink);
     TEST_ASSERT_EQUAL_INT(-EPIPE, VfsWrite(wapp, VFS_STDOUT, "b", 1));
@@ -1213,7 +1307,7 @@ TEST(pipe_eof, TwoSlotsOnOnePipeShareOneStreamThatEndsWithTheWapp) {
     wappOut("both", PIPE_EOF_ANY);
     VfsRegister(wapp, "<stderr>",
                 VfsPipeConsoleCreate(estore, "both", false, VFS_O_WRONLY,
-                                     PIPE_EOF_ANY, &exitCode));
+                                     PIPE_EOF_ANY, &exitCode, NULL));
     TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "a", 1));
     TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDERR, "b", 1));
     TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "c", 1));
@@ -2136,11 +2230,11 @@ TEST(pipe_ready, TheEndOfAConsoleStreamWakesItsReader) {
     VfsRegister(
         rvfs, "<stdin>",
         withReady(VfsPipeConsoleCreate(rstore, "stream", true, VFS_O_RDONLY,
-                                       PIPE_EOF_NONE, NULL),
+                                       PIPE_EOF_NONE, NULL, NULL),
                   rvfs));
     VfsRegister(pvfs, "<stdout>",
                 VfsPipeConsoleCreate(rstore, "stream", false, VFS_O_WRONLY,
-                                     PIPE_EOF_ANY, NULL));
+                                     PIPE_EOF_ANY, NULL, NULL));
     b.fd = VFS_STDIN;
 
     startBlocked(&b, blockedRead);
@@ -2202,11 +2296,11 @@ TEST(pipe_ready, PollOneoffWatchesAPipeOpenedThroughAConsole) {
     VfsRegister(
         rvfs, "<stdin>",
         withReady(VfsPipeConsoleCreate(rstore, "cpoll", true, VFS_O_RDONLY,
-                                       PIPE_EOF_NONE, NULL),
+                                       PIPE_EOF_NONE, NULL, NULL),
                   rvfs));
     VfsRegister(pvfs, "<stdout>",
                 VfsPipeConsoleCreate(rstore, "cpoll", false, VFS_O_WRONLY,
-                                     PIPE_EOF_NONE, NULL));
+                                     PIPE_EOF_NONE, NULL, NULL));
     b.fd = VFS_STDIN;
 
     startBlocked(&b, blockedPoll);

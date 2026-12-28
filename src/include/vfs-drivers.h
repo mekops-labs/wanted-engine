@@ -138,3 +138,5 @@ vfs_driver_t *VfsWifiInit(const wapp_t *wapp, const char *options);
 vfs_driver_t *VfsOtaInit(const wapp_t *wapp, const char *options);
 #endif
 vfs_driver_t *VfsWantedInit(const wapp_t *wapp, const char *options);
+/* Make the lock of the launch-config reservations. 0 or -ENOMEM. */
+int WantedWappsInit(void);

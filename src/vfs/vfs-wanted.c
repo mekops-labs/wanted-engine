@@ -13,6 +13,9 @@ vfs_driver_t *VfsWantedInit(const wapp_t *wapp, const char *opt) {
     int ret = 0;
     vfs_driver_t *drv;
 
+    if (WantedWappsInit() < 0)
+        return NULL;
+
     drv = VfsVirtualInit(wapp, opt);
     if (NULL == drv) {
         DEBUG_TRACE("can't load virtual driver (%d)", ret);

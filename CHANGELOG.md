@@ -1,6 +1,27 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Changed
+
+- A launch config is held from `create` to the launch, one per reservation.
+  The engine kept `CONFIG_WANTED_MAX_WAPPS` of them, about 17 KB each.
+- A named pipe takes its buffer when it is created and gives it back when it
+  goes. The engine kept a buffer for each of `CONFIG_WANTED_PIPE_MAX_PIPES`.
+- `create`, a config write and the open of a new pipe return `ENOMEM` when
+  memory is out.
+
+### Fixed
+
+- `launch_error` reads `12` (`ENOMEM`) when a `pipe` console gets no memory. It
+  read `28` (`ENOSPC`).
+- A reservation made while a wapp of the same name starts is kept. The end of
+  the launch dropped it.
+- A refused config write leaves no config behind. `start <image>` ran the wapp
+  with the grants of the config before it, or with part of the refused one.
+
 0.42.0 (2026-12-28)
 -------------------
 

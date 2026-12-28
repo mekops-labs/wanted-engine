@@ -181,16 +181,16 @@ config WANTED_PIPE_BUF_SIZE
 	default 4096
 	range 256 65536
 	help
-	  Ring buffer for one /dev/pipe channel.
+	  Ring buffer for one /dev/pipe channel, allocated while the pipe
+	  exists.
 
 config WANTED_PIPE_MAX_PIPES
 	int "Concurrent named pipes"
 	default 8
 	range 1 64
 	help
-	  One engine-wide table of count * buf bytes, allocated whether or
-	  not any wapp opens /dev/pipe (32 KiB at the defaults). Also sizes
-	  a stack array in the driver's readdir.
+	  Pipes that may exist at once, each with its own ring buffer. Also
+	  sizes a stack array in the driver's readdir.
 
 config WANTED_PIPE_GRANTS
 	int "Pipe names per pipe grant"
