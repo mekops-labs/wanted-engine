@@ -17,8 +17,12 @@ void DummyExtramHooks(void (*mallocHook)(void *ptr, size_t size),
     onFree = freeHook;
 }
 
+static size_t limit;
+
+void DummyExtramLimit(size_t max) { limit = max; }
+
 void *PlatformExtramMalloc(size_t size) {
-    void *ptr = malloc(size);
+    void *ptr = limit > 0 && size > limit ? NULL : malloc(size);
     if (onMalloc != NULL)
         onMalloc(ptr, size);
     return ptr;

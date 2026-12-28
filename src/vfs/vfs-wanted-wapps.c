@@ -59,7 +59,6 @@ typedef struct {
  * "start". Bounded by CONFIG_WANTED_MAX_WAPPS. `configured` separates a bare
  * `create` reservation from one whose config has been written. */
 typedef struct {
-    bool valid;
     bool configured;
     char name[WAPP_MAX_NAME_LEN];
     wapp_config_t cfg;
@@ -67,10 +66,8 @@ typedef struct {
 
 static struct vfs_driver_ctx_t {
     wapps_fd_t fds[WAPPS_MAX_OPEN];
-    /* CONFIG_WANTED_MAX_WAPPS launch-config slots, heap-allocated on first
-     * `create`. wapp_config_t is large, so this stays off static .bss to spare
-     * internal RAM; the engine heap may extend into PSRAM. */
-    wapps_pending_t *pending;
+    /* Reserved launch configs, each held from `create` to the launch. */
+    wapps_pending_t *pending[CONFIG_WANTED_MAX_WAPPS];
 } ctx;
 
 static int _Destroy(struct vfs_driver_t *d);
@@ -162,34 +159,44 @@ static int alloc_fd(void) {
 
 static wapps_pending_t *pending_find(struct vfs_driver_ctx_t *d,
                                      const char *name) {
-    if (d->pending == NULL)
-        return NULL;
     for (int i = 0; i < CONFIG_WANTED_MAX_WAPPS; i++) {
-        if (d->pending[i].valid &&
-            strncmp(d->pending[i].name, name, WAPP_MAX_NAME_LEN) == 0)
-            return &d->pending[i];
+        if (d->pending[i] != NULL &&
+            strncmp(d->pending[i]->name, name, WAPP_MAX_NAME_LEN) == 0)
+            return d->pending[i];
     }
     return NULL;
 }
 
+/* The reservation of `name`, made when absent. NULL with `*err` set when every
+ * slot is taken or memory is out. */
 static wapps_pending_t *pending_slot(struct vfs_driver_ctx_t *d,
-                                     const char *name) {
+                                     const char *name, int *err) {
     wapps_pending_t *p = pending_find(d, name);
     if (p != NULL)
         return p;
-    if (d->pending == NULL) {
-        d->pending =
-            WantedMalloc(CONFIG_WANTED_MAX_WAPPS * sizeof(wapps_pending_t));
-        if (d->pending == NULL)
-            return NULL;
-        memset(d->pending, 0,
-               CONFIG_WANTED_MAX_WAPPS * sizeof(wapps_pending_t));
-    }
     for (int i = 0; i < CONFIG_WANTED_MAX_WAPPS; i++) {
-        if (!d->pending[i].valid)
-            return &d->pending[i];
+        if (d->pending[i] != NULL)
+            continue;
+        p = WantedMalloc(sizeof(*p));
+        if (p == NULL) {
+            *err = -ENOMEM;
+            return NULL;
+        }
+        memset(p, 0, sizeof(*p));
+        strncpy(p->name, name, WAPP_MAX_NAME_LEN - 1);
+        d->pending[i] = p;
+        return p;
     }
+    *err = -ENOSPC;
     return NULL;
+}
+
+static void pendingFree(struct vfs_driver_ctx_t *d, wapps_pending_t *p) {
+    for (int i = 0; p != NULL && i < CONFIG_WANTED_MAX_WAPPS; i++) {
+        if (d->pending[i] == p)
+            d->pending[i] = NULL;
+    }
+    WantedFree(p);
 }
 
 /* ── Lifecycle helpers ──────────────────────────────────────────────────── */
@@ -279,8 +286,7 @@ static int startWapp(struct vfs_driver_ctx_t *d, const char *name,
     /* Ownership of `wapp` and its mapped image transfers to the platform
      * thread slot, which releases it when reused. Freeing here would be a
      * use-after-free against the just-spawned thread. */
-    if (pend != NULL)
-        memset(pend, 0, sizeof(*pend)); /* launched: reservation consumed */
+    pendingFree(d, pend); /* launched: reservation consumed */
     return ret;
 
 UNLOAD:
@@ -294,7 +300,8 @@ FREE:
 
 static int _Destroy(struct vfs_driver_t *d) {
     struct vfs_driver_ctx_t *c = d->ctx;
-    WantedFree(c->pending); /* lazily reallocated by the next supervisor */
+    for (int i = 0; i < CONFIG_WANTED_MAX_WAPPS; i++)
+        WantedFree(c->pending[i]);
     memset(c, 0, sizeof(ctx));
     return 0;
 }
@@ -468,19 +475,20 @@ static int _Write(vfs_driver_ctx_t d, int fd, const void *buf, size_t nbyte) {
     }
 
     if (node == NODE_CONFIG) {
-        wapps_pending_t *p = pending_slot(d, name);
+        int ret = 0;
+        bool reserved = pending_find(d, name) != NULL;
+        wapps_pending_t *p = pending_slot(d, name, &ret);
         if (p == NULL)
-            return -ENOSPC;
-        int ret = WantedParseWappConfigJson(buf, nbyte, &p->cfg);
+            return ret;
+        ret = WantedParseWappConfigJson(buf, nbyte, &p->cfg);
         if (ret < 0) {
             /* The parse cleared the slot, so no config stays applied. */
             p->configured = false;
+            if (!reserved)
+                pendingFree(d, p);
             return ret;
         }
-        p->valid = true;
         p->configured = true; /* config applied → state not_started */
-        strncpy(p->name, name, WAPP_MAX_NAME_LEN - 1);
-        p->name[WAPP_MAX_NAME_LEN - 1] = '\0';
         return (int)nbyte;
     }
 
@@ -564,13 +572,12 @@ static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
             names[total][WAPP_MAX_NAME_LEN - 1] = '\0';
             total++;
         }
-        for (int k = 0; d->pending != NULL && k < CONFIG_WANTED_MAX_WAPPS;
-             k++) {
-            if (!d->pending[k].valid)
+        for (int k = 0; k < CONFIG_WANTED_MAX_WAPPS; k++) {
+            if (d->pending[k] == NULL)
                 continue;
             bool dup = false;
             for (int j = 0; j < n; j++) {
-                if (strncmp(d->pending[k].name, states[j].name,
+                if (strncmp(d->pending[k]->name, states[j].name,
                             WAPP_MAX_NAME_LEN) == 0) {
                     dup = true;
                     break;
@@ -578,7 +585,7 @@ static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
             }
             if (dup)
                 continue;
-            strncpy(names[total], d->pending[k].name, WAPP_MAX_NAME_LEN - 1);
+            strncpy(names[total], d->pending[k]->name, WAPP_MAX_NAME_LEN - 1);
             names[total][WAPP_MAX_NAME_LEN - 1] = '\0';
             total++;
         }
@@ -709,17 +716,9 @@ static int _ctl_Write(vfs_driver_ctx_t d, int fd, const void *buf,
             cname++;
         if (*cname == '\0' || strlen(cname) >= WAPP_MAX_NAME_LEN)
             return -EINVAL;
-        wapps_pending_t *p = pending_slot(&ctx, cname);
-        if (p == NULL)
-            return -ENOSPC;
-        if (!p->valid) {
-            memset(&p->cfg, 0, sizeof(p->cfg));
-            strncpy(p->name, cname, WAPP_MAX_NAME_LEN - 1);
-            p->name[WAPP_MAX_NAME_LEN - 1] = '\0';
-            p->valid = true;
-            p->configured = false; /* bare reservation → state created */
-        }
-        return (int)nbyte;
+        int err = 0;
+        /* A new reservation has no config → state created. */
+        return pending_slot(&ctx, cname, &err) != NULL ? (int)nbyte : err;
     }
 
     /* "delete <name>": release a wapp slot so the name leaves wapps/ and its
@@ -749,8 +748,7 @@ static int _ctl_Write(vfs_driver_ctx_t d, int fd, const void *buf,
                 return ret;
             PipeWappDeleted(PipeStoreShared(), dname);
         }
-        if (p != NULL)
-            memset(p, 0, sizeof(*p));
+        pendingFree(&ctx, p);
         return (int)nbyte;
     }
 

@@ -390,6 +390,85 @@ TEST(vfs_wanted_wapps, RootCtlCreateExhaustsSlots_ReturnsEnospc) {
     TEST_ASSERT_EQUAL_INT(-ENOSPC, CreateNth(fd, CONFIG_WANTED_MAX_WAPPS));
 }
 
+/* ── Memory held ─────────────────────────────────────────────────────────── */
+
+#define HELD_MAX 64
+static struct {
+    void *ptr;
+    size_t size;
+} held[HELD_MAX];
+
+static void heldMalloc(void *ptr, size_t size) {
+    for (size_t i = 0; ptr != NULL && i < HELD_MAX; i++) {
+        if (held[i].ptr != NULL)
+            continue;
+        held[i].ptr = ptr;
+        held[i].size = size;
+        return;
+    }
+}
+
+static void heldFree(void *ptr) {
+    for (size_t i = 0; ptr != NULL && i < HELD_MAX; i++) {
+        if (held[i].ptr == ptr)
+            held[i].ptr = NULL;
+    }
+}
+
+static size_t heldBytes(void) {
+    size_t sum = 0;
+    for (size_t i = 0; i < HELD_MAX; i++)
+        sum += held[i].ptr != NULL ? held[i].size : 0;
+    return sum;
+}
+
+static void heldStart(void) {
+    memset(held, 0, sizeof(held));
+    DummyExtramHooks(heldMalloc, heldFree);
+}
+
+/* A reservation holds one launch config, and only until it ends. */
+TEST(vfs_wanted_wapps, ReservationHoldsOneConfigUntilDelete) {
+    int fd = ctl->Open(ctl->ctx, "", VFS_O_WRONLY);
+    heldStart();
+    int rc = CreateNth(fd, 0);
+    size_t one = heldBytes();
+    CreateNth(fd, 1);
+    size_t two = heldBytes();
+    ctl->Write(ctl->ctx, fd, "delete w0", 9);
+    ctl->Write(ctl->ctx, fd, "delete w1", 9);
+    size_t none = heldBytes();
+    DummyExtramHooks(NULL, NULL);
+    TEST_ASSERT_TRUE(rc > 0);
+    TEST_ASSERT_GREATER_OR_EQUAL(sizeof(wapp_config_t), one);
+    TEST_ASSERT_LESS_THAN(2 * sizeof(wapp_config_t), one);
+    TEST_ASSERT_EQUAL(2 * one, two);
+    TEST_ASSERT_EQUAL(0, none);
+}
+
+TEST(vfs_wanted_wapps, CreateWithoutMemoryReturnsEnomem) {
+    int fd = ctl->Open(ctl->ctx, "", VFS_O_WRONLY);
+    DummyExtramLimit(1);
+    int rc = CreateNth(fd, 0);
+    DummyExtramLimit(0);
+    TEST_ASSERT_EQUAL_INT(-ENOMEM, rc);
+    TEST_ASSERT_EQUAL_INT(-ENOENT, OpenLeaf("w0/state"));
+    TEST_ASSERT_TRUE(CreateNth(fd, 0) > 0);
+}
+
+TEST(vfs_wanted_wapps, RefusedConfigOfALiveWappHoldsNothing) {
+    wapp_state_t seed = MakeState("alpha", 1, RUNNING, 1, 0, 0, 0);
+    DummyWappStateSeed(&seed, 1);
+    int fd = drv->Open(drv->ctx, "alpha/config", VFS_O_WRONLY);
+    TEST_ASSERT_TRUE(fd >= 0);
+    heldStart();
+    int rc = drv->Write(drv->ctx, fd, "{nope", 5);
+    size_t after = heldBytes();
+    DummyExtramHooks(NULL, NULL);
+    TEST_ASSERT_LESS_THAN(0, rc);
+    TEST_ASSERT_EQUAL(0, after);
+}
+
 TEST(vfs_wanted_wapps, RootCtlCreateIsIdempotent) {
     int fd = ctl->Open(ctl->ctx, "", VFS_O_WRONLY);
     /* Re-creating the same name reuses its slot rather than exhausting the
@@ -611,6 +690,9 @@ TEST_GROUP_RUNNER(vfs_wanted_wapps) {
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlCreateNoName_ReturnsEinval);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlCreateTooLongName_ReturnsEinval);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlCreateExhaustsSlots_ReturnsEnospc);
+    RUN_TEST_CASE(vfs_wanted_wapps, ReservationHoldsOneConfigUntilDelete);
+    RUN_TEST_CASE(vfs_wanted_wapps, CreateWithoutMemoryReturnsEnomem);
+    RUN_TEST_CASE(vfs_wanted_wapps, RefusedConfigOfALiveWappHoldsNothing);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlCreateIsIdempotent);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDelete_RemovesReservation);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDelete_ReleasesTerminalSlot);

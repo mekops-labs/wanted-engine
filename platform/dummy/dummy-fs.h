@@ -160,3 +160,6 @@ void DummyCryptoReset(void);
 /* Watch the engine allocator; the free hook runs before the memory goes. */
 void DummyExtramHooks(void (*mallocHook)(void *ptr, size_t size),
                       void (*freeHook)(void *ptr));
+
+/* PlatformExtramMalloc fails above `max` bytes; 0 lifts the limit. */
+void DummyExtramLimit(size_t max);

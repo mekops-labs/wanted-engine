@@ -1,6 +1,15 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Changed
+
+- A launch config is held from `create` to the launch, one per reservation.
+  The engine kept `CONFIG_WANTED_MAX_WAPPS` of them, about 17 KB each.
+- `create` and a config write return `ENOMEM` when memory is out.
+
 0.42.0 (2026-12-28)
 -------------------
 
