@@ -10,6 +10,8 @@ Unreleased
   with their unread bytes. The next open of the name gets a new pipe. A pipe
   that another wapp's console slot holds, that a peer has open for writing, or
   that holds another writer's bytes stays.
+- On ESP32-S3, six Wi-Fi transmit buffers (about 10 KB) are reserved at boot,
+  and lwIP and the other Wi-Fi buffers go to PSRAM.
 
 ### Fixed
 
@@ -19,6 +21,8 @@ Unreleased
   to the next run.
 - When wapps with and without `eof` share a pipe, the stream ends only if the
   last console writer to leave has `eof`.
+- On ESP32-S3, Wi-Fi keeps sending full-size packets when internal memory is
+  fragmented. They were dropped, and a connection could hang for minutes.
 
 0.41.0 (2026-12-27)
 -------------------
