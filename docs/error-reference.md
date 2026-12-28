@@ -37,7 +37,7 @@ the same code can mean different things than it would on a native filesystem.
 | `ENOSYS` | The platform provides no backing for this call. | A filesystem op stubbed out on a constrained target (e.g. rename on a registry-only store). |
 | `EFBIG` / `ENOSPC` | The write exceeds a size or capacity bound. | A store or ring buffer at capacity; a write past a fixed region; a registry install with no room in the store, or no contiguous extent long enough; a registry commit of a new ref once the registry holds 50 entries. |
 | `E2BIG` | A registry commit names more layers than the build holds. | A `reg/images/<ref>#layers` write with a count above `max_layers`. |
-| `EIO` | A backing I/O operation failed. | A host/flash read or write error under a driver. |
+| `EIO` | A backing I/O operation failed. | A host/flash read or write error under a driver; a read of a deleted wapp's pipe that a full store replaced with bytes unread. |
 
 ## Sockets (`/net`)
 

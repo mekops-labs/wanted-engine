@@ -11,7 +11,8 @@ Unreleased
   that another wapp's console slot holds, or that a peer has open for writing,
   goes when the last of them leaves. Another writer's bytes keep it.
 - In a full pipe store, a new pipe takes the place of a deleted wapp's old one
-  that a peer still has open. The peer then reads end of stream.
+  that a peer still has open. The peer then reads end of stream, or gets `EIO`
+  if it lost unread bytes.
 - On ESP32-S3, six Wi-Fi transmit buffers (about 10 KB) are reserved at boot,
   and lwIP and the other Wi-Fi buffers go to PSRAM.
 

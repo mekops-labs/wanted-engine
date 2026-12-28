@@ -23,7 +23,8 @@
 /* Recheck cadence for a blocked call that has no ready event to sleep on. */
 #define PIPE_POLL_INTERVAL_NS 1000000ULL /* 1 ms */
 
-/* A wapp whose console feeds a pipe, or ended its stream and is not deleted. */
+/* A wapp whose console feeds a pipe. The entry stays after the wapp left: until
+ * its delete if it ended the stream, or else until its bytes are read. */
 typedef struct {
     char wapp[WAPP_MAX_NAME_LEN]; /* "" for a free entry */
     int slots;                    /* its attached slots */
@@ -33,6 +34,7 @@ typedef struct {
 
 typedef struct named_pipe_t {
     uint32_t gen; /* counts the uses of this store entry */
+    uint32_t cut; /* bit n: the use n+1 before this one lost unread bytes */
     char name[PIPE_NAME_MAX + 1];
     uint8_t buf[CONFIG_WANTED_PIPE_BUF_SIZE];
     size_t rpos;
@@ -54,8 +56,7 @@ typedef struct named_pipe_t {
     /* The wapp whose end set reader_gone, "" once it is deleted. */
     char goneReader[WAPP_MAX_NAME_LEN];
     pipe_feeder_t feeders[CONFIG_WANTED_MAX_WAPPS];
-    /* Some buffered bytes belong to no ended stream: a writer by path or a
-     * console without eof wrote them. */
+    /* A writer by path wrote some of the buffered bytes. */
     bool foreign;
     bool active;
     /* Ready events of the wapps blocked on this pipe, one entry per wapp. */
@@ -328,9 +329,11 @@ static named_pipe_t *allocPipe(pipe_store_t *store, const char *name) {
     }
     if (p == NULL)
         return NULL;
-    uint32_t gen = p->gen;
+    uint32_t gen = p->gen + 1;
+    uint32_t cut = (p->cut << 1) | (p->active && p->data_len > 0 ? 1U : 0U);
     memset(p, 0, sizeof(*p));
-    p->gen = gen + 1;
+    p->gen = gen;
+    p->cut = cut;
     strncpy(p->name, name, PIPE_NAME_MAX);
     p->name[PIPE_NAME_MAX] = '\0';
     p->active = true;
@@ -340,6 +343,13 @@ static named_pipe_t *allocPipe(pipe_store_t *store, const char *name) {
 /* Whether `h` lost its pipe: another one took the store entry. */
 static bool handleStale(const pipe_handle_t *h) {
     return h->gen != h->pipe->gen;
+}
+
+/* What a reader of a lost pipe gets: end of stream, or -EIO when it had unread
+ * bytes, also when that is too long ago to tell. */
+static int staleRead(const pipe_handle_t *h) {
+    uint32_t age = h->pipe->gen - h->gen;
+    return age > 32 || ((h->pipe->cut >> (age - 1)) & 1U) != 0 ? -EIO : 0;
 }
 
 /* The entry of `wapp` among the feeders, or a free one for "". */
@@ -421,8 +431,12 @@ static int blockOn(pipe_store_t *store, named_pipe_t *p, plat_ready_t *ready,
 /* No byte is left, so nobody's are. */
 static void ringEmptied(named_pipe_t *p) {
     p->foreign = false;
-    for (size_t i = 0; i < CONFIG_WANTED_MAX_WAPPS; i++)
-        p->feeders[i].wrote = false;
+    for (size_t i = 0; i < CONFIG_WANTED_MAX_WAPPS; i++) {
+        pipe_feeder_t *f = &p->feeders[i];
+        f->wrote = false;
+        if (f->slots <= 0 && !f->ends)
+            memset(f, 0, sizeof(*f));
+    }
 }
 
 static int ringRead(named_pipe_t *p, void *buf, size_t nbyte) {
@@ -617,8 +631,9 @@ int PipeDriver_Read(int wakeFd, plat_ready_t *ready, const vfs_driver_t *drv,
     for (;;) {
         PlatformMutexLock(store->lock);
         if (handleStale(h)) {
+            int n = staleRead(h);
             PlatformMutexUnlock(store->lock);
-            return 0;
+            return n;
         }
         if (p->data_len > 0) {
             int n = ringRead(p, buf, nbyte);
@@ -955,7 +970,7 @@ static bool consoleEnds(const pipe_console_t *c) {
 }
 
 /* One console slot of `wapp` leaves `p`. Whether the wapp ends the stream: any
- * of its slots does. Its unread bytes stay when none did. */
+ * of its slots does. */
 static bool feederLeaves(named_pipe_t *p, const char *wapp, bool ends) {
     pipe_feeder_t *f = wapp[0] != '\0' ? feederFind(p, wapp) : NULL;
     if (f == NULL)
@@ -963,10 +978,8 @@ static bool feederLeaves(named_pipe_t *p, const char *wapp, bool ends) {
     f->slots--;
     f->ends = f->ends || ends;
     ends = f->ends;
-    if (f->slots <= 0 && !ends) {
-        p->foreign = p->foreign || f->wrote;
+    if (f->slots <= 0 && !ends && !f->wrote)
         memset(f, 0, sizeof(*f));
-    }
     return ends;
 }
 
@@ -1177,7 +1190,7 @@ void PipeWappDeleted(pipe_store_t *store, const char *wapp) {
             continue;
         pipe_feeder_t *f = feederFind(p, wapp);
         bool reader = strcmp(p->goneReader, wapp) == 0;
-        if (f != NULL && f->slots <= 0)
+        if (f != NULL && f->slots <= 0 && f->ends)
             memset(f, 0, sizeof(*f));
         if (reader)
             p->goneReader[0] = '\0';
