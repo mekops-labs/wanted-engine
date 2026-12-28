@@ -37,7 +37,7 @@ typedef struct pipe_handle_t pipe_handle_t;
 typedef struct named_pipe_t {
     pipe_handle_t *handles; /* the descriptors open on it */
     char name[PIPE_NAME_MAX + 1];
-    uint8_t buf[CONFIG_WANTED_PIPE_BUF_SIZE];
+    uint8_t *buf; /* CONFIG_WANTED_PIPE_BUF_SIZE bytes while active */
     size_t rpos;
     size_t data_len;
     int writers;
@@ -111,6 +111,8 @@ pipe_store_t *PipeStoreNew(void) {
 void PipeStoreFree(pipe_store_t *store) {
     if (!store)
         return;
+    for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++)
+        WantedFree(store->pipes[i].buf);
     PlatformMutexFree(store->lock);
     WantedFree(store);
 }
@@ -313,13 +315,18 @@ static named_pipe_t *findPipe(pipe_store_t *store, const char *name) {
  * deleted wapp gave up, which no later reader can reach. */
 static void releasePipe(named_pipe_t *p) {
     if (p->writers <= 0 && p->readers <= 0 &&
-        (p->data_len == 0 || p->name[0] == '\0'))
+        (p->data_len == 0 || p->name[0] == '\0')) {
         p->active = false;
+        WantedFree(p->buf);
+        p->buf = NULL;
+    }
 }
 
 /* A free entry, or in a full store the pipe of a deleted run with the fewest
- * unread bytes: the descriptors still open on it then read as ended. */
-static named_pipe_t *allocPipe(pipe_store_t *store, const char *name) {
+ * unread bytes: the descriptors still open on it then read as ended. NULL with
+ * `*err` set when the store is full or memory is out. */
+static named_pipe_t *allocPipe(pipe_store_t *store, const char *name,
+                               int *err) {
     named_pipe_t *p = NULL;
     for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
         named_pipe_t *at = &store->pipes[i];
@@ -330,13 +337,22 @@ static named_pipe_t *allocPipe(pipe_store_t *store, const char *name) {
         if (at->name[0] == '\0' && (p == NULL || at->data_len < p->data_len))
             p = at;
     }
-    if (p == NULL)
+    if (p == NULL) {
+        *err = -ENOSPC;
         return NULL;
+    }
+    uint8_t *ring =
+        p->buf != NULL ? p->buf : WantedMalloc(CONFIG_WANTED_PIPE_BUF_SIZE);
+    if (ring == NULL) {
+        *err = -ENOMEM;
+        return NULL;
+    }
     for (pipe_handle_t *h = p->handles; h != NULL; h = h->next) {
         h->stale = true;
         h->cut = p->data_len > 0;
     }
     memset(p, 0, sizeof(*p));
+    p->buf = ring;
     strncpy(p->name, name, PIPE_NAME_MAX);
     p->name[PIPE_NAME_MAX] = '\0';
     p->active = true;
@@ -575,12 +591,12 @@ void *PipeDriver_Open(vfs_ctx_t c, const vfs_driver_t *drv,
     PlatformMutexLock(store->lock);
     named_pipe_t *p = findPipe(store, suffix);
     if (!p)
-        p = allocPipe(store, suffix);
+        p = allocPipe(store, suffix, &rc);
     if (!p) {
         PlatformMutexUnlock(store->lock);
         WantedFree(h);
         if (out_err)
-            *out_err = -ENOSPC;
+            *out_err = rc;
         return NULL;
     }
 
@@ -1051,11 +1067,11 @@ static int _pcWrite(vfs_driver_ctx_t dctx, int fd, const void *buf,
     bool nonblock = (c->flags & VFS_O_NONBLOCK) != 0;
 
     for (;;) {
+        int n = 0;
         PlatformMutexLock(c->store->lock);
         named_pipe_t *p = findPipe(c->store, c->name);
         if (!p)
-            p = allocPipe(c->store, c->name);
-        int n = -ENOSPC;
+            p = allocPipe(c->store, c->name, &n);
         if (p != NULL)
             n = p->reader_gone ? -EPIPE : ringWrite(p, c->owner, buf, nbyte);
         if (n != -EAGAIN || nonblock) {
@@ -1246,9 +1262,10 @@ vfs_driver_t *VfsPipeConsoleCreate(pipe_store_t *store, const char *name,
      * write, and a peer reader sees writer_seen for clean EOF. The attach keeps
      * the pipe in the store for the console's lifetime. */
     PlatformMutexLock(store->lock);
+    int err = 0;
     named_pipe_t *p = findPipe(store, c->name);
     if (!p)
-        p = allocPipe(store, c->name);
+        p = allocPipe(store, c->name, &err);
     if (!p) {
         PlatformMutexUnlock(store->lock);
         WantedFree(c);

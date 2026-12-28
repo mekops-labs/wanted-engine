@@ -166,7 +166,8 @@ static int installConsoleSlot(wapp_data_t *ctx, const wapp_t *wapp, int idx,
             VfsPipeConsoleCreate(PipeStoreShared(), pname, idx == 0,
                                  VFS_O_RDONLY, eof, &ctx->exit_code);
         if (drv == NULL) {
-            LOG_ERROR("console.%s: pipe '%s' cannot be created: store full",
+            LOG_ERROR("console.%s: pipe '%s' cannot be created: no free "
+                      "pipe or memory",
                       CONSOLE_SLOT[idx], pname);
             return -ENOSPC;
         }

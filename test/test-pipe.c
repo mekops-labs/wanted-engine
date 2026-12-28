@@ -25,6 +25,8 @@
 #include <wasi/wasi-internal.h>
 #include <wasi/wasi_types.h>
 
+#include "dummy-fs.h"
+
 /* Each test group that needs a VFS with a pipe driver gets its own fixture.
  * The pipe storage now lives in a shared pipe_store_t the fixture owns; the
  * driver only references it, so the store is freed separately in teardown. */
@@ -95,6 +97,94 @@ TEST(pipe_open_close, OpenRdwrRejected) {
     TEST_ASSERT_EQUAL_INT(-EINVAL, fd);
 }
 
+/* ── Memory held ─────────────────────────────────────────────────────────── */
+
+#define HELD_MAX 64
+static struct {
+    void *ptr;
+    size_t size;
+} held[HELD_MAX];
+
+static void heldMalloc(void *ptr, size_t size) {
+    for (size_t i = 0; ptr != NULL && i < HELD_MAX; i++) {
+        if (held[i].ptr != NULL)
+            continue;
+        held[i].ptr = ptr;
+        held[i].size = size;
+        return;
+    }
+}
+
+static void heldFree(void *ptr) {
+    for (size_t i = 0; ptr != NULL && i < HELD_MAX; i++) {
+        if (held[i].ptr == ptr)
+            held[i].ptr = NULL;
+    }
+}
+
+static size_t heldBytes(void) {
+    size_t sum = 0;
+    for (size_t i = 0; i < HELD_MAX; i++)
+        sum += held[i].ptr != NULL ? held[i].size : 0;
+    return sum;
+}
+
+static void heldStart(void) {
+    memset(held, 0, sizeof(held));
+    DummyExtramHooks(heldMalloc, heldFree);
+}
+
+TEST(pipe_open_close, OnlyAPipeInUseHoldsABuffer) {
+    heldStart();
+    pipe_store_t *st = PipeStoreNew();
+    size_t empty = heldBytes();
+    PipeStoreFree(st);
+    size_t freed = heldBytes();
+
+    int fd = VfsOpen(vfs, "/dev/pipe/held", VFS_O_WRONLY);
+    size_t open = heldBytes();
+    VfsClose(vfs, fd);
+    size_t closed = heldBytes();
+    DummyExtramHooks(NULL, NULL);
+
+    TEST_ASSERT_TRUE(fd >= 0);
+    TEST_ASSERT_LESS_THAN(
+        CONFIG_WANTED_PIPE_MAX_PIPES * CONFIG_WANTED_PIPE_BUF_SIZE, empty);
+    TEST_ASSERT_EQUAL(0, freed);
+    TEST_ASSERT_GREATER_OR_EQUAL(CONFIG_WANTED_PIPE_BUF_SIZE, open);
+    TEST_ASSERT_LESS_THAN(2 * CONFIG_WANTED_PIPE_BUF_SIZE, open);
+    TEST_ASSERT_EQUAL(0, closed);
+}
+
+TEST(pipe_open_close, OpenWithoutMemoryReturnsEnomem) {
+    DummyExtramLimit(CONFIG_WANTED_PIPE_BUF_SIZE - 1);
+    int fd = VfsOpen(vfs, "/dev/pipe/none", VFS_O_WRONLY);
+    DummyExtramLimit(0);
+    TEST_ASSERT_EQUAL_INT(-ENOMEM, fd);
+    fd = VfsOpen(vfs, "/dev/pipe/none", VFS_O_WRONLY);
+    TEST_ASSERT_TRUE(fd >= 0);
+    VfsClose(vfs, fd);
+}
+
+/* Bytes nobody has read keep the buffer after the writer left. */
+TEST(pipe_open_close, UnreadBytesKeepTheBufferUntilRead) {
+    char got[4] = {0};
+    heldStart();
+    int fd = VfsOpen(vfs, "/dev/pipe/kept", VFS_O_WRONLY);
+    VfsWrite(vfs, fd, "abc", 3);
+    VfsClose(vfs, fd);
+    size_t unread = heldBytes();
+    fd = VfsOpen(vfs, "/dev/pipe/kept", VFS_O_RDONLY);
+    int n = VfsRead(vfs, fd, got, 3);
+    VfsClose(vfs, fd);
+    size_t read = heldBytes();
+    DummyExtramHooks(NULL, NULL);
+    TEST_ASSERT_EQUAL(CONFIG_WANTED_PIPE_BUF_SIZE, unread);
+    TEST_ASSERT_EQUAL(3, n);
+    TEST_ASSERT_EQUAL_STRING("abc", got);
+    TEST_ASSERT_EQUAL(0, read);
+}
+
 TEST(pipe_open_close, SamePipeOpenedAsBothEnds) {
     int reader = VfsOpen(vfs, "/dev/pipe/dual", VFS_O_RDONLY);
     int writer = VfsOpen(vfs, "/dev/pipe/dual", VFS_O_WRONLY);
@@ -111,6 +201,9 @@ TEST_GROUP_RUNNER(pipe_open_close) {
     RUN_TEST_CASE(pipe_open_close, OpenNamedPipeWriteOnly);
     RUN_TEST_CASE(pipe_open_close, OpenRdwrRejected);
     RUN_TEST_CASE(pipe_open_close, SamePipeOpenedAsBothEnds);
+    RUN_TEST_CASE(pipe_open_close, OnlyAPipeInUseHoldsABuffer);
+    RUN_TEST_CASE(pipe_open_close, OpenWithoutMemoryReturnsEnomem);
+    RUN_TEST_CASE(pipe_open_close, UnreadBytesKeepTheBufferUntilRead);
 }
 
 /***************************************/

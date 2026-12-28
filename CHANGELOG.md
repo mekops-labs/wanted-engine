@@ -8,7 +8,10 @@ Unreleased
 
 - A launch config is held from `create` to the launch, one per reservation.
   The engine kept `CONFIG_WANTED_MAX_WAPPS` of them, about 17 KB each.
-- `create` and a config write return `ENOMEM` when memory is out.
+- A named pipe takes its buffer when it is created and gives it back when it
+  goes. The engine kept a buffer for each of `CONFIG_WANTED_PIPE_MAX_PIPES`.
+- `create`, a config write and the open of a new pipe return `ENOMEM` when
+  memory is out.
 
 0.42.0 (2026-12-28)
 -------------------
