@@ -8,8 +8,10 @@ Unreleased
 
 - `delete <name>` drops the console pipes whose stream ended with that wapp,
   with their unread bytes. The next open of the name gets a new pipe. A pipe
-  that another wapp's console slot holds, that a peer has open for writing, or
-  that holds another writer's bytes stays.
+  that another wapp's console slot holds, or that a peer has open for writing,
+  goes when the last of them leaves. Another writer's bytes keep it.
+- In a full pipe store, a new pipe takes the place of a deleted wapp's old one
+  that a peer still has open. The peer then reads end of stream.
 - On ESP32-S3, six Wi-Fi transmit buffers (about 10 KB) are reserved at boot,
   and lwIP and the other Wi-Fi buffers go to PSRAM.
 
@@ -20,7 +22,7 @@ Unreleased
 - A descriptor a peer left open on an ended wapp's `in` pipe no longer writes
   to the next run.
 - When wapps with and without `eof` share a pipe, the stream ends only if the
-  last console writer to leave has `eof`.
+  last wapp to leave has `eof` on one of its slots there.
 - On ESP32-S3, Wi-Fi keeps sending full-size packets when internal memory is
   fragmented. They were dropped, and a connection could hang for minutes.
 
