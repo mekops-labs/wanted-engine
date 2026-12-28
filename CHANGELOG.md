@@ -24,6 +24,10 @@ Unreleased
   to the next run.
 - When wapps with and without `eof` share a pipe, the stream ends only if the
   last wapp to leave has `eof` on one of its slots there.
+- A build stops when git cannot read the Sheriff version. It went on with
+  `0.0.0-<commit>`, and that firmware could not install the next one.
+- An ESP32 build stops when the supervisor and the seeded `flasher` differ in
+  version.
 - On ESP32-S3, Wi-Fi keeps sending full-size packets when internal memory is
   fragmented. They were dropped, and a connection could hang for minutes.
 

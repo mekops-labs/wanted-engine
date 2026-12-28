@@ -116,7 +116,7 @@ build: ## build the configured target [DEFCONFIG=... seeds a fresh .config; SDK=
 	        extra=""; \
 	        grep -qx CONFIG_WANTED_SUPERVISOR_SHERIFF=y $(BUILD_DIR)/.config && extra=sheriff; \
 	        echo "==> esp-idf, chip $${chip:-esp32s3}: building wapps + supervisor$${extra:+ + $$extra}, then routing through $(ESP_IDF_IMAGE)"; \
-	        $(MAKE) wapps supervisor $$extra; \
+	        $(MAKE) wapps supervisor $$extra && \
 	        $(ESP_IDF_RUN) just build ;; \
 	    nuttx) \
 	        board=$$(sed -n 's/^CONFIG_WANTED_TARGET_NUTTX_BOARD="\(.*\)"$$/\1/p' $(BUILD_DIR)/.config); \
@@ -125,7 +125,7 @@ build: ## build the configured target [DEFCONFIG=... seeds a fresh .config; SDK=
 	            *) defcfg=$$(sed -n 's/^CONFIG_WANTED_TARGET_NUTTX_DEFCONFIG="\(.*\)"$$/\1/p' $(BUILD_DIR)/.config); \
 	               if [ "$${board#*:}" = sheriff ]; then sup=sheriff; else sup=supervisor; fi; \
 	               echo "==> nuttx board $$board: building wapps + $$sup, then routing through $(RP2350_IMAGE)"; \
-	               $(MAKE) wapps $$sup; \
+	               $(MAKE) wapps $$sup && \
 	               $(RP2350_RUN) "cd /src && NUTTX_BOARD='$$board' DEFCONFIG='$${DEFCONFIG:-$$defcfg}' ./test/nuttx-sim.sh deps build && ./utils/rp2350-package-ota.sh third_party/nuttx/nuttx '$${board%%:*}' dist/nuttx" ;; \
 	        esac ;; \
 	    *) $(JUST) build ;; \

@@ -154,6 +154,9 @@ foreach(TEST_NAME ${TEST_LIST})
     add_test(${TEST_NAME} tests -g ${TEST_NAME})
 endforeach()
 
+# The version stamp of the wasm built from the Sheriff submodule.
+add_test(registry_version ${CMAKE_SOURCE_DIR}/test/registry-version.sh)
+
 target_include_directories(tests PUBLIC ${unity_root}/src)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/include)
 target_include_directories(tests PUBLIC ${CMAKE_SOURCE_DIR}/src)
