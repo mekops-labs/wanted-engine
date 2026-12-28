@@ -487,7 +487,10 @@ static void onStart(wapp_t *wapp) {
 static int startDuring(const char *name, const char *lines) {
     char path[32];
     reg_entry_t e = {.name = "img", .version = "1", .size = 1};
+    registry_meta_t m = {.flags =
+                             REGISTRY_META_SEEDED}; /* needs no signature */
     DummyRegistrySeed(&e, 1);
+    DummyRegistrySetMeta(&e, &m);
     snprintf(path, sizeof(path), "%s/ctl", name);
     int c = OpenLeaf(path);
     launched = NULL;
