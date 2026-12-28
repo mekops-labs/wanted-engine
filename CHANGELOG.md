@@ -4,6 +4,11 @@ Changelog
 Unreleased
 ----------
 
+### Changed
+
+- The bundled Sheriff is v0.21.0. A catalog entry's socket address may take its
+  host and port from the arguments of the session request.
+
 ### Fixed
 
 - On ESP-IDF, the registry drops an image stored under another address of the
