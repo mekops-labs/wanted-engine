@@ -1237,9 +1237,15 @@ void PipeWappDeleted(pipe_store_t *store, const char *wapp) {
 
 vfs_driver_t *VfsPipeConsoleCreate(pipe_store_t *store, const char *name,
                                    bool forRead, vfs_oflags_t flags,
-                                   pipe_eof_t eof, const int32_t *exitCode) {
+                                   pipe_eof_t eof, const int32_t *exitCode,
+                                   int *err) {
+    int dummy;
+    if (err == NULL)
+        err = &dummy;
+    *err = -EINVAL;
     if (!store || PipeNameCheck(name) < 0)
         return NULL;
+    *err = -ENOMEM;
 
     vfs_driver_t *drv = WantedMalloc(sizeof(*drv));
     if (!drv)
@@ -1262,10 +1268,9 @@ vfs_driver_t *VfsPipeConsoleCreate(pipe_store_t *store, const char *name,
      * write, and a peer reader sees writer_seen for clean EOF. The attach keeps
      * the pipe in the store for the console's lifetime. */
     PlatformMutexLock(store->lock);
-    int err = 0;
     named_pipe_t *p = findPipe(store, c->name);
     if (!p)
-        p = allocPipe(store, c->name, &err);
+        p = allocPipe(store, c->name, err);
     if (!p) {
         PlatformMutexUnlock(store->lock);
         WantedFree(c);
@@ -1303,6 +1308,7 @@ vfs_driver_t *VfsPipeConsoleCreate(pipe_store_t *store, const char *name,
     drv->Stat = _pcStat;
     drv->Poll = _pcPoll;
     drv->SetFlags = _pcSetFlags;
+    *err = 0;
     return drv;
 }
 

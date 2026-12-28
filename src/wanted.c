@@ -164,12 +164,11 @@ static int installConsoleSlot(wapp_data_t *ctx, const wapp_t *wapp, int idx,
         }
         vfs_driver_t *drv =
             VfsPipeConsoleCreate(PipeStoreShared(), pname, idx == 0,
-                                 VFS_O_RDONLY, eof, &ctx->exit_code);
+                                 VFS_O_RDONLY, eof, &ctx->exit_code, &rc);
         if (drv == NULL) {
-            LOG_ERROR("console.%s: pipe '%s' cannot be created: no free "
-                      "pipe or memory",
-                      CONSOLE_SLOT[idx], pname);
-            return -ENOSPC;
+            LOG_ERROR("console.%s: pipe '%s' cannot be created: %s",
+                      CONSOLE_SLOT[idx], pname, strerror(-rc));
+            return rc;
         }
         PipeConsoleOwner(drv, wapp->name);
         return VfsRegister(ctx->vfs, path, withWake(ctx->vfs, drv));

@@ -448,9 +448,9 @@ TEST(vfs_wanted_wapps, ReservationHoldsOneConfigUntilDelete) {
 
 TEST(vfs_wanted_wapps, CreateWithoutMemoryReturnsEnomem) {
     int fd = ctl->Open(ctl->ctx, "", VFS_O_WRONLY);
-    DummyExtramLimit(1);
+    DummyExtramRefuse(1, SIZE_MAX);
     int rc = CreateNth(fd, 0);
-    DummyExtramLimit(0);
+    DummyExtramRefuse(0, 0);
     TEST_ASSERT_EQUAL_INT(-ENOMEM, rc);
     TEST_ASSERT_EQUAL_INT(-ENOENT, OpenLeaf("w0/state"));
     TEST_ASSERT_TRUE(CreateNth(fd, 0) > 0);
@@ -518,7 +518,7 @@ TEST(vfs_wanted_wapps, RootCtlDelete_DropsTheEndedConsoleStream) {
     vfs_ctx_t peer = VfsInit();
     vfs_driver_t *out =
         VfsPipeConsoleCreate(PipeStoreShared(), "alpha.out", false,
-                             VFS_O_WRONLY, PIPE_EOF_ANY, NULL);
+                             VFS_O_WRONLY, PIPE_EOF_ANY, NULL, NULL);
     TEST_ASSERT_NOT_NULL(out);
     PipeConsoleOwner(out, "alpha");
     VfsRegister(run, "<stdout>", out);

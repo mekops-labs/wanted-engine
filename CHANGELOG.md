@@ -13,6 +13,11 @@ Unreleased
 - `create`, a config write and the open of a new pipe return `ENOMEM` when
   memory is out.
 
+### Fixed
+
+- `launch_error` reads `12` (`ENOMEM`) when a `pipe` console gets no memory. It
+  read `28` (`ENOSPC`).
+
 0.42.0 (2026-12-28)
 -------------------
 

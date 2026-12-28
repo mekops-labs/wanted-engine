@@ -161,5 +161,5 @@ void DummyCryptoReset(void);
 void DummyExtramHooks(void (*mallocHook)(void *ptr, size_t size),
                       void (*freeHook)(void *ptr));
 
-/* PlatformExtramMalloc fails above `max` bytes; 0 lifts the limit. */
-void DummyExtramLimit(size_t max);
+/* PlatformExtramMalloc fails for `min` to `max` bytes; 0, 0 lifts it. */
+void DummyExtramRefuse(size_t min, size_t max);

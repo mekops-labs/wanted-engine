@@ -3,6 +3,7 @@
 /* Unit-test platform: no external RAM, so the PSRAM allocator is the ordinary
  * heap. Keeps PlatformExtram* resolvable in the test build. */
 
+#include <stdbool.h>
 #include <stdlib.h>
 
 #include "dummy-fs.h"
@@ -17,12 +18,17 @@ void DummyExtramHooks(void (*mallocHook)(void *ptr, size_t size),
     onFree = freeHook;
 }
 
-static size_t limit;
+static size_t refuseMin;
+static size_t refuseMax;
 
-void DummyExtramLimit(size_t max) { limit = max; }
+void DummyExtramRefuse(size_t min, size_t max) {
+    refuseMin = min;
+    refuseMax = max;
+}
 
 void *PlatformExtramMalloc(size_t size) {
-    void *ptr = limit > 0 && size > limit ? NULL : malloc(size);
+    bool refused = size > 0 && size >= refuseMin && size <= refuseMax;
+    void *ptr = refused ? NULL : malloc(size);
     if (onMalloc != NULL)
         onMalloc(ptr, size);
     return ptr;
