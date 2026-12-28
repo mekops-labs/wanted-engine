@@ -41,6 +41,7 @@ typedef struct {
     const char *blobDir;  /* blob records */
     uint32_t unit;        /* allocation unit in bytes */
     uint32_t units;       /* units in the partition */
+    uint32_t base;        /* its flash address, in 4 KiB steps */
     bool scattered;       /* `map` joins non-adjacent extents */
     const registry_flash_ops_t *flash;
     void *flashCtx;

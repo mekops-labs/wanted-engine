@@ -1,6 +1,16 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Fixed
+
+- On ESP-IDF, the registry drops an image stored under another address of the
+  `wapps` partition. It read such an image at the wrong offset.
+- On ESP-IDF, the first boot checks each stored image against its digest.
+- A registry record that cannot be read is no longer reported as missing.
+
 0.42.1 (2026-12-28)
 -------------------
 

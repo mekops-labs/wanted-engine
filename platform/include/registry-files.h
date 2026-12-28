@@ -21,7 +21,8 @@
 
 int RegFilesPut(const char *dir, const char *name, const uint8_t *data,
                 size_t len);
-/* Bytes read, -ENOENT, or -EMSGSIZE when the record is longer than `cap`. */
+/* Bytes read, -ENOENT when there is no such record, -EMSGSIZE when it is longer
+ * than `cap`, or the errno of a failed open or read. */
 int RegFilesGet(const char *dir, const char *name, uint8_t *buf, size_t cap);
 int RegFilesDel(const char *dir, const char *name);
 /* Calls `visit` for each name until it returns non-zero. Returns the number of

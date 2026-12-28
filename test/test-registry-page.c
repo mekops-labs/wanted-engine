@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <platform.h>
 #include <registry-files.h>
 #include <registry-page.h>
 #include <registry.h>
@@ -29,6 +30,7 @@
 #define SIM_SIZE (SIM_UNIT * SIM_UNITS)
 /* Past REGISTRY_PAGE_MAX_EXTENTS free runs, for a partition booted larger. */
 #define SIM_MAX_UNITS 80
+#define SIM_FLASH_END 0x1000000U /* where the partition ends */
 
 typedef struct {
     uint8_t mem[SIM_UNIT * SIM_MAX_UNITS];
@@ -37,6 +39,7 @@ typedef struct {
     bool dead;
     int violations; /* writes that targeted bytes that were not erased */
     int maps;
+    bool mapFails;
 } sim_t;
 
 static sim_t sim;
@@ -89,6 +92,8 @@ static int simMap(void *ctx, const registry_extent_t *ext, size_t nExt,
     size_t at = 0;
 
     (void)ctx;
+    if (sim.mapFails)
+        return -ENOMEM;
     sim.maps++;
     if (nExt == 1) {
         *ptr = sim.mem + ext[0].offset;
@@ -173,6 +178,7 @@ static void bootUnits(bool scattered, uint32_t units) {
         .blobDir = blobDir,
         .unit = SIM_UNIT,
         .units = units,
+        .base = SIM_FLASH_END - (units * SIM_UNIT),
         .scattered = scattered,
         .flash = &simOps,
     };
@@ -459,6 +465,11 @@ TEST(registry_page, Capacity_ReportsUnitsAndKind) {
 }
 
 /* A hand-made blob record: magic, one extent, a length, the digest. */
+static void putAddress(uint8_t *rec, uint32_t address) {
+    rec[6] = (uint8_t)(address >> 12);
+    rec[7] = (uint8_t)(address >> 20);
+}
+
 static void plantBlobRecord(const char *hex, uint32_t offset, uint32_t length) {
     uint8_t rec[44 + 8];
     uint8_t digest[REGISTRY_DIGEST_LEN];
@@ -469,6 +480,7 @@ static void plantBlobRecord(const char *hex, uint32_t offset, uint32_t length) {
     rec[2] = 'L';
     rec[3] = '1';
     rec[4] = 1;
+    putAddress(rec, cfg.base);
     rec[8] = (uint8_t)length;
     rec[9] = (uint8_t)(length >> 8);
     for (size_t i = 0; i < REGISTRY_DIGEST_LEN; i++) {
@@ -500,6 +512,234 @@ TEST(registry_page, Restart_DiscardsABlobRecordPastThePartition) {
     TEST_ASSERT_EQUAL_INT(0, store->ops->blobList(store, digests, 4));
     TEST_ASSERT_EQUAL_INT(0, store->ops->capacity(store, &cap));
     TEST_ASSERT_EQUAL_UINT32(SIM_UNITS, cap.freeBytes / SIM_UNIT);
+}
+
+/* Resizes the partition. Its end is fixed, so its start moves, and each byte
+ * keeps its flash address. Units gained in front hold another's bytes. */
+static void resizePartition(uint32_t units) {
+    size_t from = (size_t)cfg.units * SIM_UNIT;
+    size_t to = (size_t)units * SIM_UNIT;
+
+    if (to < from) {
+        memmove(sim.mem, sim.mem + (from - to), to);
+    } else {
+        memmove(sim.mem + (to - from), sim.mem, from);
+        memset(sim.mem, 0xa5, to - from);
+    }
+    cfg.units = units;
+    cfg.base = SIM_FLASH_END - (units * SIM_UNIT);
+}
+
+static void checkResizeDropsImages(uint32_t units) {
+    static const size_t a[] = {5000, 100};
+    static const size_t b[] = {9000};
+    reg_entry_t e = MakeEntry("a", "1", 0);
+
+    boot(true);
+    TEST_ASSERT_EQUAL_INT(0, installImage("a:1", 2, a, 1));
+    TEST_ASSERT_EQUAL_INT(0, installImage("b:1", 1, b, 2));
+
+    resizePartition(units);
+    reboot();
+    TEST_ASSERT_EQUAL_INT(-ENOENT, RegistryLoad(&e, &wapp));
+    TEST_ASSERT_EQUAL_UINT32(units, freeUnits());
+    checkInvariants();
+
+    /* What is installed after the move outlives the next reset. */
+    TEST_ASSERT_EQUAL_INT(0, installImage("b:1", 1, b, 3));
+    reboot();
+    verifyEntry("b", "1", 1, b, 3);
+    checkInvariants();
+}
+
+TEST(registry_page, Restart_OnASmallerPartition_DropsTheImages) {
+    checkResizeDropsImages(SIM_UNITS / 2);
+}
+
+TEST(registry_page, Restart_OnALargerPartition_DropsTheImages) {
+    checkResizeDropsImages(SIM_UNITS * 2);
+}
+
+static int clearAddress(const char *name, void *arg) {
+    uint8_t rec[512];
+    int n = RegFilesGet(blobDir, name, rec, sizeof(rec));
+
+    (void)arg;
+    TEST_ASSERT_GREATER_THAN_INT(0, n);
+    putAddress(rec, 0);
+    TEST_ASSERT_EQUAL_INT(0, RegFilesPut(blobDir, name, rec, (size_t)n));
+    return 0;
+}
+
+/* Makes the records what an engine that stores no address writes. */
+static void makeRecordsOlder(void) {
+    TEST_ASSERT_GREATER_THAN_INT(0, RegFilesList(blobDir, clearAddress, NULL));
+}
+
+/* A record that opens and cannot be read or removed, whoever runs the test. */
+static void plantUnreadable(const char *dir, const char *name) {
+    char path[PATH_MAX * 2];
+
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    TEST_ASSERT_EQUAL_INT(0, mkdir(path, 0755));
+    snprintf(path, sizeof(path), "%s/%s/x", dir, name);
+    TEST_ASSERT_EQUAL_INT(0, mkdir(path, 0755));
+}
+
+TEST(registry_page, Restart_WithOlderRecordsInPlace_KeepsTheImages) {
+    static const size_t sizes[] = {9000, 300};
+    reg_entry_t e = MakeEntry("a", "1", 0);
+
+    boot(true);
+    TEST_ASSERT_EQUAL_INT(0, installImage("a:1", 2, sizes, 1));
+    makeRecordsOlder();
+    reboot();
+    verifyEntry("a", "1", 2, sizes, 1);
+    checkInvariants();
+
+    /* The first boot stored the address, so a later move is seen. */
+    fill(sim.mem, sizeof(sim.mem), 9);
+    reboot();
+    TEST_ASSERT_EQUAL_INT(0, RegistryLoad(&e, &wapp));
+    TEST_ASSERT_TRUE(RegistryUnload(&wapp));
+    resizePartition(SIM_UNITS / 2);
+    reboot();
+    TEST_ASSERT_EQUAL_INT(-ENOENT, RegistryLoad(&e, &wapp));
+}
+
+TEST(registry_page, Restart_WithOlderRecordsAfterAMove_DropsTheImages) {
+    static const uint32_t to[] = {SIM_UNITS / 2, SIM_UNITS * 2};
+    static const size_t sizes[] = {9000};
+    reg_entry_t e = MakeEntry("a", "1", 0);
+    registry_key_t keys[4];
+
+    for (size_t i = 0; i < 2; i++) {
+        boot(true);
+        TEST_ASSERT_EQUAL_INT(0, installImage("a:1", 1, sizes, 1));
+        makeRecordsOlder();
+        resizePartition(to[i]);
+        reboot();
+        TEST_ASSERT_EQUAL_INT(-ENOENT, RegistryLoad(&e, &wapp));
+        TEST_ASSERT_EQUAL_INT(0, store->ops->recList(store, keys, 4));
+        TEST_ASSERT_EQUAL_UINT32(to[i], freeUnits());
+        checkInvariants();
+        RegistryDeinit();
+        removeTree(scratch);
+    }
+}
+
+/* An older engine installed `b` after the move and left the record of `a`. */
+TEST(registry_page, Restart_AfterAMoveUnderAnOlderEngine_KeepsOnlyItsImages) {
+    static const size_t sizes[] = {5000};
+    static const char stale[] =
+        "aa00000000000000000000000000000000000000000000000000000000000001";
+    uint8_t digests[4][REGISTRY_DIGEST_LEN];
+
+    boot(true);
+    TEST_ASSERT_EQUAL_INT(0, installImage("b:1", 1, sizes, 2));
+    makeRecordsOlder();
+    cfg.base += SIM_UNIT;
+    plantBlobRecord(stale, 0, 5000);
+    cfg.base -= SIM_UNIT;
+    reboot();
+    verifyEntry("b", "1", 1, sizes, 2);
+    TEST_ASSERT_EQUAL_INT(1, store->ops->blobList(store, digests, 4));
+    checkInvariants();
+}
+
+/* The removal of the entries fails: nothing stale is served, and an image can
+ * be installed again at once. */
+TEST(registry_page, Restart_AfterAMove_ServesNothingWhenTheDropFails) {
+    static const char broken[] = "zz@1.rec";
+    static const size_t sizes[] = {5000};
+    reg_entry_t e = MakeEntry("a", "1", 0);
+    char path[PATH_MAX * 2];
+
+    boot(true);
+    TEST_ASSERT_EQUAL_INT(0, installImage("a:1", 1, sizes, 1));
+    resizePartition(SIM_UNITS / 2);
+    plantUnreadable(entryDir, broken);
+    reboot();
+    TEST_ASSERT_LESS_THAN_INT(0, RegistryLoad(&e, &wapp));
+    TEST_ASSERT_LESS_THAN_INT(0, store->ops->init(store));
+    TEST_ASSERT_EQUAL_UINT32(SIM_UNITS / 2, freeUnits());
+
+    TEST_ASSERT_EQUAL_INT(0, installImage("a:1", 1, sizes, 1));
+    verifyEntry("a", "1", 1, sizes, 1);
+    snprintf(path, sizeof(path), "%s/%s", entryDir, broken);
+    removeTree(path);
+    reboot();
+    TEST_ASSERT_EQUAL_INT(0, store->ops->init(store));
+    verifyEntry("a", "1", 1, sizes, 1);
+    checkInvariants();
+}
+
+/* The blob records go last, so a reset during a drop leaves the reason. */
+TEST(registry_page, Restart_AfterACutDrop_FinishesIt) {
+    static const size_t sizes[] = {5000};
+    uint8_t digests[4][REGISTRY_DIGEST_LEN];
+    registry_key_t keys[4];
+
+    boot(true);
+    TEST_ASSERT_EQUAL_INT(0, installImage("a:1", 1, sizes, 1));
+    resizePartition(SIM_UNITS / 2);
+    plantUnreadable(entryDir, "zz@1.rec");
+    reboot();
+    TEST_ASSERT_LESS_THAN_INT(0, store->ops->init(store));
+    TEST_ASSERT_EQUAL_INT(1, store->ops->blobList(store, digests, 4));
+    {
+        char path[PATH_MAX * 2];
+
+        snprintf(path, sizeof(path), "%s/zz@1.rec", entryDir);
+        removeTree(path);
+    }
+    reboot();
+    TEST_ASSERT_EQUAL_INT(0, store->ops->init(store));
+    TEST_ASSERT_EQUAL_INT(0, store->ops->blobList(store, digests, 4));
+    TEST_ASSERT_EQUAL_INT(0, store->ops->recList(store, keys, 4));
+}
+
+TEST(registry_page, Restart_WithARecordItCannotRead_KeepsTheOtherImages) {
+    static const char hex[] =
+        "aa00000000000000000000000000000000000000000000000000000000000001";
+    static const size_t sizes[] = {9000};
+
+    boot(true);
+    TEST_ASSERT_EQUAL_INT(0, installImage("a:1", 1, sizes, 1));
+    plantUnreadable(blobDir, hex);
+    reboot();
+    verifyEntry("a", "1", 1, sizes, 1);
+}
+
+/* Bytes that cannot be read are no proof of a move. */
+TEST(registry_page, Restart_WithOlderRecordsItCannotCheck_ChecksThemLater) {
+    static const size_t sizes[] = {9000};
+
+    boot(true);
+    TEST_ASSERT_EQUAL_INT(0, installImage("a:1", 1, sizes, 1));
+    makeRecordsOlder();
+    reboot();
+    sim.mapFails = true;
+    TEST_ASSERT_EQUAL_INT(-ENOMEM, store->ops->init(store));
+    sim.mapFails = false;
+    reboot();
+    verifyEntry("a", "1", 1, sizes, 1);
+    checkInvariants();
+}
+
+TEST(registry_page, RecordRead_TellsAFailureFromAMissingRecord) {
+    uint8_t buf[8];
+    char under[PATH_MAX * 2];
+
+    boot(true);
+    TEST_ASSERT_EQUAL_INT(0, store->ops->init(store));
+    TEST_ASSERT_EQUAL_INT(0, RegFilesPut(blobDir, "r", buf, 4));
+    TEST_ASSERT_EQUAL_INT(4, RegFilesGet(blobDir, "r", buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_INT(-ENOENT, RegFilesGet(blobDir, "no", buf, 8));
+    plantUnreadable(blobDir, "dir");
+    TEST_ASSERT_EQUAL_INT(-EIO, RegFilesGet(blobDir, "dir", buf, 8));
+    snprintf(under, sizeof(under), "%s/r", blobDir);
+    TEST_ASSERT_EQUAL_INT(-ENOTDIR, RegFilesGet(under, "x", buf, 8));
 }
 
 TEST(registry_page, Restart_DiscardsABlobRecordThatOverlapsAnother) {
@@ -714,6 +954,16 @@ static uint32_t storeFreeUnits(void) {
     return cap.freeBytes / SIM_UNIT;
 }
 
+static void digestOf(uint8_t out[REGISTRY_DIGEST_LEN], const uint8_t *data,
+                     size_t len) {
+    void *sha = PlatformSha256New();
+
+    TEST_ASSERT_NOT_NULL(sha);
+    PlatformSha256Update(sha, data, len);
+    PlatformSha256Final(sha, out);
+    PlatformSha256Free(sha);
+}
+
 static void digestFilled(uint8_t out[REGISTRY_DIGEST_LEN], uint8_t v) {
     memset(out, v, REGISTRY_DIGEST_LEN);
 }
@@ -831,8 +1081,10 @@ TEST(registry_page, Restart_KeepsAdoptedBlobsThatShareAUnit) {
 
     boot(true);
     TEST_ASSERT_EQUAL_INT(0, store->ops->init(store));
-    digestFilled(a, 0xa1);
-    digestFilled(b, 0xb2);
+    fill(sim.mem, 6000, 11);
+    fill(sim.mem + 6000, 5000, 22);
+    digestOf(a, sim.mem, 6000);
+    digestOf(b, sim.mem + 6000, 5000);
     TEST_ASSERT_EQUAL_INT(0, RegistryPageAdopt(store, a, 0, 6000));
     TEST_ASSERT_EQUAL_INT(0, RegistryPageAdopt(store, b, 6000, 5000));
 
@@ -862,6 +1114,22 @@ TEST_GROUP_RUNNER(registry_page) {
     RUN_TEST_CASE(registry_page,
                   ScatteredStore_LargestFree_IsEveryFreeUnitUnderTheRunLimit);
     RUN_TEST_CASE(registry_page, Restart_DiscardsABlobRecordPastThePartition);
+    RUN_TEST_CASE(registry_page, Restart_OnASmallerPartition_DropsTheImages);
+    RUN_TEST_CASE(registry_page, Restart_OnALargerPartition_DropsTheImages);
+    RUN_TEST_CASE(registry_page,
+                  Restart_WithOlderRecordsInPlace_KeepsTheImages);
+    RUN_TEST_CASE(registry_page,
+                  Restart_WithOlderRecordsAfterAMove_DropsTheImages);
+    RUN_TEST_CASE(registry_page,
+                  Restart_AfterAMoveUnderAnOlderEngine_KeepsOnlyItsImages);
+    RUN_TEST_CASE(registry_page,
+                  Restart_AfterAMove_ServesNothingWhenTheDropFails);
+    RUN_TEST_CASE(registry_page,
+                  Restart_WithARecordItCannotRead_KeepsTheOtherImages);
+    RUN_TEST_CASE(registry_page,
+                  Restart_WithOlderRecordsItCannotCheck_ChecksThemLater);
+    RUN_TEST_CASE(registry_page, RecordRead_TellsAFailureFromAMissingRecord);
+    RUN_TEST_CASE(registry_page, Restart_AfterACutDrop_FinishesIt);
     RUN_TEST_CASE(registry_page,
                   Restart_DiscardsABlobRecordThatOverlapsAnother);
     RUN_TEST_CASE(registry_page, Restart_RemovesAStrayStageFile);

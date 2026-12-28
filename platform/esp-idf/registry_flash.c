@@ -353,6 +353,7 @@ size_t PlatformRegistryStores(registry_store_t **out, size_t max) {
     g_cfg.units = part->size / UNIT_SIZE;
     if (g_cfg.units > REGISTRY_PAGE_MAX_UNITS)
         g_cfg.units = REGISTRY_PAGE_MAX_UNITS;
+    g_cfg.base = part->address;
     /* Pages map by absolute page number, so a partition off a page boundary
      * keeps each blob in one run, which maps at any offset. */
     g_cfg.scattered = part->address % UNIT_SIZE == 0;
