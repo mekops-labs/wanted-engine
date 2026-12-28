@@ -24,12 +24,14 @@ CONFIG_SPI_FLASH_AUTO_SUSPEND=y
 
 # Wi-Fi transmit buffers are DMA memory, about 1.6 KB each. Reserved at boot,
 # they do not depend on a free internal block of that size later. lwIP and the
-# other Wi-Fi buffers go to PSRAM. The receive values are the driver defaults.
+# other Wi-Fi buffers go to PSRAM. The receive values and the out-of-order limit
+# are the defaults without that option, which would lift the limit.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER=y
 CONFIG_ESP_WIFI_STATIC_TX_BUFFER_NUM=6
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10
 CONFIG_ESP_WIFI_RX_BA_WIN=6
+CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS=4
 
 # Console over USB-Serial/JTAG (XIAO ESP32-S3).
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
