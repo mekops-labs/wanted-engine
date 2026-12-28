@@ -1446,7 +1446,170 @@ TEST(pipe_eof, TheLastConsoleWriterDecidesWhetherASharedStreamEnds) {
     wapp = VfsInit();
 }
 
+/* A second wapp whose slot `path` is on pipe `name`. */
+static vfs_ctx_t otherOn(const char *owner, const char *path, const char *name,
+                         pipe_eof_t eof) {
+    vfs_ctx_t v = VfsInit();
+    slotOn(v, owner, path, name, eof);
+    return v;
+}
+
+TEST(pipe_eof, ADeletedRunGoesWithTheConsumerThatHeldItsPipe) {
+    vfs_ctx_t sink = otherOn("sink", "<stdin>", "x", PIPE_EOF_NONE);
+    wappOut("x", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "old", 3));
+    wappDeleted(0);
+    VfsDestroy(&sink);
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, peerRead("/dev/pipe/x"));
+}
+
+TEST(pipe_eof, ADeletedRunGoesWithThePeerWriterThatHeldItsPipe) {
+    int w = peerOpen("/dev/pipe/feed", VFS_O_WRONLY);
+    wappOut("feed", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "old", 3));
+    wappDeleted(0);
+    VfsClose(peer, w);
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, peerRead("/dev/pipe/feed"));
+}
+
+/* "a" and "job" share a pipe and both end; `lastWrites` lets "job" write. */
+static void twoEndedWriters(bool lastWrites) {
+    vfs_ctx_t a = otherOn("a", "<stdout>", "feed", PIPE_EOF_ANY);
+    wappOut("feed", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(1, VfsWrite(a, VFS_STDOUT, "a", 1));
+    if (lastWrites)
+        TEST_ASSERT_EQUAL_INT(1, VfsWrite(wapp, VFS_STDOUT, "j", 1));
+    VfsDestroy(&a);
+    wappEnds(0);
+    wapp = VfsInit();
+}
+
+TEST(pipe_eof, ASharedStreamGoesWithTheLastOfItsDeletedWriters) {
+    const char *const order[2][2] = {{"a", "job"}, {"job", "a"}};
+    for (int i = 0; i < 4; i++) {
+        twoEndedWriters(i % 2 != 0);
+        PipeWappDeleted(estore, order[i / 2][0]);
+        PipeWappDeleted(estore, order[i / 2][1]);
+        TEST_ASSERT_EQUAL_INT(-EAGAIN, peerRead("/dev/pipe/feed"));
+    }
+}
+
+TEST(pipe_eof, ASharedStreamStaysWhileOneOfItsWritersIsNotDeleted) {
+    twoEndedWriters(true);
+    PipeWappDeleted(estore, "job");
+    TEST_ASSERT_EQUAL_INT(2, peerRead("/dev/pipe/feed"));
+}
+
+TEST(pipe_eof, ADeletedServicesBytesOutliveAnEndedJobOnItsPipe) {
+    vfs_ctx_t svc = otherOn("svc", "<stdout>", "feed", PIPE_EOF_NONE);
+    TEST_ASSERT_EQUAL_INT(1, VfsWrite(svc, VFS_STDOUT, "s", 1));
+    VfsDestroy(&svc);
+    PipeWappDeleted(estore, "svc");
+    wappOut("feed", PIPE_EOF_ANY);
+    wappDeleted(0);
+    TEST_ASSERT_EQUAL_INT(1, peerRead("/dev/pipe/feed"));
+}
+
+TEST(pipe_eof, ACleanRunTakesTheOutputOfItsFailedRunsWithIt) {
+    wappOut("job.out", PIPE_EOF_OK);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "bad", 3));
+    wappDeleted(3);
+    wappOut("job.out", PIPE_EOF_OK);
+    TEST_ASSERT_EQUAL_INT(4, VfsWrite(wapp, VFS_STDOUT, "good", 4));
+    wappDeleted(0);
+    TEST_ASSERT_EQUAL_INT(-EAGAIN, peerRead("/dev/pipe/job.out"));
+}
+
+/* Out and err of one wapp on one pipe: whether its end is seen. */
+static int sharedSlotsRead(pipe_eof_t out, pipe_eof_t err, int32_t code) {
+    wappOut("feed", out);
+    slotOn(wapp, "job", "<stderr>", "feed", err);
+    int r = peerOpen("/dev/pipe/feed", VFS_O_RDONLY);
+    wappEnds(code);
+    wapp = VfsInit();
+    int n = VfsRead(peer, r, (char[4]){0}, 4);
+    VfsClose(peer, r);
+    return n;
+}
+
+TEST(pipe_eof, EitherSlotOfAWappEndsTheStreamTheyShare) {
+    TEST_ASSERT_EQUAL_INT(0, sharedSlotsRead(PIPE_EOF_NONE, PIPE_EOF_ANY, 0));
+    TEST_ASSERT_EQUAL_INT(0, sharedSlotsRead(PIPE_EOF_ANY, PIPE_EOF_NONE, 0));
+    TEST_ASSERT_EQUAL_INT(0, sharedSlotsRead(PIPE_EOF_OK, PIPE_EOF_ANY, 3));
+    TEST_ASSERT_EQUAL_INT(-EAGAIN,
+                          sharedSlotsRead(PIPE_EOF_OK, PIPE_EOF_NONE, 3));
+}
+
+TEST(pipe_eof, ADeletedRunYieldsItsPlaceWhenTheStoreIsFull) {
+    /* A peer still holds every pipe of the deleted runs. */
+    int held[CONFIG_WANTED_PIPE_MAX_PIPES];
+    for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
+        bool in = i == 0;
+        if (in)
+            wappIn("job.in", PIPE_EOF_ANY);
+        else
+            wappOut("job.out", PIPE_EOF_ANY);
+        held[i] = in ? peerOpen("/dev/pipe/job.in", VFS_O_WRONLY)
+                     : peerOpen("/dev/pipe/job.out", VFS_O_RDONLY);
+        if (!in)
+            TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "old", 3));
+        wappDeleted(0);
+    }
+
+    /* The pipe with no unread bytes goes first. */
+    wappOut("job.out", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "new", 3));
+    for (int i = 1; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++)
+        peerGets(held[i], "old");
+    TEST_ASSERT_EQUAL_INT(-EPIPE, VfsWrite(peer, held[0], "x", 1));
+
+    /* A new pipe takes the place of a drained one; its reader sees the end. */
+    slotOn(wapp, "job", "<stderr>", "job.err", PIPE_EOF_ANY);
+    TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDERR, "err", 3));
+    for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
+        if (i > 0)
+            TEST_ASSERT_EQUAL_INT(0, VfsRead(peer, held[i], (char[4]){0}, 4));
+        VfsClose(peer, held[i]);
+    }
+    TEST_ASSERT_EQUAL_INT(3, peerRead("/dev/pipe/job.err"));
+    TEST_ASSERT_EQUAL_INT(3, peerRead("/dev/pipe/job.out"));
+}
+
+TEST(pipe_eof, AReaderThatLosesUnreadBytesGetsAnError) {
+    int held[CONFIG_WANTED_PIPE_MAX_PIPES];
+    for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
+        wappOut("job.out", PIPE_EOF_ANY);
+        held[i] = peerOpen("/dev/pipe/job.out", VFS_O_RDONLY);
+        TEST_ASSERT_EQUAL_INT(3, VfsWrite(wapp, VFS_STDOUT, "old", 3));
+        wappDeleted(0);
+    }
+    /* One place is taken and then used again, which must not hide the loss. */
+    int lost = 0;
+    for (int i = 0; i < 2 * CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
+        wappOut("job.out", PIPE_EOF_ANY);
+        int r = peerOpen("/dev/pipe/job.out", VFS_O_RDONLY);
+        wappDeleted(0);
+        VfsClose(peer, r);
+    }
+    for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
+        int n = VfsRead(peer, held[i], (char[4]){0}, 4);
+        TEST_ASSERT_TRUE(n == 3 || n == -EIO);
+        lost += n == -EIO;
+        VfsClose(peer, held[i]);
+    }
+    TEST_ASSERT_EQUAL_INT(1, lost);
+}
+
 TEST_GROUP_RUNNER(pipe_eof) {
+    RUN_TEST_CASE(pipe_eof, ACleanRunTakesTheOutputOfItsFailedRunsWithIt);
+    RUN_TEST_CASE(pipe_eof, AReaderThatLosesUnreadBytesGetsAnError);
+    RUN_TEST_CASE(pipe_eof, ADeletedRunGoesWithTheConsumerThatHeldItsPipe);
+    RUN_TEST_CASE(pipe_eof, ADeletedRunGoesWithThePeerWriterThatHeldItsPipe);
+    RUN_TEST_CASE(pipe_eof, ASharedStreamGoesWithTheLastOfItsDeletedWriters);
+    RUN_TEST_CASE(pipe_eof, ASharedStreamStaysWhileOneOfItsWritersIsNotDeleted);
+    RUN_TEST_CASE(pipe_eof, ADeletedServicesBytesOutliveAnEndedJobOnItsPipe);
+    RUN_TEST_CASE(pipe_eof, EitherSlotOfAWappEndsTheStreamTheyShare);
+    RUN_TEST_CASE(pipe_eof, ADeletedRunYieldsItsPlaceWhenTheStoreIsFull);
     RUN_TEST_CASE(pipe_eof, AReaderThatOpensBeforeTheNextRunGetsOnlyThatRun);
     RUN_TEST_CASE(pipe_eof,
                   AnOpenReaderDrainsTheDeletedRunAndTheNextRunIsApart);

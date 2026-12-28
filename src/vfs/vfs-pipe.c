@@ -23,7 +23,18 @@
 /* Recheck cadence for a blocked call that has no ready event to sleep on. */
 #define PIPE_POLL_INTERVAL_NS 1000000ULL /* 1 ms */
 
+/* A wapp whose console feeds a pipe. The entry stays after the wapp left: until
+ * its delete if it ended the stream, or else until its bytes are read. */
+typedef struct {
+    char wapp[WAPP_MAX_NAME_LEN]; /* "" for a free entry */
+    int slots;                    /* its attached slots */
+    bool ends;                    /* one of its slots ends the stream */
+    bool wrote;                   /* it wrote some of the buffered bytes */
+} pipe_feeder_t;
+
 typedef struct named_pipe_t {
+    uint32_t gen; /* counts the uses of this store entry */
+    uint32_t cut; /* bit n: the use n+1 before this one lost unread bytes */
     char name[PIPE_NAME_MAX + 1];
     uint8_t buf[CONFIG_WANTED_PIPE_BUF_SIZE];
     size_t rpos;
@@ -37,15 +48,16 @@ typedef struct named_pipe_t {
     /* A console slot's pipe outlives the wapp holding it, so the gap while a
      * writer restarts reads as "nothing yet" rather than end-of-stream. */
     bool persistent;
-    /* The last console writer left under its eof option: the stream reads as
-     * ended until a writer attaches again. */
+    /* The last wapp whose console wrote left under its eof option: the stream
+     * reads as ended until a writer attaches again. */
     bool end_on_exit;
     /* An eof reader left: writers get -EPIPE until a reader attaches. */
     bool reader_gone;
-    /* The wapp whose end ended the stream, "" for none. */
-    char endedBy[WAPP_MAX_NAME_LEN];
-    /* The wapp whose console wrote every buffered byte, "" for a mix. */
-    char source[WAPP_MAX_NAME_LEN];
+    /* The wapp whose end set reader_gone, "" once it is deleted. */
+    char goneReader[WAPP_MAX_NAME_LEN];
+    pipe_feeder_t feeders[CONFIG_WANTED_MAX_WAPPS];
+    /* A writer by path wrote some of the buffered bytes. */
+    bool foreign;
     bool active;
     /* Ready events of the wapps blocked on this pipe, one entry per wapp. */
     plat_ready_t *waiters[CONFIG_WANTED_MAX_WAPPS];
@@ -76,6 +88,7 @@ typedef struct pipe_scope_t {
 
 typedef struct pipe_handle_t {
     named_pipe_t *pipe; /* NULL for root directory handle */
+    uint32_t gen;       /* the pipe's, at the open */
     int flags;
     bool is_root;
 } pipe_handle_t;
@@ -301,18 +314,71 @@ static void releasePipe(named_pipe_t *p) {
         p->active = false;
 }
 
+/* A free entry, or in a full store the pipe of a deleted run with the fewest
+ * unread bytes: the descriptors still open on it then read as ended. */
 static named_pipe_t *allocPipe(pipe_store_t *store, const char *name) {
+    named_pipe_t *p = NULL;
     for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
-        if (!store->pipes[i].active) {
-            named_pipe_t *p = &store->pipes[i];
-            memset(p, 0, sizeof(*p));
-            strncpy(p->name, name, PIPE_NAME_MAX);
-            p->name[PIPE_NAME_MAX] = '\0';
-            p->active = true;
-            return p;
+        named_pipe_t *at = &store->pipes[i];
+        if (!at->active) {
+            p = at;
+            break;
         }
+        if (at->name[0] == '\0' && (p == NULL || at->data_len < p->data_len))
+            p = at;
+    }
+    if (p == NULL)
+        return NULL;
+    uint32_t gen = p->gen + 1;
+    uint32_t cut = (p->cut << 1) | (p->active && p->data_len > 0 ? 1U : 0U);
+    memset(p, 0, sizeof(*p));
+    p->gen = gen;
+    p->cut = cut;
+    strncpy(p->name, name, PIPE_NAME_MAX);
+    p->name[PIPE_NAME_MAX] = '\0';
+    p->active = true;
+    return p;
+}
+
+/* Whether `h` lost its pipe: another one took the store entry. */
+static bool handleStale(const pipe_handle_t *h) {
+    return h->gen != h->pipe->gen;
+}
+
+/* What a reader of a lost pipe gets: end of stream, or -EIO when it had unread
+ * bytes, also when that is too long ago to tell. */
+static int staleRead(const pipe_handle_t *h) {
+    uint32_t age = h->pipe->gen - h->gen;
+    return age > 32 || ((h->pipe->cut >> (age - 1)) & 1U) != 0 ? -EIO : 0;
+}
+
+/* The entry of `wapp` among the feeders, or a free one for "". */
+static pipe_feeder_t *feederFind(named_pipe_t *p, const char *wapp) {
+    for (size_t i = 0; i < CONFIG_WANTED_MAX_WAPPS; i++) {
+        if (strcmp(p->feeders[i].wapp, wapp) == 0)
+            return &p->feeders[i];
     }
     return NULL;
+}
+
+static bool feedersLeft(const named_pipe_t *p) {
+    for (size_t i = 0; i < CONFIG_WANTED_MAX_WAPPS; i++) {
+        if (p->feeders[i].wapp[0] != '\0')
+            return true;
+    }
+    return false;
+}
+
+/* Give up the name of a pipe whose stream ended with wapps that are all
+ * deleted, once no console slot or peer writer holds it; free it when unused.
+ * Nameless, it serves the descriptors still open until they close. */
+static void settlePipe(named_pipe_t *p) {
+    bool outOver =
+        p->end_on_exit && p->writers <= 0 && !p->foreign && !feedersLeft(p);
+    bool inOver = p->reader_gone && p->goneReader[0] == '\0';
+    if (p->conWriters <= 0 && p->conReaders <= 0 && (outOver || inOver))
+        p->name[0] = '\0';
+    releasePipe(p);
 }
 
 /* Wake every wapp blocked on `p`. A change that no waiter needs costs the
@@ -362,6 +428,17 @@ static int blockOn(pipe_store_t *store, named_pipe_t *p, plat_ready_t *ready,
     return rc == -EINTR ? -EINTR : 0;
 }
 
+/* No byte is left, so nobody's are. */
+static void ringEmptied(named_pipe_t *p) {
+    p->foreign = false;
+    for (size_t i = 0; i < CONFIG_WANTED_MAX_WAPPS; i++) {
+        pipe_feeder_t *f = &p->feeders[i];
+        f->wrote = false;
+        if (f->slots <= 0 && !f->ends)
+            memset(f, 0, sizeof(*f));
+    }
+}
+
 static int ringRead(named_pipe_t *p, void *buf, size_t nbyte) {
     size_t n = nbyte < p->data_len ? nbyte : p->data_len;
     size_t first = CONFIG_WANTED_PIPE_BUF_SIZE - p->rpos;
@@ -373,6 +450,8 @@ static int ringRead(named_pipe_t *p, void *buf, size_t nbyte) {
     }
     p->rpos = (p->rpos + n) % CONFIG_WANTED_PIPE_BUF_SIZE;
     p->data_len -= n;
+    if (p->data_len == 0)
+        ringEmptied(p);
     pipeNotify(p);
     return (int)n;
 }
@@ -384,10 +463,11 @@ static int ringWrite(named_pipe_t *p, const char *from, const void *buf,
     size_t n = nbyte < space ? nbyte : space;
     if (n == 0)
         return -EAGAIN;
-    if (p->data_len == 0)
-        memcpy(p->source, from, strlen(from) + 1);
-    else if (strcmp(p->source, from) != 0)
-        p->source[0] = '\0';
+    pipe_feeder_t *f = from[0] != '\0' ? feederFind(p, from) : NULL;
+    if (f != NULL)
+        f->wrote = true;
+    else
+        p->foreign = true;
 
     size_t wpos = (p->rpos + p->data_len) % CONFIG_WANTED_PIPE_BUF_SIZE;
     size_t first = CONFIG_WANTED_PIPE_BUF_SIZE - wpos;
@@ -496,12 +576,12 @@ void *PipeDriver_Open(vfs_ctx_t c, const vfs_driver_t *drv,
          * from "no writer has ever attached" (keep blocking). */
         p->writer_seen = true;
     } else {
-        if (p->reader_gone)
-            p->endedBy[0] = '\0';
         p->readers++;
         p->reader_gone = false;
+        p->goneReader[0] = '\0';
     }
     pipeNotify(p);
+    h->gen = p->gen;
     PlatformMutexUnlock(store->lock);
 
     h->pipe = p;
@@ -522,14 +602,16 @@ int PipeDriver_Close(vfs_ctx_t c, const vfs_driver_t *drv, void *handle) {
         pipe_store_t *store = (pipe_store_t *)drv->ctx;
         named_pipe_t *p = h->pipe;
         PlatformMutexLock(store->lock);
-        if ((h->flags & 3) == VFS_O_WRONLY)
-            p->writers--;
-        else
-            p->readers--;
-        pipeNotify(p);
-        /* Keep the pipe alive while data is pending so a later reader (possibly
-         * in another wapp) can still drain it. */
-        releasePipe(p);
+        if (!handleStale(h)) {
+            if ((h->flags & 3) == VFS_O_WRONLY)
+                p->writers--;
+            else
+                p->readers--;
+            pipeNotify(p);
+            /* Keep the pipe alive while data is pending so a later reader
+             * (possibly in another wapp) can still drain it. */
+            settlePipe(p);
+        }
         PlatformMutexUnlock(store->lock);
     }
     WantedFree(h);
@@ -548,6 +630,11 @@ int PipeDriver_Read(int wakeFd, plat_ready_t *ready, const vfs_driver_t *drv,
 
     for (;;) {
         PlatformMutexLock(store->lock);
+        if (handleStale(h)) {
+            int n = staleRead(h);
+            PlatformMutexUnlock(store->lock);
+            return n;
+        }
         if (p->data_len > 0) {
             int n = ringRead(p, buf, nbyte);
             PlatformMutexUnlock(store->lock);
@@ -585,7 +672,8 @@ int PipeDriver_Write(int wakeFd, plat_ready_t *ready, const vfs_driver_t *drv,
 
     for (;;) {
         PlatformMutexLock(store->lock);
-        int n = p->reader_gone ? -EPIPE : ringWrite(p, "", buf, nbyte);
+        int n = handleStale(h) || p->reader_gone ? -EPIPE
+                                                 : ringWrite(p, "", buf, nbyte);
         if (n != -EAGAIN || nonblock) {
             PlatformMutexUnlock(store->lock);
             return n;
@@ -612,7 +700,10 @@ static int pipePoll(vfs_ctx_t c, const vfs_driver_t *drv, void *handle,
 
     pipe_store_t *store = (pipe_store_t *)drv->ctx;
     PlatformMutexLock(store->lock);
-    int r = ringPoll(h->pipe, (h->flags & 3) == VFS_O_WRONLY, avail);
+    bool writer = (h->flags & 3) == VFS_O_WRONLY;
+    int r = VFS_POLL_HUP | (writer ? VFS_POLL_OUT : VFS_POLL_IN);
+    if (!handleStale(h))
+        r = ringPoll(h->pipe, writer, avail);
     PlatformMutexUnlock(store->lock);
     return r;
 }
@@ -812,9 +903,9 @@ static void _bWatch(vfs_driver_ctx_t dctx, int fd, plat_ready_t *ready,
     if (h == NULL || h->pipe == NULL || ready == NULL)
         return;
     PlatformMutexLock(s->store->lock);
-    if (arm)
+    if (arm && !handleStale(h))
         waitAdd(h->pipe, ready);
-    else
+    else if (!arm)
         waitDel(h->pipe, ready);
     PlatformMutexUnlock(s->store->lock);
 }
@@ -878,6 +969,20 @@ static bool consoleEnds(const pipe_console_t *c) {
     return c->eof == PIPE_EOF_OK && c->exitCode != NULL && *c->exitCode == 0;
 }
 
+/* One console slot of `wapp` leaves `p`. Whether the wapp ends the stream: any
+ * of its slots does. */
+static bool feederLeaves(named_pipe_t *p, const char *wapp, bool ends) {
+    pipe_feeder_t *f = wapp[0] != '\0' ? feederFind(p, wapp) : NULL;
+    if (f == NULL)
+        return ends;
+    f->slots--;
+    f->ends = f->ends || ends;
+    ends = f->ends;
+    if (f->slots <= 0 && !ends && !f->wrote)
+        memset(f, 0, sizeof(*f));
+    return ends;
+}
+
 static void consoleDetach(pipe_console_t *c) {
     bool ends = consoleEnds(c);
     PlatformMutexLock(c->store->lock);
@@ -890,21 +995,21 @@ static void consoleDetach(pipe_console_t *c) {
             if (ends && p->readers <= 0) {
                 p->data_len = 0;
                 p->rpos = 0;
+                ringEmptied(p);
                 p->reader_gone = true;
-                memcpy(p->endedBy, c->owner, sizeof(p->endedBy));
+                memcpy(p->goneReader, c->owner, sizeof(p->goneReader));
             }
         } else {
             p->conWriters--;
             if (p->writers > 0)
                 p->writers--;
-            /* The last console writer to leave decides for the stream. */
+            ends = feederLeaves(p, c->owner, ends);
+            /* The last wapp to leave decides for the stream. */
             if (p->conWriters <= 0)
                 p->end_on_exit = ends;
-            if (p->end_on_exit)
-                memcpy(p->endedBy, c->owner, sizeof(p->endedBy));
         }
         pipeNotify(p);
-        releasePipe(p);
+        settlePipe(p);
     }
     PlatformMutexUnlock(c->store->lock);
 }
@@ -1058,6 +1163,21 @@ void PipeConsoleOwner(vfs_driver_t *drv, const char *wapp) {
     size_t n = boundedLen(wapp, sizeof(c->owner) - 1);
     memcpy(c->owner, wapp, n);
     c->owner[n] = '\0';
+    if (c->forRead || n == 0)
+        return;
+
+    PlatformMutexLock(c->store->lock);
+    named_pipe_t *p = findPipe(c->store, c->name);
+    pipe_feeder_t *f = p != NULL ? feederFind(p, c->owner) : NULL;
+    if (p != NULL && f == NULL)
+        f = feederFind(p, "");
+    /* Without an entry its bytes count as foreign, so they stay. */
+    if (f != NULL) {
+        memcpy(f->wapp, c->owner, sizeof(f->wapp));
+        if (f->slots++ == 0)
+            f->ends = false;
+    }
+    PlatformMutexUnlock(c->store->lock);
 }
 
 void PipeWappDeleted(pipe_store_t *store, const char *wapp) {
@@ -1066,18 +1186,16 @@ void PipeWappDeleted(pipe_store_t *store, const char *wapp) {
     PlatformMutexLock(store->lock);
     for (int i = 0; i < CONFIG_WANTED_PIPE_MAX_PIPES; i++) {
         named_pipe_t *p = &store->pipes[i];
-        if (!p->active || p->conWriters > 0 || p->conReaders > 0 ||
-            strncmp(p->endedBy, wapp, sizeof(p->endedBy)) != 0)
+        if (!p->active)
             continue;
-        /* Another writer's bytes, or a peer still writing, keep the pipe. */
-        if (!p->reader_gone &&
-            (p->writers > 0 ||
-             (p->data_len > 0 && strcmp(p->source, p->endedBy) != 0)))
-            continue;
-        /* Nameless, it serves the descriptors still open until they close. */
-        p->name[0] = '\0';
-        p->endedBy[0] = '\0';
-        releasePipe(p);
+        pipe_feeder_t *f = feederFind(p, wapp);
+        bool reader = strcmp(p->goneReader, wapp) == 0;
+        if (f != NULL && f->slots <= 0 && f->ends)
+            memset(f, 0, sizeof(*f));
+        if (reader)
+            p->goneReader[0] = '\0';
+        if (f != NULL || reader)
+            settlePipe(p);
     }
     PlatformMutexUnlock(store->lock);
 }
@@ -1119,12 +1237,11 @@ vfs_driver_t *VfsPipeConsoleCreate(pipe_store_t *store, const char *name,
         return NULL;
     }
     p->persistent = true;
-    if (!forRead || p->reader_gone)
-        p->endedBy[0] = '\0';
     if (forRead) {
         p->conReaders++;
         p->readers++;
         p->reader_gone = false;
+        p->goneReader[0] = '\0';
     } else {
         p->conWriters++;
         p->writers++;
