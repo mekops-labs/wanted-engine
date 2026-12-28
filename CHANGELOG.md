@@ -17,6 +17,8 @@ Unreleased
 
 - `launch_error` reads `12` (`ENOMEM`) when a `pipe` console gets no memory. It
   read `28` (`ENOSPC`).
+- A reservation made while a wapp of the same name starts is kept. The end of
+  the launch dropped it.
 
 0.42.0 (2026-12-28)
 -------------------

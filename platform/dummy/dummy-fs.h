@@ -117,6 +117,9 @@ void DummyWappStateReset(void);
  * into a known status without a real WASM runtime. */
 int DummyWappStateSeed(const wapp_state_t *states, size_t count);
 
+/* Called inside PlatformWappStart, before the wapp has a slot. */
+void DummyWappStartHook(void (*hook)(wapp_t *wapp));
+
 /* ── Network mock control (dummy-net.c) ─────────────────────────────────── */
 
 /* Reset socket pool, buffers, and controllable results. Call in TEST_SETUP. */

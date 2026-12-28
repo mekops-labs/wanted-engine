@@ -15,6 +15,7 @@
 #include <wanted-api.h>
 #include <wanted-autoconf.h>
 #include <wanted-vfs-api.h>
+#include <wanted_malloc.h>
 
 #include "dummy-fs.h"
 
@@ -47,6 +48,7 @@ static wapp_state_t MakeState(const char *name, uint8_t id, status_t status,
 TEST_GROUP(vfs_wanted_wapps);
 
 TEST_SETUP(vfs_wanted_wapps) {
+    TEST_ASSERT_EQUAL_INT(0, WantedWappsInit());
     DummyWappStateReset();
     DummyRegistryReset();
     drv = &WantedWappsDriver;
@@ -469,6 +471,102 @@ TEST(vfs_wanted_wapps, RefusedConfigOfALiveWappHoldsNothing) {
     TEST_ASSERT_EQUAL(0, after);
 }
 
+/* ── Launch against a second writer ──────────────────────────────────────── */
+
+static wapp_t *launched;
+static const char *duringStart; /* ctl lines, NUL separated, ends empty */
+
+static void onStart(wapp_t *wapp) {
+    launched = wapp;
+    for (const char *l = duringStart; l != NULL && *l != '\0';
+         l += strlen(l) + 1)
+        ctl->Write(ctl->ctx, 0, l, strlen(l));
+}
+
+/* Start `name` from the image "img" while `lines` run inside the launch. */
+static int startDuring(const char *name, const char *lines) {
+    char path[32];
+    reg_entry_t e = {.name = "img", .version = "1", .size = 1};
+    DummyRegistrySeed(&e, 1);
+    snprintf(path, sizeof(path), "%s/ctl", name);
+    int c = OpenLeaf(path);
+    launched = NULL;
+    duringStart = lines;
+    DummyWappStartHook(onStart);
+    int rc = drv->Write(drv->ctx, c, "start img", 9);
+    DummyWappStartHook(NULL);
+    return rc;
+}
+
+static int writeConfig(const char *path, const char *json) {
+    return drv->Write(drv->ctx, OpenLeaf(path), json, strlen(json));
+}
+
+TEST(vfs_wanted_wapps, LaunchConsumesTheReservation) {
+    CreateWapp("w0");
+    heldStart();
+    CreateWapp("w1");
+    size_t reserved = heldBytes();
+    int rc = startDuring("w1", NULL);
+    WantedFree(launched);
+    size_t after = heldBytes();
+    DummyExtramHooks(NULL, NULL);
+    TEST_ASSERT_EQUAL_INT(9, rc);
+    TEST_ASSERT_GREATER_THAN(0, reserved);
+    TEST_ASSERT_LESS_THAN(reserved, after);
+}
+
+TEST(vfs_wanted_wapps, DeleteDuringALaunchFreesTheReservationOnce) {
+    CreateWapp("w0");
+    TEST_ASSERT_EQUAL_INT(9, startDuring("w0", "delete w0\0"));
+    WantedFree(launched);
+}
+
+/* The launch consumes the reservation it started from, not a newer one. */
+TEST(vfs_wanted_wapps, ReservationMadeDuringALaunchStays) {
+    CreateWapp("w0");
+    heldStart();
+    int rc = startDuring("w0", "delete w0\0create w0\0");
+    WantedFree(launched);
+    size_t kept = heldBytes();
+    DummyExtramHooks(NULL, NULL);
+    TEST_ASSERT_EQUAL_INT(9, rc);
+    TEST_ASSERT_GREATER_OR_EQUAL(sizeof(wapp_config_t), kept);
+}
+
+/* The free hook sees the block before the memory goes. */
+static size_t leftBytes;
+static size_t wipedBlocks;
+
+static void countLeft(void *ptr) {
+    for (size_t i = 0; ptr != NULL && i < HELD_MAX; i++) {
+        if (held[i].ptr != ptr || held[i].size < sizeof(wapp_config_t))
+            continue;
+        const uint8_t *b = ptr;
+        for (size_t n = 0; n < held[i].size; n++)
+            leftBytes += b[n] != 0;
+        wipedBlocks++;
+    }
+    heldFree(ptr);
+}
+
+TEST(vfs_wanted_wapps, FreedReservationHoldsNoConfig) {
+    leftBytes = wipedBlocks = 0;
+    heldStart();
+    DummyExtramHooks(heldMalloc, countLeft);
+    CreateWapp("w0");
+    int rc = writeConfig("w0/config", "{\"envs\":[\"TOKEN=secret\"]}");
+    int fd = ctl->Open(ctl->ctx, "", VFS_O_WRONLY);
+    ctl->Write(ctl->ctx, fd, "delete w0", 9);
+    CreateWapp("w1");
+    writeConfig("w1/config", "{\"envs\":[\"TOKEN=secret\"]}");
+    drv->Destroy((vfs_driver_t *)drv);
+    DummyExtramHooks(NULL, NULL);
+    TEST_ASSERT_GREATER_THAN(0, rc);
+    TEST_ASSERT_EQUAL(2, wipedBlocks);
+    TEST_ASSERT_EQUAL(0, leftBytes);
+}
+
 TEST(vfs_wanted_wapps, RootCtlCreateIsIdempotent) {
     int fd = ctl->Open(ctl->ctx, "", VFS_O_WRONLY);
     /* Re-creating the same name reuses its slot rather than exhausting the
@@ -693,6 +791,10 @@ TEST_GROUP_RUNNER(vfs_wanted_wapps) {
     RUN_TEST_CASE(vfs_wanted_wapps, ReservationHoldsOneConfigUntilDelete);
     RUN_TEST_CASE(vfs_wanted_wapps, CreateWithoutMemoryReturnsEnomem);
     RUN_TEST_CASE(vfs_wanted_wapps, RefusedConfigOfALiveWappHoldsNothing);
+    RUN_TEST_CASE(vfs_wanted_wapps, LaunchConsumesTheReservation);
+    RUN_TEST_CASE(vfs_wanted_wapps, DeleteDuringALaunchFreesTheReservationOnce);
+    RUN_TEST_CASE(vfs_wanted_wapps, ReservationMadeDuringALaunchStays);
+    RUN_TEST_CASE(vfs_wanted_wapps, FreedReservationHoldsNoConfig);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlCreateIsIdempotent);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDelete_RemovesReservation);
     RUN_TEST_CASE(vfs_wanted_wapps, RootCtlDelete_ReleasesTerminalSlot);

@@ -76,11 +76,17 @@ size_t PlatformWorkerStackSize(void) {
     return CONFIG_WANTED_WASM_WORKER_STACK_SIZE;
 }
 
+static void (*onStart)(wapp_t *wapp);
+
+void DummyWappStartHook(void (*hook)(wapp_t *wapp)) { onStart = hook; }
+
 /* Signature fixed by the platform.h PlatformWappStart contract. */
 /* cppcheck-suppress constParameterPointer */
 int PlatformWappStart(wapp_t *app) {
     if (!app)
         return -EINVAL;
+    if (onStart != NULL)
+        onStart(app);
 
     int idx = state_find(app->name);
     if (idx < 0) {
