@@ -1,8 +1,8 @@
 Changelog
 =========
 
-Unreleased
-----------
+0.42.0 (2026-12-28)
+-------------------
 
 ### Changed
 
@@ -28,6 +28,8 @@ Unreleased
   `0.0.0-<commit>`, and that firmware could not install the next one.
 - An ESP32 build stops when the supervisor and the seeded `flasher` differ in
   version.
+- `make build` for an ESP32 or RP2350 board stops when its wapps or supervisor
+  fail to build. It packaged the files of an earlier build.
 - On ESP32-S3, Wi-Fi keeps sending full-size packets when internal memory is
   fragmented. They were dropped, and a connection could hang for minutes.
 
