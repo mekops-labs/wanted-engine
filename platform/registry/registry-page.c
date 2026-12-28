@@ -5,8 +5,10 @@
 #include <sys/stat.h>
 
 #include <debug_trace.h>
+#include <platform.h>
 #include <registry-files.h>
 #include <registry-page.h>
+#include <wanted_log.h>
 #include <wanted_malloc.h>
 
 #define BLOB_MAGIC 0x314c4257U /* "WBL1" */
@@ -16,6 +18,11 @@
     (BLOB_HEADER_LEN + (REGISTRY_PAGE_MAX_EXTENTS * BLOB_EXTENT_LEN))
 #define HEX_LEN REGISTRY_META_DIGEST_HEX_LEN
 #define STAGE_NAME "_stage"
+/* A blob record names its partition's flash address in 4 KiB steps. An engine
+ * that stores none leaves it 0. No partition starts at the last step. */
+#define PLACE_SHIFT 12
+#define PLACE_NONE 0
+#define PLACE_LOST 0xffff
 #define DIR_PATH_MAX 128
 
 typedef struct {
@@ -44,6 +51,7 @@ static struct {
 typedef struct {
     uint8_t digest[REGISTRY_DIGEST_LEN];
     uint32_t length;
+    uint16_t place;
     uint8_t flags;
     registry_extent_t ext[REGISTRY_PAGE_MAX_EXTENTS];
     size_t nExt;
@@ -61,8 +69,8 @@ static uint32_t get32(const uint8_t *p) {
            ((uint32_t)p[3] << 24);
 }
 
-/* Layout: magic u32, extent count u8, flags u8, two reserved bytes, length u32,
- * digest, then each extent as an offset u32 and a length u32. */
+/* Layout: magic u32, extent count u8, flags u8, place u16, length u32, digest,
+ * then each extent as an offset u32 and a length u32. */
 static size_t encodeBlob(const blob_rec_t *b, uint8_t *out) {
     size_t off = BLOB_HEADER_LEN;
 
@@ -70,6 +78,8 @@ static size_t encodeBlob(const blob_rec_t *b, uint8_t *out) {
     put32(out, BLOB_MAGIC);
     out[4] = (uint8_t)b->nExt;
     out[5] = b->flags;
+    out[6] = (uint8_t)b->place;
+    out[7] = (uint8_t)(b->place >> 8);
     put32(out + 8, b->length);
     memcpy(out + 12, b->digest, REGISTRY_DIGEST_LEN);
     for (size_t i = 0; i < b->nExt; i++) {
@@ -91,6 +101,7 @@ static bool decodeBlob(const uint8_t *in, size_t len, blob_rec_t *b) {
         return false;
     b->nExt = n;
     b->flags = in[5];
+    b->place = (uint16_t)(in[6] | (in[7] << 8));
     b->length = get32(in + 8);
     memcpy(b->digest, in + 12, REGISTRY_DIGEST_LEN);
     for (size_t i = 0; i < n; i++) {
@@ -99,6 +110,10 @@ static bool decodeBlob(const uint8_t *in, size_t len, blob_rec_t *b) {
             get32(in + BLOB_HEADER_LEN + (i * BLOB_EXTENT_LEN) + 4);
     }
     return true;
+}
+
+static uint16_t placeNow(void) {
+    return (uint16_t)(g.cfg->base >> PLACE_SHIFT);
 }
 
 static bool unitUsed(uint32_t u) { return g.refs[u] > 0; }
@@ -313,18 +328,44 @@ static void stageExtents(blob_rec_t *b) {
     }
 }
 
+static int readBlob(const char *name, blob_rec_t *b) {
+    uint8_t rec[BLOB_REC_MAX];
+    int n = RegFilesGet(g.cfg->blobDir, name, rec, sizeof(rec));
+
+    if (n < 0)
+        return n;
+    return decodeBlob(rec, (size_t)n, b) ? 0 : -EINVAL;
+}
+
+static int writeBlob(const char *name, const blob_rec_t *b) {
+    uint8_t rec[BLOB_REC_MAX];
+    size_t n = encodeBlob(b, rec);
+
+    return RegFilesPut(g.cfg->blobDir, name, rec, n);
+}
+
+/* A blob whose record is for this partition; any other reads as absent. */
+static int loadBlob(const uint8_t digest[REGISTRY_DIGEST_LEN], blob_rec_t *b) {
+    char name[HEX_LEN + 1];
+    int rc;
+
+    RegistryDigestToHex(digest, name);
+    rc = readBlob(name, b);
+    if (rc < 0)
+        return rc;
+    return b->place == placeNow() ? 0 : -ENOENT;
+}
+
 static int _StageEnd(registry_store_t *s, void *stage,
                      const uint8_t digest[REGISTRY_DIGEST_LEN], size_t len) {
     char name[HEX_LEN + 1];
-    uint8_t rec[BLOB_REC_MAX];
     blob_rec_t b;
-    size_t n;
     int rc;
 
     (void)s;
     (void)stage;
     RegistryDigestToHex(digest, name);
-    if (RegFilesGet(g.cfg->blobDir, name, rec, sizeof(rec)) > 0) {
+    if (loadBlob(digest, &b) == 0) {
         freeStageUnits();
         return 0;
     }
@@ -335,12 +376,12 @@ static int _StageEnd(registry_store_t *s, void *stage,
     memset(&b, 0, sizeof(b));
     memcpy(b.digest, digest, REGISTRY_DIGEST_LEN);
     b.length = (uint32_t)len;
+    b.place = placeNow();
     stageExtents(&b);
-    n = encodeBlob(&b, rec);
 
     rc = barrier();
     if (rc == 0)
-        rc = RegFilesPut(g.cfg->blobDir, name, rec, n);
+        rc = writeBlob(name, &b);
     if (rc < 0) {
         freeStageUnits();
         return rc;
@@ -353,18 +394,6 @@ static void _StageAbort(registry_store_t *s, void *stage) {
     (void)s;
     (void)stage;
     freeStageUnits();
-}
-
-static int loadBlob(const uint8_t digest[REGISTRY_DIGEST_LEN], blob_rec_t *b) {
-    char name[HEX_LEN + 1];
-    uint8_t rec[BLOB_REC_MAX];
-    int n;
-
-    RegistryDigestToHex(digest, name);
-    n = RegFilesGet(g.cfg->blobDir, name, rec, sizeof(rec));
-    if (n < 0)
-        return n;
-    return decodeBlob(rec, (size_t)n, b) ? 0 : -ENOENT;
 }
 
 static int _BlobMap(registry_store_t *s,
@@ -551,19 +580,196 @@ static bool claimBlob(const blob_rec_t *b) {
     return true;
 }
 
+/* Claims the units of each blob on this partition. A record that is damaged,
+ * or names units it cannot have, goes. */
 static int visitRebuild(const char *name, void *arg) {
     uint8_t digest[REGISTRY_DIGEST_LEN];
     blob_rec_t b;
+    int rc;
 
     (void)arg;
     if (RegistryDigestFromHex(name, strlen(name), digest) < 0)
         return 0;
-    if (loadBlob(digest, &b) < 0 || memcmp(b.digest, digest, sizeof(digest)) ||
+    rc = readBlob(name, &b);
+    if (rc == 0 && b.place != placeNow())
+        return 0;
+    if (rc < 0 || memcmp(b.digest, digest, sizeof(digest)) != 0 ||
         !claimBlob(&b)) {
         DEBUG_TRACE("registry: discarding blob record %s", name);
         RegFilesDel(g.cfg->blobDir, name);
     }
     return 0;
+}
+
+/* Whether the extents lie in the partition, make up the length, and map. */
+static bool extentsFit(const blob_rec_t *b) {
+    uint64_t end = (uint64_t)g.cfg->units * g.cfg->unit;
+    uint64_t sum = 0;
+
+    if (b->length == 0 || (b->nExt > 1 && !g.cfg->scattered))
+        return false;
+    for (size_t i = 0; i < b->nExt; i++) {
+        if ((uint64_t)b->ext[i].offset + b->ext[i].length > end)
+            return false;
+        sum += b->ext[i].length;
+    }
+    return sum == b->length;
+}
+
+/* 1 when the blob's bytes are where its record says, 0 when they are not, and
+ * a negative errno when they could not be read. */
+static int blobInPlace(const blob_rec_t *b) {
+    uint8_t digest[REGISTRY_DIGEST_LEN];
+    const uint8_t *ptr = NULL;
+    void *handle = NULL;
+    void *sha;
+    int rc;
+
+    if (!extentsFit(b))
+        return 0;
+    sha = PlatformSha256New();
+    if (sha == NULL)
+        return -ENOMEM;
+    rc = g.cfg->flash->map(g.cfg->flashCtx, b->ext, b->nExt, b->length, &ptr,
+                           &handle);
+    if (rc == 0) {
+        PlatformSha256Update(sha, ptr, b->length);
+        PlatformSha256Final(sha, digest);
+        g.cfg->flash->unmap(g.cfg->flashCtx, handle);
+        rc = memcmp(digest, b->digest, sizeof(digest)) == 0 ? 1 : 0;
+    }
+    PlatformSha256Free(sha);
+    return rc;
+}
+
+/* `changed` counts the records a pass settled. `rc` is its first failure. */
+typedef struct {
+    int changed;
+    int rc;
+} pass_t;
+
+static void passFailed(pass_t *p, int rc) {
+    if (p->rc == 0)
+        p->rc = rc;
+}
+
+/* Runs `visit` over `dir` until a pass changes nothing: a listing may skip
+ * names when files change under it. */
+static int settle(const char *dir, int (*visit)(const char *name, void *arg)) {
+    pass_t p;
+
+    do {
+        int n;
+
+        memset(&p, 0, sizeof(p));
+        n = RegFilesList(dir, visit, &p);
+        if (n < 0)
+            return n;
+    } while (p.rc == 0 && p.changed > 0);
+    return p.rc;
+}
+
+/* Gives a record that has no place one, by the digest of its bytes. */
+static int visitPlace(const char *name, void *arg) {
+    pass_t *p = arg;
+    blob_rec_t b;
+    int rc;
+
+    if (readBlob(name, &b) < 0 || b.place != PLACE_NONE)
+        return 0;
+    rc = blobInPlace(&b);
+    if (rc >= 0) {
+        b.place = rc == 1 ? placeNow() : PLACE_LOST;
+        rc = writeBlob(name, &b);
+    }
+    if (rc < 0)
+        passFailed(p, rc);
+    else
+        p->changed++;
+    return 0;
+}
+
+static bool placedElsewhere(const blob_rec_t *b) {
+    return b->place != PLACE_NONE && b->place != placeNow();
+}
+
+/* Removes an entry that lists a blob placed elsewhere. */
+static int visitLostEntry(const char *name, void *arg) {
+    pass_t *p = arg;
+    uint8_t rec[REGISTRY_RECORD_MAX];
+    registry_meta_t meta;
+    int n = RegFilesGet(g.cfg->entryDir, name, rec, sizeof(rec));
+
+    if (n < 0) {
+        if (n != -ENOENT && n != -EMSGSIZE)
+            passFailed(p, n);
+        return 0;
+    }
+    if (!RegistryRecordDecode(rec, (size_t)n, &meta))
+        return 0;
+    for (size_t i = 0; i < meta.layerCount; i++) {
+        char hex[HEX_LEN + 1];
+        blob_rec_t b;
+        int rc;
+
+        RegistryDigestToHex(meta.layerDigest[i], hex);
+        if (readBlob(hex, &b) < 0 || !placedElsewhere(&b))
+            continue;
+        rc = RegFilesDel(g.cfg->entryDir, name);
+        if (rc < 0)
+            passFailed(p, rc);
+        else
+            p->changed++;
+        break;
+    }
+    return 0;
+}
+
+static int visitLostBlob(const char *name, void *arg) {
+    pass_t *p = arg;
+    blob_rec_t b;
+    int rc;
+
+    if (readBlob(name, &b) < 0 || !placedElsewhere(&b))
+        return 0;
+    rc = RegFilesDel(g.cfg->blobDir, name);
+    if (rc < 0)
+        passFailed(p, rc);
+    else
+        p->changed++;
+    return 0;
+}
+
+static int visitCountLost(const char *name, void *arg) {
+    int *lost = arg;
+    blob_rec_t b;
+
+    if (readBlob(name, &b) == 0 && placedElsewhere(&b))
+        (*lost)++;
+    return 0;
+}
+
+/* Drops the images whose bytes are not on this partition. The blob records go
+ * after the entries, so a reset or a failure leaves the drop to the next boot.
+ * Until it is done, `loadBlob` finds none of those blobs. */
+static int dropLost(void) {
+    int lost = 0;
+    int placed = settle(g.cfg->blobDir, visitPlace);
+    int rc = RegFilesList(g.cfg->blobDir, visitCountLost, &lost);
+
+    if (rc >= 0)
+        rc = 0;
+    if (lost > 0) {
+        LOG_ERROR("registry %s: dropping %d blobs that are not on the "
+                  "partition at 0x%x",
+                  g.cfg->name, lost, (unsigned)g.cfg->base);
+        rc = settle(g.cfg->entryDir, visitLostEntry);
+        if (rc == 0)
+            rc = barrier();
+        if (rc == 0)
+            rc = settle(g.cfg->blobDir, visitLostBlob);
+    }
+    return rc < 0 ? rc : placed;
 }
 
 /* Creates `path` and the directories above it that are missing. */
@@ -599,8 +805,9 @@ static int _Init(registry_store_t *s) {
     memset(g.refs, 0, sizeof(g.refs));
     memset(g.adopted, 0, sizeof(g.adopted));
     memset(&g.stage, 0, sizeof(g.stage));
+    rc = dropLost();
     RegFilesList(g.cfg->blobDir, visitRebuild, NULL);
-    return 0;
+    return rc;
 }
 
 static const registry_store_ops_t ops = {
@@ -632,9 +839,7 @@ int RegistryPageAdopt(registry_store_t *s,
                       const uint8_t digest[REGISTRY_DIGEST_LEN],
                       uint32_t offset, uint32_t length) {
     char name[HEX_LEN + 1];
-    uint8_t rec[BLOB_REC_MAX];
     blob_rec_t b;
-    size_t n;
     int rc;
 
     (void)s;
@@ -645,6 +850,7 @@ int RegistryPageAdopt(registry_store_t *s,
     memset(&b, 0, sizeof(b));
     memcpy(b.digest, digest, REGISTRY_DIGEST_LEN);
     b.length = length;
+    b.place = placeNow();
     b.flags = BLOB_FLAG_ADOPTED;
     b.nExt = 1;
     b.ext[0].offset = offset;
@@ -653,10 +859,9 @@ int RegistryPageAdopt(registry_store_t *s,
         return -EEXIST;
 
     RegistryDigestToHex(digest, name);
-    n = encodeBlob(&b, rec);
     rc = barrier();
     if (rc == 0)
-        rc = RegFilesPut(g.cfg->blobDir, name, rec, n);
+        rc = writeBlob(name, &b);
     if (rc < 0)
         markRange(offset, length, false, true);
     return rc;

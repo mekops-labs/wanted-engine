@@ -57,9 +57,12 @@ int RegFilesGet(const char *dir, const char *name, uint8_t *buf, size_t cap) {
         return rc;
     f = fopen(path, "rb");
     if (f == NULL)
-        return -ENOENT;
+        return -errno;
     r = fread(buf, 1, cap, f);
-    rc = fgetc(f) != EOF ? -EMSGSIZE : (int)r;
+    if (r == cap && fgetc(f) != EOF)
+        rc = -EMSGSIZE;
+    else
+        rc = ferror(f) ? -EIO : (int)r;
     fclose(f);
     return rc;
 }
