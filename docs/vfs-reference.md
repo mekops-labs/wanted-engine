@@ -971,6 +971,11 @@ again. When no deeper mode is due 1 s after the wake, the device sleeps again
 in the same mode with the next deadline armed. An `alarm` wake resumes them as
 a key wake does.
 
+A `timer` or `alarm` wake that finds external power ends a `sleep` whose policy
+line has `battery`. The engine queues `exit sleep power`, then enters the first
+mode of the policy without `battery` as any transition does. Without such a
+mode, the device stays in `active`. `wake` still reads `timer` or `alarm`.
+
 **Board safety.** The board reports `key held` and `battery low` with
 `PowerNotify`. The engine then queues `enter off` and powers off after the
 grace, at most 3 s, with or without a policy and a responsive wapp. No policy

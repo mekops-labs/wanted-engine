@@ -19,6 +19,8 @@ Unreleased
 
 - The `idle` and `after` timers of a `battery` line in a power policy count from
   the moment external power goes. A device long on a charger slept at once.
+- A timer or alarm wake on external power ends a `sleep` marked `battery`, with
+  the event `exit sleep power`. The device went back to sleep on a charger.
 - A wapp that keeps failing no longer holds the engine's log out of the State
   Report. The logs take turns.
 

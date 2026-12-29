@@ -1248,7 +1248,7 @@ TEST(power_register, AModeTheDeviceIsInCounts) {
 /* A sleep asked for on external power still wakes and reports by its alarm. */
 TEST(power_register, AnAlarmBootReportsTheAlarmThatWokeIt) {
     startDevice();
-    setPolicy("sleep after=60 battery wake=key alarm=1800");
+    setPolicy("sleep wake=key alarm=1800");
     fake.ext = true;
     DummyPowerWakeSet(PLAT_POWER_WAKE_TIMER);
     sendCtl("mode sleep");
@@ -1345,7 +1345,71 @@ TEST(power_register, AnUnplugDuringASleepCountsFromTheWake) {
     TEST_ASSERT_NULL(strstr(events(), "enter off"));
 }
 
+/* Sleep on battery by the policy, and come up on a charger. */
+static void sleepThenCharge(const char *policyText, uint64_t seconds) {
+    startDevice();
+    setPolicy(policyText);
+    DummyPowerWakeSet(PLAT_POWER_WAKE_TIMER);
+    sendCtl("mode sleep");
+    fake.ext = false;
+    sendCtl("ready");
+    runMs(150);
+    fake.ext = true;
+    events();
+    detach(&owner);
+    PowerDevicesReset();
+    DummyPowerBootSet(PLAT_POWER_BOOT_TIMER, seconds * 1000000ULL);
+    power_device_desc_t d = mainDesc();
+    TEST_ASSERT_EQUAL_INT(0, PowerDeviceRegister(&d));
+    TEST_ASSERT_TRUE(attach(&owner, CONTROL));
+}
+
+TEST(power_register, AnAlarmWakeOnAChargerRestsInStandby) {
+    sleepThenCharge("standby idle=60\nsleep after=1800 battery alarm=600\n"
+                    "off idle=5000 battery",
+                    600);
+    TEST_ASSERT_EQUAL_STRING("exit sleep power\nenter standby\n", events());
+    TEST_ASSERT_EQUAL_STRING("active", modeName());
+    TEST_ASSERT_EQUAL_UINT32(0, PowerWakeAlarmS());
+    sendCtl("ready");
+    runMs(150);
+    TEST_ASSERT_EQUAL_STRING("standby", modeName());
+    runSeconds(10000);
+    TEST_ASSERT_EQUAL_STRING("", events());
+    fake.ext = false;
+    runSeconds(1799);
+    TEST_ASSERT_EQUAL_STRING("", events());
+    runSeconds(2);
+    TEST_ASSERT_EQUAL_STRING("enter sleep\n", events());
+}
+
+TEST(power_register, ALadderWakeOnAChargerLeavesTheSleep) {
+    sleepThenCharge("sleep after=100 battery\noff idle=1000 battery", 1000);
+    TEST_ASSERT_EQUAL_STRING("exit sleep power\n", events());
+    runSeconds(20);
+    TEST_ASSERT_EQUAL_STRING("active", modeName());
+}
+
+TEST(power_register, AWakeOnBatterySleepsAgain) {
+    startDevice();
+    setPolicy("standby idle=60\nsleep after=1800 battery alarm=600");
+    DummyPowerWakeSet(PLAT_POWER_WAKE_TIMER);
+    sendCtl("mode sleep");
+    sleepAndBoot(600);
+    TEST_ASSERT_EQUAL_STRING("exit sleep alarm\nenter sleep\n", events());
+}
+
+/* A sleep without `battery` is allowed on external power, and goes on. */
+TEST(power_register, ASleepForAnySupplyGoesOnOnACharger) {
+    sleepThenCharge("standby idle=60\nsleep after=1800 alarm=600", 600);
+    TEST_ASSERT_EQUAL_STRING("exit sleep alarm\nenter sleep\n", events());
+}
+
 TEST_GROUP_RUNNER(power_register) {
+    RUN_TEST_CASE(power_register, AnAlarmWakeOnAChargerRestsInStandby);
+    RUN_TEST_CASE(power_register, ALadderWakeOnAChargerLeavesTheSleep);
+    RUN_TEST_CASE(power_register, AWakeOnBatterySleepsAgain);
+    RUN_TEST_CASE(power_register, ASleepForAnySupplyGoesOnOnACharger);
     RUN_TEST_CASE(power_register, RegistrationRejectsBadDescriptions);
     RUN_TEST_CASE(power_register, ADuplicateNameIsRefused);
     RUN_TEST_CASE(power_register, ClientRegistrationRejectsNothingAndFillsUp);

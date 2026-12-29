@@ -597,6 +597,24 @@ static power_cause_t causeOf(plat_power_wake_t wake) {
                                          : POWER_CAUSE_EXTERNAL;
 }
 
+/* The first mode of the policy without `battery`, or active. */
+static unsigned restingMode(const power_dev_t *d) {
+    for (unsigned m = POWER_STANDBY; m < POWER_SLEEP; m++) {
+        if (d->pol[m].used && !d->pol[m].battery)
+            return m;
+    }
+    return POWER_ACTIVE;
+}
+
+/* External power ends a `battery` sleep: up, then down to the mode the device
+ * rests in on that supply. Caller holds the lock. */
+static void leaveSleep(power_dev_t *d) {
+    unsigned rest = restingMode(d);
+    returnTo(d, POWER_ACTIVE, "power");
+    if (rest != POWER_ACTIVE)
+        beginTransition(d, rest, false, graceMs(d, rest));
+}
+
 /* A wake from `slept`. Caller holds the lock. */
 static void afterWake(power_dev_t *d, unsigned slept, power_cause_t cause,
                       const char *fromBoard) {
@@ -609,6 +627,11 @@ static void afterWake(power_dev_t *d, unsigned slept, power_cause_t cause,
         d->mode = (uint8_t)slept;
         if (safety)
             return;
+        if (slept == POWER_SLEEP && d->pol[slept].used &&
+            d->pol[slept].battery && readSupply(d, nowMs())) {
+            leaveSleep(d);
+            return;
+        }
         if (alarm) {
             pushEvent(d, "exit", slept, "alarm");
             beginTransition(d, slept, true, graceMs(d, slept));
