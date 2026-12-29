@@ -102,6 +102,11 @@ int PowerClientRegister(const power_client_t *client);
  * about every 100 ms. */
 void PowerTick(void);
 
+/* The longest alarm, in seconds, that can wake the device from a suspend or a
+ * sleep that a timer can enter under the present supply, or that the device is
+ * in or on its way to. 0 when no alarm is due. */
+uint32_t PowerWakeAlarmS(void);
+
 /* Drop every device and client. Only valid while no power driver instance
  * exists. */
 void PowerDevicesReset(void);

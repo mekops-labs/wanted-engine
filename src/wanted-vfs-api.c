@@ -16,6 +16,7 @@
 #include <vfs-fb.h>
 #include <vfs-input.h>
 #include <vfs-netfs.h>
+#include <vfs-power.h>
 #include <vfs-tarfs.h>
 #include <wanted-api.h>
 #include <wanted-autoconf.h>
@@ -959,8 +960,8 @@ static void readPower(power_reading_t *out) {
         (void)drv->Destroy(drv);
 }
 
-/* /proc/power — the supply, the battery level and whether it charges, `n/a` for
- * what the board cannot tell. Every line is always there. */
+/* /proc/power — the supply, the battery level, whether it charges, and the
+ * alarm that ends the next sleep; `n/a` for what the board cannot tell. */
 int WantedProcReadPower(vfs_ctx_t c, void *buf, size_t bufLen) {
     (void)c;
     if (!buf || bufLen < 1)
@@ -980,10 +981,20 @@ int WantedProcReadPower(vfs_ctx_t c, void *buf, size_t bufLen) {
         charging = "yes";
     else if (r.charging == POWER_CHARGE_NO)
         charging = "no";
-    char text[64];
+    const char *alarm = "n/a";
+#ifdef CONFIG_WANTED_VFS_POWER
+    char seconds[12];
+    uint32_t alarmS = PowerWakeAlarmS();
+    if (alarmS != 0) {
+        snprintf(seconds, sizeof(seconds), "%lu", (unsigned long)alarmS);
+        alarm = seconds;
+    }
+#endif
+    char text[96];
     int w = snprintf(text, sizeof(text),
-                     "source:\t%s\nlevel_pct:\t%s\ncharging:\t%s\n", source,
-                     level, charging);
+                     "source:\t%s\nlevel_pct:\t%s\ncharging:\t%s\n"
+                     "wake_alarm_s:\t%s\n",
+                     source, level, charging, alarm);
     if (w < 0)
         return -EIO;
     size_t n = (size_t)w < bufLen ? (size_t)w : bufLen;

@@ -65,7 +65,7 @@ A read-only namespace exposing system state. Privileged entries are visible only
 | `/proc/wapps/<name>/cpu` | r | yes | `cpu_us:\t<n>` — microseconds the wapp's thread has run on a core since its start; `-1` where the platform keeps no thread CPU clock. A read samples the clock; a gap of more than 71 minutes between reads loses whole multiples of 2³² µs on ESP-IDF. |
 | `/proc/cpu` | r | yes | ESP-IDF only (with `CONFIG_WANTED_ESP_CPU_STATS`): `uptime_us:\t<n>`, then one line per scheduler task, `<name>\t<core>\t<run_us>\t<id>`, with `-1` for a task on either core. `id` is the scheduler's task number: several tasks can share a name, and the scheduler lists tasks in no fixed order, so a reader matches tasks between reads by `id`. `run_us` is the task's total run time and wraps at 2³² µs, so a reader takes differences between two reads; the idle tasks (`IDLE0`, `IDLE1`) give each core's free time. One read returns the whole table, up to 32 tasks; a larger task count, or a read buffer the table does not fit, fails with `EOVERFLOW`. A 2048-byte buffer holds any table. Absent on other platforms. |
 | `/proc/memory` | r | yes | `heap_used` / `heap_total`, via `PlatformMemoryStats`; `store_free` / `store_total`; `wasm_pages_free` — WASM linear-memory pages the engine can still commit: every loaded wapp's headroom to its own ceiling, plus the full per-wapp ceiling for each free wapp slot. An image that declares its max equal to its initial memory reaches its ceiling as it instantiates and contributes no headroom, so the free slots are usually the whole figure. An uncapped build (`wasm_max_pages: 0`) counts no slot capacity — there is no page count to count. |
-| `/proc/power` | r | no | `source:\t<grid\|battery\|n/a>` `level_pct:\t<0-100\|n/a>` and `charging:\t<yes\|no\|n/a>` — what the device runs on, its battery level, and whether the battery charges. Every line is always present; `n/a` means the board cannot tell. See [below](#procpower--power-source-battery-level-and-charging). |
+| `/proc/power` | r | no | `source:\t<grid\|battery\|n/a>`, `level_pct:\t<0-100\|n/a>`, `charging:\t<yes\|no\|n/a>` and `wake_alarm_s:\t<n\|n/a>` — what the device runs on, its battery level, whether the battery charges, and the alarm that ends the next sleep. Every line is always present; `n/a` means the board cannot tell. See [below](#procpower--power-source-battery-and-wake-alarm). |
 | `/proc/clock_quality` | r | no | `clock_quality:\t<0-3>` — the system clock's calibration: 0 hardware RTC, 1 SNTP, 2 simple (server or manual), 3 uncalibrated. |
 | `/proc/uptime` | r | no | `uptime_ms` — milliseconds since the engine started, the origin captured log lines are stamped from. |
 | `/proc/net` | r (dir) | no | A directory: one flat file per `sockets[]` entry *this wapp* holds, named after the entry (`readdir` enumerates them). Reads the wapp's own per-wapp socket table, so a wapp can never see another wapp's sockets. |
@@ -74,14 +74,16 @@ A read-only namespace exposing system state. Privileged entries are visible only
 
 Each entry reads its value in one shot; a second read on the same fd returns EOF, regenerating on a fresh open.
 
-### `/proc/power` — power source, battery level and charging
+### `/proc/power` — power source, battery and wake alarm
 
 The engine takes the values afresh on each read, from the first of these the board has:
 
 1. The source the board set with `PowerSourceSet` (`src/include/power-source.h`). A source that returns an error reads `n/a`; the engine does not go on to the next.
 2. The board's driver named `battery`, whatever chip it reads. The engine opens its device `main` itself, so no wapp needs the grant. `online` gives the source; where the driver has no `online`, a `status` of `discharging` means `battery`, and `charging` or `idle` means `grid`. `capacity` gives the level. A `status` of `charging` reads `yes`, and `discharging` or `idle` reads `no`, so a full battery on external power reads `grid` and `no`.
 
-A board with neither reads `n/a` on every line. A node that fails to read makes only its own value `n/a`.
+A board with neither reads `n/a` on these three lines. A node that fails to read makes only its own value `n/a`.
+
+`wake_alarm_s` comes from the power policy in force. It is the longest alarm, in seconds, of `suspend` and `sleep`, or the one set through `ctl`. A mode counts when a timer can enter it under the present supply, or when the device is in it or on its way there. Otherwise the line reads `n/a`, as on a build without the power driver. A wapp that reports on a schedule can use it to tell its peer how long the device may stay silent.
 
 Any wapp may read it, for example to show a battery icon. The driver's other nodes, such as the voltage and the current, still need a `battery` grant.
 

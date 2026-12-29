@@ -11,10 +11,12 @@
 #include <vfs.h>
 #include <wanted-vfs-api.h>
 
-/* proc_power — how a reading becomes /proc/power's two lines, and how the nodes
+/* proc_power — how a reading becomes /proc/power's lines, and how the nodes
  * of a `battery` driver become a reading. */
 
 TEST_GROUP(proc_power);
+
+#define ALARM_NONE "wake_alarm_s:\tn/a\n"
 
 typedef struct node_t {
     const char *path;
@@ -77,7 +79,7 @@ static int fakeSource(void *ctx, power_reading_t *out) {
 }
 
 static void expectText(const char *want) {
-    char buf[64] = {0};
+    char buf[96] = {0};
     TEST_ASSERT_EQUAL_INT((int)strlen(want),
                           WantedProcReadPower(NULL, buf, sizeof(buf)));
     TEST_ASSERT_EQUAL_STRING(want, buf);
@@ -92,20 +94,20 @@ TEST_TEAR_DOWN(proc_power) { PowerSourceSet(NULL, NULL); }
 
 TEST(proc_power, RendersTheBoardsSource) {
     reading = (power_reading_t){POWER_SUPPLY_BATTERY, 0, POWER_CHARGE_NO};
-    expectText("source:\tbattery\nlevel_pct:\t0\ncharging:\tno\n");
+    expectText("source:\tbattery\nlevel_pct:\t0\ncharging:\tno\n" ALARM_NONE);
     reading = (power_reading_t){POWER_SUPPLY_GRID, 100, POWER_CHARGE_YES};
-    expectText("source:\tgrid\nlevel_pct:\t100\ncharging:\tyes\n");
+    expectText("source:\tgrid\nlevel_pct:\t100\ncharging:\tyes\n" ALARM_NONE);
     reading = (power_reading_t){POWER_SUPPLY_GRID, POWER_LEVEL_UNKNOWN,
                                 POWER_CHARGE_UNKNOWN};
-    expectText("source:\tgrid\nlevel_pct:\tn/a\ncharging:\tn/a\n");
+    expectText("source:\tgrid\nlevel_pct:\tn/a\ncharging:\tn/a\n" ALARM_NONE);
 }
 
 TEST(proc_power, FailedOrBadReadingIsNotAvailable) {
     reading = (power_reading_t){POWER_SUPPLY_GRID, 101, POWER_CHARGE_NO};
-    expectText("source:\tgrid\nlevel_pct:\tn/a\ncharging:\tno\n");
+    expectText("source:\tgrid\nlevel_pct:\tn/a\ncharging:\tno\n" ALARM_NONE);
     reading = (power_reading_t){POWER_SUPPLY_BATTERY, 50, POWER_CHARGE_YES};
     readingRc = -EIO;
-    expectText("source:\tn/a\nlevel_pct:\tn/a\ncharging:\tn/a\n");
+    expectText("source:\tn/a\nlevel_pct:\tn/a\ncharging:\tn/a\n" ALARM_NONE);
 }
 
 TEST(proc_power, StatusGivesTheSupply) {
@@ -169,7 +171,7 @@ TEST(proc_power, NoNodesIsUnknown) {
 }
 
 TEST(proc_power, ReadsThroughTheNamespace) {
-    char buf[64] = {0};
+    char buf[96] = {0};
     vfs_ctx_t vfs = VfsInit();
     ProcFs_Register(vfs, "power", WantedProcReadPower, false);
     VfsSetPrivileged(vfs, false);
@@ -178,7 +180,7 @@ TEST(proc_power, ReadsThroughTheNamespace) {
     TEST_ASSERT_GREATER_OR_EQUAL_INT(0, fd);
     TEST_ASSERT_GREATER_THAN_INT(0, VfsRead(vfs, fd, buf, sizeof(buf) - 1));
     TEST_ASSERT_EQUAL_STRING(
-        "source:\tbattery\nlevel_pct:\t42\ncharging:\tno\n", buf);
+        "source:\tbattery\nlevel_pct:\t42\ncharging:\tno\n" ALARM_NONE, buf);
     TEST_ASSERT_EQUAL_INT(0, VfsRead(vfs, fd, buf, sizeof(buf)));
     VfsClose(vfs, fd);
     VfsDestroy(&vfs);

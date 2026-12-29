@@ -450,6 +450,14 @@ static void evaluate(power_dev_t *d, uint64_t now) {
     }
 }
 
+/* The alarm that wakes the device from `target`, or 0. */
+static uint32_t alarmOf(const power_dev_t *d, unsigned target) {
+    if (d->alarmOverrideS != 0)
+        return d->alarmOverrideS;
+    const policy_line_t *p = &d->pol[target];
+    return p->used && p->hasAlarm ? p->alarmS : 0;
+}
+
 /* The timer a sleeping `target` arms, from the ladder and the alarm. */
 static void computeArm(power_dev_t *d, unsigned target, uint64_t now,
                        power_arm_t *arm) {
@@ -480,9 +488,7 @@ static void computeArm(power_dev_t *d, unsigned target, uint64_t now,
             }
         }
     }
-    uint32_t alarmS = d->alarmOverrideS;
-    if (alarmS == 0 && d->pol[target].used && d->pol[target].hasAlarm)
-        alarmS = d->pol[target].alarmS;
+    uint32_t alarmS = alarmOf(d, target);
     if (alarmS != 0 &&
         (kind == POWER_ARMED_NONE || alarmS * POWER_MS_PER_S <= best)) {
         best = alarmS * POWER_MS_PER_S;
@@ -854,6 +860,33 @@ int PowerDeviceRegister(const power_device_desc_t *desc) {
     }
     PlatformMutexUnlock(table.lock);
     return rc;
+}
+
+static bool sleepExpected(const power_dev_t *d, unsigned mode, bool ext) {
+    if (d->mode == mode || (d->pending && d->target == mode))
+        return true;
+    const policy_line_t *p = &d->pol[mode];
+    return p->used && (p->hasIdle || p->hasAfter) && !(p->battery && ext);
+}
+
+uint32_t PowerWakeAlarmS(void) {
+    if (table.lock == NULL)
+        return 0;
+    uint32_t longest = 0;
+    PlatformMutexLock(table.lock);
+    for (size_t i = 0; i < CONFIG_WANTED_POWER_MAX_DEVICES; i++) {
+        const power_dev_t *d = &table.devs[i];
+        if (!d->used)
+            continue;
+        bool ext = externalPower(d);
+        for (unsigned m = POWER_SUSPEND; m <= POWER_SLEEP; m++) {
+            uint32_t alarmS = alarmOf(d, m);
+            if (alarmS > longest && sleepExpected(d, m, ext))
+                longest = alarmS;
+        }
+    }
+    PlatformMutexUnlock(table.lock);
+    return longest;
 }
 
 int PowerClientRegister(const power_client_t *client) {

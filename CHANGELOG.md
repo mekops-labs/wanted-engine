@@ -1,6 +1,14 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Added
+
+- `/proc/power` has a fourth line, `wake_alarm_s`: the alarm that ends the next
+  sleep, or `n/a`. A reader needs a buffer of 96 bytes for all four lines.
+
 0.42.2 (2026-12-29)
 -------------------
 

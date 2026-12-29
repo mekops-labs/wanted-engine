@@ -355,7 +355,8 @@ static void positive_checks(void) {
 
     /* The self-test hosts have no battery driver, so nothing is known. */
     tap_ok(read_path("/proc/power", buf, sizeof(buf)) > 0 &&
-               strcmp(buf, "source:\tn/a\nlevel_pct:\tn/a\ncharging:\tn/a\n") == 0,
+               strcmp(buf, "source:\tn/a\nlevel_pct:\tn/a\ncharging:\tn/a\n"
+                           "wake_alarm_s:\tn/a\n") == 0,
            "proc: /proc/power reports n/a without a battery");
 
     /* Inter-wapp pipe round-trip within our own namespace. */

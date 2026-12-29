@@ -111,8 +111,8 @@ void WantedSetClockQuality(uint8_t q);
 uint8_t WantedGetClockQuality(void);
 int WantedProcReadClockQuality(vfs_ctx_t c, void *buf, size_t bufLen);
 
-/* Renders /proc/power: `source` (grid, battery or n/a), `level_pct` and
- * `charging` (yes, no or n/a). */
+/* Renders /proc/power: `source` (grid, battery or n/a), `level_pct`,
+ * `charging` (yes, no or n/a) and `wake_alarm_s`. */
 int WantedProcReadPower(vfs_ctx_t c, void *buf, size_t bufLen);
 
 /* Renders /proc/wanted: engine identity and the compile-time ceilings a

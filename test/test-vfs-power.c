@@ -14,6 +14,7 @@
 #include <vfs-power.h>
 #include <vfs.h>
 #include <vfs/vfs-internal.h>
+#include <wanted-vfs-api.h>
 
 /* /dev/power: the grant grammar, the policy, the ladder, the two-phase
  * transition, the board's safety rules and the clients. The dummy platform
@@ -1198,6 +1199,67 @@ TEST(power_register, AColdBootIgnoresTheSavedLadder) {
     TEST_ASSERT_EQUAL_STRING("active", modeName());
 }
 
+/* The alarm /proc/power reports as `wake_alarm_s`. */
+
+TEST(power_register, TheWakeAlarmFollowsTheSupply) {
+    TEST_ASSERT_EQUAL_UINT32(0, PowerWakeAlarmS());
+    startDevice();
+    TEST_ASSERT_EQUAL_UINT32(0, PowerWakeAlarmS());
+    setPolicy("standby idle=60\nsleep after=1800 battery wake=key alarm=300");
+    TEST_ASSERT_EQUAL_UINT32(300, PowerWakeAlarmS());
+    char buf[96] = {0};
+    TEST_ASSERT_GREATER_THAN(0, WantedProcReadPower(NULL, buf, sizeof(buf)));
+    TEST_ASSERT_NOT_NULL(strstr(buf, "\nwake_alarm_s:\t300\n"));
+    fake.ext = true;
+    TEST_ASSERT_EQUAL_UINT32(0, PowerWakeAlarmS());
+}
+
+TEST(power_register, TheLongestAlarmAndTheCtlAlarmCount) {
+    startDevice();
+    setPolicy("suspend idle=60 alarm=600\nsleep after=60 alarm=300");
+    TEST_ASSERT_EQUAL_UINT32(600, PowerWakeAlarmS());
+    sendCtl("alarm 30");
+    TEST_ASSERT_EQUAL_UINT32(30, PowerWakeAlarmS());
+}
+
+TEST(power_register, AModeNoTimerEntersCountsOnceItIsRequested) {
+    startDevice();
+    setPolicy("sleep wake=key alarm=1800");
+    TEST_ASSERT_EQUAL_UINT32(0, PowerWakeAlarmS());
+    sendCtl("mode sleep");
+    TEST_ASSERT_EQUAL_UINT32(1800, PowerWakeAlarmS());
+}
+
+/* A wake at the ladder's deadline leaves the device in the mode, with nothing
+ * pending. */
+TEST(power_register, AModeTheDeviceIsInCounts) {
+    startDevice();
+    setPolicy("suspend wake=key alarm=600\noff after=100");
+    DummyPowerWakeSet(PLAT_POWER_WAKE_TIMER);
+    sendCtl("mode suspend");
+    sendCtl("ready");
+    runMs(150);
+    TEST_ASSERT_EQUAL_STRING("suspend", modeName());
+    TEST_ASSERT_EQUAL_UINT32(600, PowerWakeAlarmS());
+}
+
+/* A sleep asked for on external power still wakes and reports by its alarm. */
+TEST(power_register, AnAlarmBootReportsTheAlarmThatWokeIt) {
+    startDevice();
+    setPolicy("sleep after=60 battery wake=key alarm=1800");
+    fake.ext = true;
+    DummyPowerWakeSet(PLAT_POWER_WAKE_TIMER);
+    sendCtl("mode sleep");
+    sendCtl("ready");
+    runMs(150);
+    detach(&owner);
+    PowerDevicesReset();
+    DummyPowerBootSet(PLAT_POWER_BOOT_TIMER, 1800ULL * 1000000ULL);
+    power_device_desc_t d = mainDesc();
+    TEST_ASSERT_EQUAL_INT(0, PowerDeviceRegister(&d));
+    TEST_ASSERT_EQUAL_UINT32(1800, PowerWakeAlarmS());
+}
+
 TEST_GROUP_RUNNER(power_register) {
     RUN_TEST_CASE(power_register, RegistrationRejectsBadDescriptions);
     RUN_TEST_CASE(power_register, ADuplicateNameIsRefused);
@@ -1206,4 +1268,9 @@ TEST_GROUP_RUNNER(power_register) {
     RUN_TEST_CASE(power_register, TheLadderComesBackAfterADeepSleep);
     RUN_TEST_CASE(power_register, TheCtlAlarmComesBackAfterADeepSleep);
     RUN_TEST_CASE(power_register, AColdBootIgnoresTheSavedLadder);
+    RUN_TEST_CASE(power_register, TheWakeAlarmFollowsTheSupply);
+    RUN_TEST_CASE(power_register, TheLongestAlarmAndTheCtlAlarmCount);
+    RUN_TEST_CASE(power_register, AModeNoTimerEntersCountsOnceItIsRequested);
+    RUN_TEST_CASE(power_register, AModeTheDeviceIsInCounts);
+    RUN_TEST_CASE(power_register, AnAlarmBootReportsTheAlarmThatWokeIt);
 }
