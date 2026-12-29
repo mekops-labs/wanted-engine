@@ -546,7 +546,9 @@ TEST(power_ladder, TheBatteryTermBlocksTimersOnExternalPowerOnly) {
     run(30);
     TEST_ASSERT_EQUAL_STRING("", events());
     fake.ext = false;
-    run(1);
+    run(4);
+    TEST_ASSERT_EQUAL_STRING("", events());
+    run(2);
     TEST_ASSERT_EQUAL_STRING("enter standby\n", events());
 }
 
@@ -1260,6 +1262,89 @@ TEST(power_register, AnAlarmBootReportsTheAlarmThatWokeIt) {
     TEST_ASSERT_EQUAL_UINT32(1800, PowerWakeAlarmS());
 }
 
+static void runSeconds(unsigned s) {
+    for (unsigned i = 0; i < s; i++)
+        runMs(1000);
+}
+
+/* The time on external power does not count, so a device unplugged after days
+ * neither sleeps nor powers off at once. */
+TEST(power_register, BatteryLinesCountFromTheUnplug) {
+    startDevice();
+    setPolicy("standby idle=60\nsleep after=1800 battery wake=key alarm=600\n"
+              "off idle=5000 battery");
+    fake.ext = true;
+    runSeconds(10000);
+    TEST_ASSERT_EQUAL_STRING("standby", modeName());
+    events();
+    fake.ext = false;
+    runSeconds(1799);
+    TEST_ASSERT_EQUAL_STRING("", events());
+    TEST_ASSERT_EQUAL_UINT32(600, PowerWakeAlarmS());
+    runSeconds(2);
+    TEST_ASSERT_EQUAL_STRING("enter sleep\n", events());
+}
+
+/* A line without `battery` keeps its count when the supply changes. */
+TEST(power_register, OtherLinesIgnoreTheUnplug) {
+    startDevice();
+    setPolicy("standby idle=100");
+    fake.ext = true;
+    runSeconds(90);
+    fake.ext = false;
+    runSeconds(9);
+    TEST_ASSERT_EQUAL_STRING("", events());
+    runSeconds(2);
+    TEST_ASSERT_EQUAL_STRING("enter standby\n", events());
+}
+
+/* Deep-sleep `seconds`, then come up by the timer. */
+static void sleepAndBoot(uint64_t seconds) {
+    sendCtl("ready");
+    runMs(150);
+    detach(&owner);
+    PowerDevicesReset();
+    DummyPowerBootSet(PLAT_POWER_BOOT_TIMER, seconds * 1000000ULL);
+    power_device_desc_t d = mainDesc();
+    TEST_ASSERT_EQUAL_INT(0, PowerDeviceRegister(&d));
+    TEST_ASSERT_TRUE(attach(&owner, CONTROL));
+}
+
+/* The count from the unplug goes on through the alarm wakes of a sleep. */
+TEST(power_register, TheCountFromTheUnplugOutlivesASleep) {
+    startDevice();
+    setPolicy("sleep after=100 battery wake=key alarm=600\n"
+              "off idle=1000 battery");
+    DummyPowerWakeSet(PLAT_POWER_WAKE_TIMER);
+    fake.ext = true;
+    runSeconds(5000);
+    fake.ext = false;
+    runSeconds(102);
+    sleepAndBoot(600);
+    /* 5,700 s after the last activity, but 700 s after the unplug. */
+    PowerTick();
+    TEST_ASSERT_NULL(strstr(events(), "enter off"));
+    sleepAndBoot(600);
+    TEST_ASSERT_INT_WITHIN(10, 298, (int)(fake.arm.timerUs / 1000000ULL));
+    PowerTick();
+    TEST_ASSERT_NOT_NULL(strstr(events(), "enter off"));
+}
+
+/* Nobody saw when the power went during a sleep, so the count starts at the
+ * wake. */
+TEST(power_register, AnUnplugDuringASleepCountsFromTheWake) {
+    startDevice();
+    setPolicy("sleep wake=key alarm=600\noff idle=1000 battery");
+    DummyPowerWakeSet(PLAT_POWER_WAKE_TIMER);
+    fake.ext = true;
+    runSeconds(5000);
+    sendCtl("mode sleep");
+    sleepAndBoot(600);
+    fake.ext = false;
+    PowerTick();
+    TEST_ASSERT_NULL(strstr(events(), "enter off"));
+}
+
 TEST_GROUP_RUNNER(power_register) {
     RUN_TEST_CASE(power_register, RegistrationRejectsBadDescriptions);
     RUN_TEST_CASE(power_register, ADuplicateNameIsRefused);
@@ -1268,6 +1353,10 @@ TEST_GROUP_RUNNER(power_register) {
     RUN_TEST_CASE(power_register, TheLadderComesBackAfterADeepSleep);
     RUN_TEST_CASE(power_register, TheCtlAlarmComesBackAfterADeepSleep);
     RUN_TEST_CASE(power_register, AColdBootIgnoresTheSavedLadder);
+    RUN_TEST_CASE(power_register, BatteryLinesCountFromTheUnplug);
+    RUN_TEST_CASE(power_register, OtherLinesIgnoreTheUnplug);
+    RUN_TEST_CASE(power_register, TheCountFromTheUnplugOutlivesASleep);
+    RUN_TEST_CASE(power_register, AnUnplugDuringASleepCountsFromTheWake);
     RUN_TEST_CASE(power_register, TheWakeAlarmFollowsTheSupply);
     RUN_TEST_CASE(power_register, TheLongestAlarmAndTheCtlAlarmCount);
     RUN_TEST_CASE(power_register, AModeNoTimerEntersCountsOnceItIsRequested);

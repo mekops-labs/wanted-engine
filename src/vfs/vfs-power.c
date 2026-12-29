@@ -51,7 +51,7 @@ static const char id[] = {'P', 'o', 'W', 'r'};
 /* How long a ladder wake keeps the hardware down waiting for the next mode. */
 #define POWER_LADDER_SLACK_MS 1000ULL
 #define POWER_SLEEP_NS 1000000ULL /* 1 ms */
-#define POWER_PERSIST_MAGIC 0x50575232U
+#define POWER_PERSIST_MAGIC 0x50575233U
 
 #define POWER_ARMED_NONE 0
 #define POWER_ARMED_LADDER 1
@@ -79,12 +79,14 @@ typedef struct policy_line_t {
 typedef struct power_dev_t {
     bool used;
     bool controlOwned;
-    bool busy; /* a transition's hooks run, with the lock dropped */
+    bool busy;     /* a transition's hooks run, with the lock dropped */
+    bool external; /* the supply when it was last read */
     char name[POWER_NAME_MAX + 1];
     power_device_desc_t desc;
     uint8_t mode;
     uint64_t sinceMs;
     uint64_t activityMs;
+    uint64_t batteryMs; /* when external power went, or the device came up */
     policy_line_t pol[POWER_MODE_COUNT];
     char policyText[POWER_POLICY_MAX];
     bool pending;
@@ -117,6 +119,8 @@ typedef struct persist_t {
     uint8_t armed;
     uint32_t sinceAgeS;
     uint32_t activityAgeS;
+    uint32_t batteryAgeS;
+    uint8_t external;
     uint32_t alarmOverrideS;
     char policyText[POWER_POLICY_MAX];
 } persist_t;
@@ -212,6 +216,15 @@ static bool modeAvailable(const power_dev_t *d, unsigned mode) {
 static bool externalPower(const power_dev_t *d) {
     return d->desc.ops != NULL && d->desc.ops->externalPower != NULL &&
            d->desc.ops->externalPower(d->desc.ctx);
+}
+
+/* Read the supply, and note when external power goes. Caller holds the lock. */
+static bool readSupply(power_dev_t *d, uint64_t now) {
+    bool ext = externalPower(d);
+    if (d->external && !ext)
+        d->batteryMs = now;
+    d->external = ext;
+    return ext;
 }
 
 /* ── Events ──────────────────────────────────────────────────────────────── */
@@ -414,14 +427,24 @@ static uint64_t graceMs(const power_dev_t *d, unsigned target) {
                                   : POWER_GRACE_DEFAULT_MS;
 }
 
+/* How long the count of `p` that began at `startMs` has run. A `battery` line
+ * leaves out the time before external power went. */
+static uint64_t countedMs(const power_dev_t *d, const policy_line_t *p,
+                          uint64_t startMs, uint64_t now) {
+    uint64_t ms = now - startMs;
+    uint64_t onBattery = now - d->batteryMs;
+    return p->battery && onBattery < ms ? onBattery : ms;
+}
+
 static bool lineDue(const power_dev_t *d, unsigned t, uint64_t now, bool ext) {
     const policy_line_t *p = &d->pol[t];
     if (!p->used || (p->battery && ext))
         return false;
-    if (p->hasIdle && now - d->activityMs >= p->idleS * POWER_MS_PER_S)
+    if (p->hasIdle &&
+        countedMs(d, p, d->activityMs, now) >= p->idleS * POWER_MS_PER_S)
         return true;
     return p->hasAfter && ladderPrev(d, t) == d->mode &&
-           now - d->sinceMs >= p->afterS * POWER_MS_PER_S;
+           countedMs(d, p, d->sinceMs, now) >= p->afterS * POWER_MS_PER_S;
 }
 
 /* Queue the transition to `target`; a deeper pending one stands. */
@@ -439,9 +462,9 @@ static void beginTransition(power_dev_t *d, unsigned target, bool forced,
 }
 
 static void evaluate(power_dev_t *d, uint64_t now) {
+    bool ext = readSupply(d, now);
     if ((d->pending && !d->reenter) || d->mode >= POWER_OFF)
         return;
-    bool ext = externalPower(d);
     for (unsigned t = d->mode + 1; t <= POWER_OFF; t++) {
         if (lineDue(d, t, now, ext)) {
             beginTransition(d, t, false, graceMs(d, t));
@@ -463,7 +486,7 @@ static void computeArm(power_dev_t *d, unsigned target, uint64_t now,
                        power_arm_t *arm) {
     memset(arm, 0, sizeof(*arm));
     arm->wakeMask = d->pol[target].used ? d->pol[target].wake : 0;
-    bool ext = externalPower(d);
+    bool ext = readSupply(d, now);
     uint64_t best = 0;
     uint8_t kind = POWER_ARMED_NONE;
 
@@ -472,16 +495,18 @@ static void computeArm(power_dev_t *d, unsigned target, uint64_t now,
         if (!p->used || (p->battery && ext))
             continue;
         if (p->hasAfter && ladderPrev(d, t) == target) {
-            uint64_t due = d->sinceMs + (p->afterS * POWER_MS_PER_S);
-            uint64_t ms = due > now ? due - now : 1;
+            uint64_t ran = countedMs(d, p, d->sinceMs, now);
+            uint64_t limit = p->afterS * POWER_MS_PER_S;
+            uint64_t ms = limit > ran ? limit - ran : 1;
             if (kind == POWER_ARMED_NONE || ms < best) {
                 best = ms;
                 kind = POWER_ARMED_LADDER;
             }
         }
         if (p->hasIdle) {
-            uint64_t due = d->activityMs + (p->idleS * POWER_MS_PER_S);
-            uint64_t ms = due > now ? due - now : 1;
+            uint64_t ran = countedMs(d, p, d->activityMs, now);
+            uint64_t limit = p->idleS * POWER_MS_PER_S;
+            uint64_t ms = limit > ran ? limit - ran : 1;
             if (kind == POWER_ARMED_NONE || ms < best) {
                 best = ms;
                 kind = POWER_ARMED_LADDER;
@@ -608,6 +633,8 @@ static void persistLadder(const power_dev_t *d, uint64_t now) {
     p.armed = d->armed;
     p.sinceAgeS = (uint32_t)((now - d->sinceMs) / POWER_MS_PER_S);
     p.activityAgeS = (uint32_t)((now - d->activityMs) / POWER_MS_PER_S);
+    p.batteryAgeS = (uint32_t)((now - d->batteryMs) / POWER_MS_PER_S);
+    p.external = d->external;
     p.alarmOverrideS = d->alarmOverrideS;
     memcpy(p.policyText, d->policyText, sizeof(p.policyText));
     PlatformPowerStateStore(&p, sizeof(p));
@@ -820,6 +847,8 @@ static void restoreLadder(power_dev_t *d) {
     uint64_t gone = elapsedUs / POWER_US_PER_MS;
     d->sinceMs = now - (p.sinceAgeS * POWER_MS_PER_S + gone);
     d->activityMs = now - (p.activityAgeS * POWER_MS_PER_S + gone);
+    d->batteryMs = now - (p.batteryAgeS * POWER_MS_PER_S + gone);
+    d->external = p.external != 0;
     d->armed = p.armed;
     d->alarmOverrideS = p.alarmOverrideS;
     d->mode = p.mode;
@@ -855,6 +884,7 @@ int PowerDeviceRegister(const power_device_desc_t *desc) {
         d->mode = POWER_ACTIVE;
         d->sinceMs = nowMs();
         d->activityMs = d->sinceMs;
+        d->batteryMs = d->sinceMs;
         setWake(d, "cold");
         restoreLadder(d);
     }
