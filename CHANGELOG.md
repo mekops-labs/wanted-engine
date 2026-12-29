@@ -9,6 +9,17 @@ Unreleased
 - `/proc/power` has a fourth line, `wake_alarm_s`: the alarm that ends the next
   sleep, or `n/a`. A reader needs a buffer of 96 bytes for all four lines.
 
+### Changed
+
+- The bundled Sheriff is v0.22.0. Each State Report says how long it can be
+  until the next one, the wake alarm included.
+- A wapp of a deployment may hold three sockets. The bundled Sheriff took two.
+
+### Fixed
+
+- A wapp that keeps failing no longer holds the engine's log out of the State
+  Report. The logs take turns.
+
 0.42.2 (2026-12-29)
 -------------------
 
