@@ -1,6 +1,23 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Changed
+
+- The bundled Sheriff is v0.22.1. The provisioning prompt opens beside the
+  join retries after three failed joins.
+
+### Fixed
+
+- A device that cannot enrol keeps its provisioning blob and tries again.
+  Three failed joins erased the blob.
+- A firmware update that fails for a lost connection or a lack of memory is
+  tried again. Sheriff refused that version for good.
+- A decommission also deletes the wapps that run.
+- The first State Report after a boot shows the wapps that came up.
+
 0.43.0 (2026-12-29)
 -------------------
 
