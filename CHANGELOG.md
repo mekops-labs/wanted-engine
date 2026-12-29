@@ -17,6 +17,8 @@ Unreleased
   tried again. Sheriff refused that version for good.
 - A decommission also deletes the wapps that run.
 - The first State Report after a boot shows the wapps that came up.
+- An RP2350 build uses its configured launch config when the console
+  provisioning prompt is off. Sheriff started without its drivers and mounts.
 
 0.43.0 (2026-12-29)
 -------------------
