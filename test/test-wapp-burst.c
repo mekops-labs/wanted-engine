@@ -13,6 +13,7 @@
 
 #define BUDGET_NS (3000LL * 1000000LL)
 #define MS_NS 1000000LL
+#define PAUSE_NS (CONFIG_WANTED_SUPERVISOR_RUN_MS * MS_NS)
 
 static int64_t fake;
 static unsigned endedCalls;
@@ -124,6 +125,41 @@ TEST(wapp_burst, TheSupervisorIsNotWatched) {
     WappBurstBind(&ctx0, true);
     fake += 20 * BUDGET_NS;
     TEST_ASSERT_EQUAL_UINT(0, WappBurstScan(fake, BUDGET_NS, recordEnd));
+}
+
+TEST(wapp_burst, TheSupervisorPausesAfterALongRun) {
+    WappBurstBind(&ctx0, true);
+    fake += PAUSE_NS - MS_NS;
+    TEST_ASSERT_FALSE(WappBurstPause());
+    fake += MS_NS;
+    TEST_ASSERT_TRUE(WappBurstPause());
+    /* The pause starts a new run. */
+    TEST_ASSERT_FALSE(WappBurstPause());
+    fake += PAUSE_NS;
+    TEST_ASSERT_TRUE(WappBurstPause());
+}
+
+TEST(wapp_burst, AWaitOfTheSupervisorSparesItThePause) {
+    WappBurstBind(&ctx0, true);
+    fake += PAUSE_NS - MS_NS;
+    WappBurstWaitBegin();
+    fake += 2 * MS_NS;
+    WappBurstWaitEnd();
+    fake += PAUSE_NS - MS_NS;
+    TEST_ASSERT_FALSE(WappBurstPause());
+}
+
+TEST(wapp_burst, OnlyABoundSupervisorPauses) {
+    fake += 2 * PAUSE_NS;
+    TEST_ASSERT_FALSE(WappBurstPause());
+    WappBurstBind(&ctx0, false);
+    fake += 2 * PAUSE_NS;
+    TEST_ASSERT_FALSE(WappBurstPause());
+    WappBurstUnbind(&ctx0);
+    WappBurstBind(&ctx0, true);
+    WappBurstUnbind(&ctx0);
+    fake += 2 * PAUSE_NS;
+    TEST_ASSERT_FALSE(WappBurstPause());
 }
 
 TEST(wapp_burst, AnEndedRunIsNotEndedAgainUntilAnotherBudgetPasses) {
@@ -279,6 +315,9 @@ TEST_GROUP_RUNNER(wapp_burst) {
     RUN_TEST_CASE(wapp_burst, AWaitInProgressIsNeverEnded);
     RUN_TEST_CASE(wapp_burst, NestedWaitsCountAsTheOutermost);
     RUN_TEST_CASE(wapp_burst, TheSupervisorIsNotWatched);
+    RUN_TEST_CASE(wapp_burst, TheSupervisorPausesAfterALongRun);
+    RUN_TEST_CASE(wapp_burst, AWaitOfTheSupervisorSparesItThePause);
+    RUN_TEST_CASE(wapp_burst, OnlyABoundSupervisorPauses);
     RUN_TEST_CASE(wapp_burst,
                   AnEndedRunIsNotEndedAgainUntilAnotherBudgetPasses);
     RUN_TEST_CASE(wapp_burst, OnlyTheWappOverTheBudgetIsEnded);

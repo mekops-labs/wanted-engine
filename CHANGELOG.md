@@ -4,6 +4,12 @@ Changelog
 Unreleased
 ----------
 
+### Added
+
+- After a task-watchdog reset on ESP-IDF, the log names the task that ran on
+  each core. A board that defines `esp_task_wdt_isr_user_handler` sets
+  `CONFIG_WANTED_ESP_WDT_NOTE=n`.
+
 ### Changed
 
 - The bundled Sheriff is v0.22.1. The provisioning prompt opens beside the
@@ -19,6 +25,9 @@ Unreleased
   tried again. Sheriff refused that version for good.
 - A decommission also deletes the wapps that run.
 - The first State Report after a boot shows the wapps that came up.
+- The supervisor waits for a tick after 500 ms without a wait
+  (`CONFIG_WANTED_SUPERVISOR_RUN_MS`). A longer run kept a core from idling, and
+  the task watchdog reset the board.
 - Opening or removing one image by name and version reads one record. It read
   the record of every image, about 1 s on an ESP32-S3 with 50 images.
 - Reading the descriptor of an image that no wapp runs also reads its record

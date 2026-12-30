@@ -16,6 +16,7 @@
 
 #include "wasi-internal.h"
 #include "wasi_types.h"
+#include <wapp-burst.h>
 
 #include <debug_trace.h>
 
@@ -100,7 +101,9 @@ static inline void *vaddr(wasm_exec_env_t e, uint32_t off, uint32_t len) {
     return wasm_runtime_addr_app_to_native(inst, (uint64_t)off);
 }
 
+/* Every call starts here, with no lock held. */
 static inline wasi_ctx_t *get_ctx(wasm_exec_env_t e) {
+    (void)WappBurstPause();
     return (wasi_ctx_t *)wasm_runtime_get_user_data(e);
 }
 
