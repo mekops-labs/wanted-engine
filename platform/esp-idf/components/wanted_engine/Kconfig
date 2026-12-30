@@ -29,6 +29,15 @@ config WANTED_ESP_CPU_STATS
         wapp's run is wall time, /proc/cpu is absent and a wapp's cpu reads -1.
         The run-time stats clock must stay the ESP timer, its default.
 
+config WANTED_ESP_WDT_NOTE
+    bool "Log the tasks that ran when the task watchdog fired"
+    depends on ESP_TASK_WDT_EN
+    default y
+    help
+        Keeps the name of the task on each core over the reset and writes it
+        to the log of the next boot. It defines esp_task_wdt_isr_user_handler,
+        so turn it off on a board that defines its own.
+
 config WANTED_ESP_WAPP_CORE
     int "Core that wapp threads run on (-1: any)"
     range -1 1

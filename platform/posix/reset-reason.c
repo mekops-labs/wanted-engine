@@ -12,3 +12,7 @@ size_t PlatformResetReason(char *buf, size_t len) {
     }
     return 0;
 }
+
+size_t PlatformResetDetail(char *buf, size_t len) {
+    return PlatformResetReason(buf, len);
+}

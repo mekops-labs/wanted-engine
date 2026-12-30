@@ -917,6 +917,16 @@ config WANTED_WAPP_BURST_MAX_MS
 	  A value above this, or above WANTED_WAPP_BURST_MS if that is higher,
 	  refuses the launch. Keep it below the platform's task watchdog.
 
+config WANTED_SUPERVISOR_RUN_MS
+	int "Longest run of the supervisor before it pauses (ms)"
+	depends on WANTED_EXEC_WATCHDOG
+	default 500
+	range 10 60000
+	help
+	  The supervisor runs above the wapps and is not watched. After a run of
+	  this length without a wait, its next system call waits for a tick, so the
+	  idle task runs. Keep it far below the platform's task watchdog.
+
 config WANTED_MAX_PATH_LEN
 	int "Maximum VFS path length (bytes)"
 	default 256

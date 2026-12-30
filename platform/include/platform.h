@@ -208,6 +208,10 @@ int PlatformReadyWait(plat_ready_t *r, int64_t timeoutNs);
  * Writes at most `len` bytes incl. terminator; 0 if the platform can't tell. */
 size_t PlatformResetReason(char *buf, size_t len);
 
+/* What ran when a watchdog reset the board, as text for the log; the length,
+ * or 0 when the last boot did not end so or the platform cannot tell. */
+size_t PlatformResetDetail(char *buf, size_t len);
+
 /* Memory a reset does not clear — a watchdog, a panic, a commanded reboot —
  * holding whatever the previous boot left. NULL where the platform has none,
  * and on every platform it is lost when power is. `len` takes the size. */

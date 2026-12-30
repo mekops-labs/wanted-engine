@@ -17,11 +17,13 @@ TEST_GROUP(log_persist);
 TEST_SETUP(log_persist) {
     DummyPersistMemClear();
     DummyResetReasonSet(NULL);
+    DummyResetDetailSet(NULL);
 }
 
 TEST_TEAR_DOWN(log_persist) {
     DummyPersistMemClear();
     DummyResetReasonSet(NULL);
+    DummyResetDetailSet(NULL);
 }
 
 /* The store is a process-wide singleton, so a test that wants a fresh boot
@@ -152,8 +154,24 @@ TEST(log_persist, AWatchdogResetKeepsTheLogAndNamesItself) {
                                  28);
 }
 
+/* The token says that a watchdog fired, and the detail says on what. */
+TEST(log_persist, AWatchdogResetNamesTheTasksThatRan) {
+    DummyResetReasonSet("task_wdt");
+    DummyResetDetailSet("core 0 ran wapp-super");
+    reboot();
+
+    char cur[CONFIG_WANTED_LOG_CAP + 1] = {0};
+    LogStoreRead(LogStore(), WANTED_ENGINE_LOG_NAME, cur, sizeof(cur) - 1, 0);
+    const char *boot = strstr(cur, "wanted: boot after task_wdt\n");
+    const char *ran = strstr(cur, "wanted: core 0 ran wapp-super\n");
+    TEST_ASSERT_NOT_NULL(boot);
+    TEST_ASSERT_NOT_NULL(ran);
+    TEST_ASSERT_TRUE(boot < ran);
+}
+
 TEST(log_persist, APlatformWithNoResetReasonOpensNoLine) {
     DummyResetReasonSet(NULL);
+    DummyResetDetailSet(NULL);
     reboot();
 
     char cur[CONFIG_WANTED_LOG_CAP];
@@ -174,5 +192,6 @@ TEST_GROUP_RUNNER(log_persist) {
     RUN_TEST_CASE(log_persist, OnlyTheMostRecentBytesSurviveAFullRing);
     RUN_TEST_CASE(log_persist, TheEngineRingStaysReadableInRam);
     RUN_TEST_CASE(log_persist, AWatchdogResetKeepsTheLogAndNamesItself);
+    RUN_TEST_CASE(log_persist, AWatchdogResetNamesTheTasksThatRan);
     RUN_TEST_CASE(log_persist, APlatformWithNoResetReasonOpensNoLine);
 }

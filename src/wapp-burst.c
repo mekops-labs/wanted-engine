@@ -16,6 +16,7 @@
 #define NS_PER_MS 1000000LL
 #define YIELD_MIN_NS NS_PER_MS
 #define SCAN_MIN_MS 10
+#define SUPERVISOR_RUN_NS (CONFIG_WANTED_SUPERVISOR_RUN_MS * NS_PER_MS)
 #define WATCHDOG_STACK 4096
 #define NAME_LEN sizeof(((wapp_t *)0)->name)
 
@@ -30,6 +31,7 @@ typedef struct burst_t {
     unsigned depth;
     unsigned ended;
     bool bound;
+    bool supervisor;
 } burst_t;
 
 /* A run over budget, ended after the lock is released. */
@@ -40,6 +42,8 @@ typedef struct over_t {
 } over_t;
 
 static burst_t table[CONFIG_WANTED_MAX_WAPPS];
+/* The supervisor's run, outside the table, so no scan ends it. */
+static burst_t supervisorRun;
 static platform_mutex_t *lock;
 static plat_thread_t *thread;
 static bool stopping;
@@ -81,8 +85,18 @@ void WappBurstInit(void) {
 }
 
 void WappBurstBind(wapp_data_t *ctx, bool supervisor) {
-    if (lock == NULL || supervisor || ctx == NULL ||
-        ctx->id >= CONFIG_WANTED_MAX_WAPPS)
+    if (lock == NULL || ctx == NULL)
+        return;
+    if (supervisor) {
+        memset(&supervisorRun, 0, sizeof(supervisorRun));
+        supervisorRun.ctx = ctx;
+        supervisorRun.supervisor = true;
+        supervisorRun.startCpu = -1;
+        supervisorRun.startNs = nowNs();
+        PlatformThreadSetData(&supervisorRun);
+        return;
+    }
+    if (ctx->id >= CONFIG_WANTED_MAX_WAPPS)
         return;
     burst_t *b = &table[ctx->id];
     plat_cpu_clock_t cpu;
@@ -147,10 +161,21 @@ void WappBurstWaitEnd(void) {
 
         if (now - b->waitNs >= YIELD_MIN_NS) {
             b->startNs = now;
-            b->startCpu = cpuNow(b);
+            b->startCpu = b->supervisor ? -1 : cpuNow(b);
         }
     }
     PlatformMutexUnlock(lock);
+}
+
+bool WappBurstPause(void) {
+    burst_t *b = PlatformThreadGetData();
+
+    if (b == NULL || !b->supervisor || nowNs() - b->startNs < SUPERVISOR_RUN_NS)
+        return false;
+    /* A platform sleeps a whole tick at the least. */
+    PlatformClockNanoSleep(PLAT_CLOCKID_MONOTONIC, NS_PER_MS, 0);
+    b->startNs = nowNs();
+    return true;
 }
 
 /* How long the run has gone: CPU time where the thread has a CPU clock, so

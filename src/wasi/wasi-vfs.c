@@ -16,6 +16,7 @@
 
 #include "wasi-internal.h"
 #include "wasi_types.h"
+#include <wapp-burst.h>
 
 #include <debug_trace.h>
 
@@ -100,7 +101,10 @@ static inline void *vaddr(wasm_exec_env_t e, uint32_t off, uint32_t len) {
     return wasm_runtime_addr_app_to_native(inst, (uint64_t)off);
 }
 
+/* A call that needs the context starts here, with no lock held. The clock,
+ * random and yield calls do not, so each of them pauses by itself. */
 static inline wasi_ctx_t *get_ctx(wasm_exec_env_t e) {
+    (void)WappBurstPause();
     return (wasi_ctx_t *)wasm_runtime_get_user_data(e);
 }
 
@@ -547,6 +551,7 @@ static int32_t wasi_proc_raise(wasm_exec_env_t exec_env, int32_t sig) {
 
 static int32_t wasi_sched_yield(wasm_exec_env_t exec_env) {
     (void)exec_env;
+    (void)WappBurstPause();
     int ret = PlatformYield();
     return ret < 0 ? WasiErrno(ret) : __WASI_ERRNO_SUCCESS;
 }
@@ -1127,6 +1132,7 @@ __wasi_errno_t WasiRandomFill(wasi_random_fn fill, uint8_t *buf, uint32_t len) {
 
 static int32_t wasi_random_get(wasm_exec_env_t exec_env, int32_t buf_app,
                                int32_t buf_len) {
+    (void)WappBurstPause();
     uint8_t *buf = vaddr(exec_env, buf_app, (uint32_t)buf_len);
     if (!buf)
         return __WASI_ERRNO_FAULT;
@@ -1135,6 +1141,7 @@ static int32_t wasi_random_get(wasm_exec_env_t exec_env, int32_t buf_app,
 
 static int32_t wasi_clock_res_get(wasm_exec_env_t exec_env, int32_t wasi_clk_id,
                                   int32_t resolution_app) {
+    (void)WappBurstPause();
     __wasi_timestamp_t *resolution =
         vaddr(exec_env, resolution_app, sizeof(__wasi_timestamp_t));
     if (!resolution)
@@ -1153,6 +1160,7 @@ static int32_t wasi_clock_time_get(wasm_exec_env_t exec_env,
                                    int32_t wasi_clk_id, int64_t precision,
                                    int32_t time_app) {
     (void)precision;
+    (void)WappBurstPause();
     __wasi_timestamp_t *time =
         vaddr(exec_env, time_app, sizeof(__wasi_timestamp_t));
     if (!time)
@@ -1463,7 +1471,7 @@ int WasiCtxAddPreopen(wasi_ctx_t *ctx, const char *path, const char *hostPath,
     return 0;
 }
 
-bool WasiHasNative(const char *ns, const char *name) {
+void *WasiNative(const char *ns, const char *name) {
     const NativeSymbol *tab = wasi_preview1_natives;
     size_t n = sizeof(wasi_preview1_natives) / sizeof(wasi_preview1_natives[0]);
 
@@ -1473,9 +1481,13 @@ bool WasiHasNative(const char *ns, const char *name) {
     }
     for (size_t i = 0; i < n; i++) {
         if (strcmp(tab[i].symbol, name) == 0)
-            return true;
+            return tab[i].func_ptr;
     }
-    return false;
+    return NULL;
+}
+
+bool WasiHasNative(const char *ns, const char *name) {
+    return WasiNative(ns, name) != NULL;
 }
 
 void RegisterWASINatives(void) {

@@ -24,6 +24,7 @@ typedef struct {
     bool mid_line; /* a stamp is due while this is false */
 } log_slot_t;
 
+#define RESET_DETAIL_MAX 96
 /* Nanoseconds per millisecond, the unit PlatformClockGetTime reports in. */
 #define NS_PER_MS 1000000ULL
 
@@ -162,6 +163,14 @@ void LogStorePersistInit(log_store_t *s) {
     if (PlatformResetReason(reason, sizeof(reason)) > 0) {
         char line[64];
         int n = snprintf(line, sizeof(line), "wanted: boot after %s\n", reason);
+        if (n > 0) {
+            WantedLogCapture(line, (size_t)n);
+        }
+    }
+    char detail[RESET_DETAIL_MAX];
+    if (PlatformResetDetail(detail, sizeof(detail)) > 0) {
+        char line[RESET_DETAIL_MAX + sizeof("wanted: \n")];
+        int n = snprintf(line, sizeof(line), "wanted: %s\n", detail);
         if (n > 0) {
             WantedLogCapture(line, (size_t)n);
         }

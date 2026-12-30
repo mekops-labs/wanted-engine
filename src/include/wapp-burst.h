@@ -41,6 +41,10 @@ void WappBurstUnbind(const wapp_data_t *ctx);
 void WappBurstWaitBegin(void);
 void WappBurstWaitEnd(void);
 
+/* At a system call: the supervisor's thread waits for a tick when it has run
+ * for CONFIG_WANTED_SUPERVISOR_RUN_MS without a wait. True when it did. */
+bool WappBurstPause(void);
+
 /* Call `end`, outside the lock, for each watched wapp over its budget (its
  * burstMs, else `budgetNs`) since its last wait; a run is CPU time where the
  * thread has a CPU clock. Returns how many. */
@@ -72,6 +76,7 @@ static inline void WappBurstBind(wapp_data_t *ctx, bool supervisor) {
 static inline void WappBurstUnbind(const wapp_data_t *ctx) { (void)ctx; }
 static inline void WappBurstWaitBegin(void) {}
 static inline void WappBurstWaitEnd(void) {}
+static inline bool WappBurstPause(void) { return false; }
 static inline int WappBurstWatchdogStart(void) { return 0; }
 static inline void WappBurstWatchdogStop(void) {}
 
