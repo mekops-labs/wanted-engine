@@ -297,6 +297,28 @@ TEST(registry_fs, DroppedInImage_AppearsAndIsTheNewest) {
     RegistryUnload(&wapp);
 }
 
+/* A ref with a version finds a dropped file with no listing before it. */
+TEST(registry_fs, DroppedInImage_IsFoundByNameAndVersion) {
+    reg_entry_t e = MakeEntry("app", "0.9.0", 0);
+    registry_meta_t meta;
+
+    TEST_ASSERT_EQUAL_INT(0, install("app:1.0.0", "one"));
+
+    writeFile("registry/app@0.9.0.wapp", "dropped", 7);
+    TEST_ASSERT_EQUAL_INT(0, RegistryMetaRead(&e, &meta));
+    TEST_ASSERT_EQUAL_UINT32(7, meta.size);
+    TEST_ASSERT_EQUAL_INT(0, RegistryRemove(&e));
+    TEST_ASSERT_EQUAL_INT(-ENOENT, RegistryMetaRead(&e, &meta));
+
+    writeFile("registry/app@0.9.0.wapp", "dropped", 7);
+    TEST_ASSERT_EQUAL_INT(0, RegistryRemove(&e));
+    TEST_ASSERT_FALSE(fileExists("registry/app@0.9.0.wapp"));
+
+    writeFile("registry/app@0.9.0.wapp", "dropped", 7);
+    TEST_ASSERT_EQUAL_INT(0, RegistryLoad(&e, &wapp));
+    TEST_ASSERT_TRUE(RegistryUnload(&wapp));
+}
+
 TEST(registry_fs, OldLayout_ARecordThatCannotLand_KeepsTheImageAndItsMeta) {
     uint8_t rec[REGISTRY_RECORD_MAX];
     reg_entry_t e = MakeEntry("app", "1.0.0", 0);
@@ -362,6 +384,7 @@ TEST_GROUP_RUNNER(registry_fs) {
     RUN_TEST_CASE(registry_fs, OldLayout_WithNoRecord_ReadsAsUnsigned);
     RUN_TEST_CASE(registry_fs, OldLayout_ManyImages_AreAllConverted);
     RUN_TEST_CASE(registry_fs, DroppedInImage_AppearsAndIsTheNewest);
+    RUN_TEST_CASE(registry_fs, DroppedInImage_IsFoundByNameAndVersion);
     RUN_TEST_CASE(registry_fs,
                   OldLayout_ARecordThatCannotLand_KeepsTheImageAndItsMeta);
     RUN_TEST_CASE(registry_fs,

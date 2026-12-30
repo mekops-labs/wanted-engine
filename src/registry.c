@@ -235,6 +235,28 @@ static int listKeys(registry_key_t *keys) {
     return n;
 }
 
+/* Records in the primary store, their keys in g.scanKeys; past
+ * REGISTRY_MAX_ENTRIES a listing is cut. */
+static int recordCount(void) {
+    registry_store_t *p = primary();
+
+    if (p == NULL || p->ops->recList == NULL)
+        return 0;
+    return p->ops->recList(p, g.scanKeys, REGISTRY_MAX_ENTRIES);
+}
+
+/* Whether the store may hold a record of `key`, after recordCount returned
+ * `n`. A listing that failed or was cut cannot rule it out. */
+static bool mayBeListed(const registry_key_t *key, int n) {
+    if (n < 0 || n > REGISTRY_MAX_ENTRIES)
+        return true;
+    for (int i = 0; i < n; i++) {
+        if (keyEq(&g.scanKeys[i], key))
+            return true;
+    }
+    return false;
+}
+
 /* Finds the entry `key` names. A key with no version takes the newest entry of
  * that name, and the first in sort order among entries that tie. */
 static int resolve(const registry_key_t *key, registry_key_t *out,
@@ -244,8 +266,14 @@ static int resolve(const registry_key_t *key, registry_key_t *out,
     int n;
 
     if (key->version[0] != '\0') {
+        int rc;
+
         *out = *key;
-        return readMeta(out, meta);
+        rc = readMeta(out, meta);
+        /* A listing takes in an image file dropped into the store. */
+        if (rc == -ENOENT && mayBeListed(key, recordCount()))
+            rc = readMeta(out, meta);
+        return rc;
     }
     n = listKeys(g.keys);
     if (n < 0)
@@ -480,15 +508,6 @@ static void syncSeq(void) {
         if (readMeta(&g.scanKeys[i], &meta) == 0 && meta.installSeq > g.seq)
             g.seq = meta.installSeq;
     }
-}
-
-/* Records in the primary store; past REGISTRY_MAX_ENTRIES a listing is cut. */
-static int recordCount(void) {
-    registry_store_t *p = primary();
-
-    if (p == NULL || p->ops->recList == NULL)
-        return 0;
-    return p->ops->recList(p, g.scanKeys, REGISTRY_MAX_ENTRIES);
 }
 
 static int commitLocked(const registry_key_t *key, unsigned count,
