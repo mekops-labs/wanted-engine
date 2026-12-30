@@ -21,6 +21,8 @@ Unreleased
 - The first State Report after a boot shows the wapps that came up.
 - Opening or removing one image by name and version reads one record. It read
   the record of every image, about 1 s on an ESP32-S3 with 50 images.
+- Reading the descriptor of an image that no wapp runs also reads its record
+  alone.
 
 0.43.0 (2026-12-29)
 -------------------
