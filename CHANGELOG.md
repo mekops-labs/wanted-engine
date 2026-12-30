@@ -12,8 +12,12 @@ Unreleased
 
 ### Changed
 
-- The bundled Sheriff is v0.22.1. The provisioning prompt opens beside the
+- The bundled Sheriff is v0.23.0. The provisioning prompt opens beside the
   join retries after three failed joins.
+- A new version of a running wapp is installed before the old one stops. The
+  wapp was down for the whole install. An update group still stops first.
+- The install of a new version is tried 8 times with a growing wait, then again
+  for the next generation.
 - `reg_slots` in `/proc/wanted` is 50, the most images the registry holds. It
   was always 0.
 
@@ -23,6 +27,10 @@ Unreleased
   Three failed joins erased the blob.
 - A firmware update that fails for a lost connection or a lack of memory is
   tried again. Sheriff refused that version for good.
+- A running wapp stays up when its new version cannot be fetched or installed.
+  A new version that changes the grants still stops it at once.
+- An update installs on a registry with no room for both images. The wapp
+  stayed down.
 - A decommission also deletes the wapps that run.
 - The first State Report after a boot shows the wapps that came up.
 - The supervisor waits for a tick after 500 ms without a wait
