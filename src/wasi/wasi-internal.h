@@ -15,6 +15,9 @@ __wasi_errno_t WasiErrno(int errnum);
  * ("wasi_snapshot_preview1" or "wasi_unstable"). */
 bool WasiHasNative(const char *ns, const char *name);
 
+/* The function behind that name, or NULL. */
+void *WasiNative(const char *ns, const char *name);
+
 /* A platform fill: writes up to `len` bytes into `buf` and returns how many,
  * or a negative errno. */
 typedef int64_t (*wasi_random_fn)(uint8_t *buf, size_t len);

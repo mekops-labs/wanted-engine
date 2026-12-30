@@ -8,6 +8,7 @@
 #include <platform.h>
 #include <wanted-api.h>
 #include <wapp-burst.h>
+#include <wasi/wasi-internal.h>
 
 #ifdef CONFIG_WANTED_EXEC_WATCHDOG
 
@@ -137,6 +138,31 @@ TEST(wapp_burst, TheSupervisorPausesAfterALongRun) {
     TEST_ASSERT_FALSE(WappBurstPause());
     fake += PAUSE_NS;
     TEST_ASSERT_TRUE(WappBurstPause());
+}
+
+/* A null guest address ends each call before it needs an instance. */
+TEST(wapp_burst, ACallThatNeedsNoContextPausesTheSupervisor) {
+    static const char ns[] = "wasi_snapshot_preview1";
+    int32_t (*yield)(void *) = WasiNative(ns, "sched_yield");
+    int32_t (*res)(void *, int32_t, int32_t) = WasiNative(ns, "clock_res_get");
+    int32_t (*rnd)(void *, int32_t, int32_t) = WasiNative(ns, "random_get");
+    int32_t (*now)(void *, int32_t, int64_t, int32_t) =
+        WasiNative(ns, "clock_time_get");
+
+    WappBurstBind(&ctx0, true);
+    for (int i = 0; i < 4; i++) {
+        fake += PAUSE_NS;
+        if (i == 0)
+            yield(NULL);
+        else if (i == 1)
+            res(NULL, 0, 0);
+        else if (i == 2)
+            rnd(NULL, 0, 0);
+        else
+            now(NULL, 0, 0, 0);
+        /* The call paused, so the run is new. */
+        TEST_ASSERT_FALSE_MESSAGE(WappBurstPause(), "the call did not pause");
+    }
 }
 
 TEST(wapp_burst, AWaitOfTheSupervisorSparesItThePause) {
@@ -316,6 +342,7 @@ TEST_GROUP_RUNNER(wapp_burst) {
     RUN_TEST_CASE(wapp_burst, NestedWaitsCountAsTheOutermost);
     RUN_TEST_CASE(wapp_burst, TheSupervisorIsNotWatched);
     RUN_TEST_CASE(wapp_burst, TheSupervisorPausesAfterALongRun);
+    RUN_TEST_CASE(wapp_burst, ACallThatNeedsNoContextPausesTheSupervisor);
     RUN_TEST_CASE(wapp_burst, AWaitOfTheSupervisorSparesItThePause);
     RUN_TEST_CASE(wapp_burst, OnlyABoundSupervisorPauses);
     RUN_TEST_CASE(wapp_burst,
