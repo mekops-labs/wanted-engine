@@ -10,6 +10,7 @@
 #include <stdio.h>
 
 #include <platform.h>
+#include <registry.h>
 #include <vfs-procfs.h>
 #include <vfs-tarfs.h>
 #include <vfs.h>
@@ -672,6 +673,14 @@ TEST(procfs_wanted_info, CeilingValuesAreTheConfiguredOnes) {
 #endif
 }
 
+TEST(procfs_wanted_info, ReportsHowManyImagesTheRegistryHolds) {
+    char expect[32];
+    _ReadWantedInfo();
+
+    snprintf(expect, sizeof(expect), "reg_slots:\t%d\n", REGISTRY_MAX_ENTRIES);
+    TEST_ASSERT_NOT_NULL(strstr(info_buf, expect));
+}
+
 /* The layer ceiling is a build knob, and the reported value has to follow it
  * rather than a constant that was right when it was written. */
 TEST(procfs_wanted_info, LayerCeilingFollowsTheBuildKnob) {
@@ -762,6 +771,7 @@ TEST(procfs_wanted_info, ShortReadDoesNotOverrun) {
 TEST_GROUP_RUNNER(procfs_wanted_info) {
     RUN_TEST_CASE(procfs_wanted_info, ReportsEveryCeiling);
     RUN_TEST_CASE(procfs_wanted_info, CeilingValuesAreTheConfiguredOnes);
+    RUN_TEST_CASE(procfs_wanted_info, ReportsHowManyImagesTheRegistryHolds);
     RUN_TEST_CASE(procfs_wanted_info, LayerCeilingFollowsTheBuildKnob);
     RUN_TEST_CASE(procfs_wanted_info, ReportsIdentityAndAbi);
     RUN_TEST_CASE(procfs_wanted_info, ReportsThePlatformSerial);

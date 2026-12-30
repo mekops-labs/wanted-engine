@@ -8,6 +8,8 @@ Unreleased
 
 - The bundled Sheriff is v0.22.1. The provisioning prompt opens beside the
   join retries after three failed joins.
+- `reg_slots` in `/proc/wanted` is 50, the most images the registry holds. It
+  was always 0.
 
 ### Fixed
 
