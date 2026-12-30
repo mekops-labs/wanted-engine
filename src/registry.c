@@ -235,6 +235,28 @@ static int listKeys(registry_key_t *keys) {
     return n;
 }
 
+/* Records in the primary store, their keys in g.scanKeys; past
+ * REGISTRY_MAX_ENTRIES a listing is cut. */
+static int recordCount(void) {
+    registry_store_t *p = primary();
+
+    if (p == NULL || p->ops->recList == NULL)
+        return 0;
+    return p->ops->recList(p, g.scanKeys, REGISTRY_MAX_ENTRIES);
+}
+
+/* Whether the store may hold a record of `key`, after recordCount returned
+ * `n`. A listing that failed or was cut cannot rule it out. */
+static bool mayBeListed(const registry_key_t *key, int n) {
+    if (n < 0 || n > REGISTRY_MAX_ENTRIES)
+        return true;
+    for (int i = 0; i < n; i++) {
+        if (keyEq(&g.scanKeys[i], key))
+            return true;
+    }
+    return false;
+}
+
 /* Finds the entry `key` names. A key with no version takes the newest entry of
  * that name, and the first in sort order among entries that tie. */
 static int resolve(const registry_key_t *key, registry_key_t *out,
@@ -244,8 +266,14 @@ static int resolve(const registry_key_t *key, registry_key_t *out,
     int n;
 
     if (key->version[0] != '\0') {
+        int rc;
+
         *out = *key;
-        return readMeta(out, meta);
+        rc = readMeta(out, meta);
+        /* A listing takes in an image file dropped into the store. */
+        if (rc == -ENOENT && mayBeListed(key, recordCount()))
+            rc = readMeta(out, meta);
+        return rc;
     }
     n = listKeys(g.keys);
     if (n < 0)
@@ -482,15 +510,6 @@ static void syncSeq(void) {
     }
 }
 
-/* Records in the primary store; past REGISTRY_MAX_ENTRIES a listing is cut. */
-static int recordCount(void) {
-    registry_store_t *p = primary();
-
-    if (p == NULL || p->ops->recList == NULL)
-        return 0;
-    return p->ops->recList(p, g.scanKeys, REGISTRY_MAX_ENTRIES);
-}
-
 static int commitLocked(const registry_key_t *key, unsigned count,
                         bool hasCreated, int64_t created) {
     registry_meta_t meta;
@@ -498,6 +517,7 @@ static int commitLocked(const registry_key_t *key, unsigned count,
     uint8_t freed[MAX_PENDING][REGISTRY_DIGEST_LEN];
     size_t nFreed = 0;
     bool hadOld;
+    bool unreadable = false;
     int64_t now;
     int rc;
 
@@ -533,10 +553,15 @@ static int commitLocked(const registry_key_t *key, unsigned count,
     if (hasCreated)
         meta.created = created;
     hadOld = readMeta(key, &old) == 0;
-    if (!hadOld && recordCount() >= REGISTRY_MAX_ENTRIES) {
-        LOG_ERROR("%s:%s commit refused: the registry holds %u entries",
-                  key->name, key->version, REGISTRY_MAX_ENTRIES);
-        return -ENOSPC;
+    if (!hadOld) {
+        int n = recordCount();
+
+        if (n >= REGISTRY_MAX_ENTRIES) {
+            LOG_ERROR("%s:%s commit refused: the registry holds %u entries",
+                      key->name, key->version, REGISTRY_MAX_ENTRIES);
+            return -ENOSPC;
+        }
+        unreadable = mayBeListed(key, n);
     }
     syncSeq();
     meta.installSeq = g.seq + 1;
@@ -560,6 +585,9 @@ static int commitLocked(const registry_key_t *key, unsigned count,
             memcpy(freed[nFreed++], p->digest, REGISTRY_DIGEST_LEN);
         memset(p, 0, sizeof(*p));
     }
+    /* The old record did not say which blobs it held: each unmap checks. */
+    for (size_t i = 0; unreadable && i < MAX_MAPS; i++)
+        g.maps[i].unlisted = g.maps[i].used;
     dropAllIfFree(freed, nFreed);
     return 0;
 }

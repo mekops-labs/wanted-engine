@@ -69,6 +69,14 @@ static void sha(const char *bytes, uint8_t out[REGISTRY_DIGEST_LEN]) {
     PlatformSha256Free(ctx);
 }
 
+static bool storeHas(const char *bytes) {
+    registry_store_t *s = RegistryMemStore();
+    uint8_t digest[REGISTRY_DIGEST_LEN];
+
+    sha(bytes, digest);
+    return s->ops->blobHas(s, digest);
+}
+
 TEST(registry_core, PlainInstall_ListsOneLayerEntry) {
     reg_entry_t list[4];
     reg_entry_t e = entryOf("app", "1.0.0");
@@ -332,6 +340,42 @@ TEST(registry_core, Unmap_AfterARemoveThatCouldNotList_FreesTheBlob) {
     TEST_ASSERT_EQUAL_INT(1, blobCount());
     RegistryUnmapLayers(layers, count);
     TEST_ASSERT_EQUAL_INT(0, blobCount());
+}
+
+/* The commit could not read which blob the old record held. */
+TEST(registry_core, Unmap_AfterACommitOverAnUnreadableRecord_FreesTheBlob) {
+    registry_store_t *s = RegistryMemStore();
+    uint8_t *layers[REGISTRY_META_MAX_LAYERS];
+    size_t lens[REGISTRY_META_MAX_LAYERS];
+    uint8_t count = 0;
+    reg_entry_t e = entryOf("app", "1");
+    registry_key_t key = {.name = "app", .version = "1"};
+
+    TEST_ASSERT_EQUAL_INT(0, installPlain("app:1", "one"));
+    TEST_ASSERT_EQUAL_INT(0, RegistryMapLayers(&e, layers, lens, &count));
+    TEST_ASSERT_EQUAL_INT(0,
+                          s->ops->recPut(s, &key, (const uint8_t *)"bad", 3));
+    TEST_ASSERT_EQUAL_INT(0, installPlain("app:1", "two"));
+    TEST_ASSERT_EQUAL_INT(2, blobCount());
+    RegistryUnmapLayers(layers, count);
+    TEST_ASSERT_EQUAL_INT(1, blobCount());
+    TEST_ASSERT_TRUE(storeHas("two"));
+}
+
+/* A first install of another image leaves the unmap as cheap as before. */
+TEST(registry_core, Unmap_AfterAFirstInstall_ReadsNoRecord) {
+    uint8_t *layers[REGISTRY_META_MAX_LAYERS];
+    size_t lens[REGISTRY_META_MAX_LAYERS];
+    uint8_t count = 0;
+    reg_entry_t e = entryOf("app", "1");
+    unsigned before;
+
+    TEST_ASSERT_EQUAL_INT(0, installPlain("app:1", "one"));
+    TEST_ASSERT_EQUAL_INT(0, RegistryMapLayers(&e, layers, lens, &count));
+    TEST_ASSERT_EQUAL_INT(0, installPlain("other:1", "two"));
+    before = RegistryMemRecReads();
+    RegistryUnmapLayers(layers, count);
+    TEST_ASSERT_EQUAL_UINT(before, RegistryMemRecReads());
 }
 
 TEST(registry_core, SharedLayer_StaysMapped_UntilItsLastWappUnloads) {
@@ -850,14 +894,6 @@ static void putEntry(const char *name, const char *bytes) {
     TEST_ASSERT_EQUAL_INT(0, s->ops->recPut(s, &key, rec, n));
 }
 
-static bool storeHas(const char *bytes) {
-    registry_store_t *s = RegistryMemStore();
-    uint8_t digest[REGISTRY_DIGEST_LEN];
-
-    sha(bytes, digest);
-    return s->ops->blobHas(s, digest);
-}
-
 TEST(registry_core, Resend_OfTheSameBytes_KeepsTheBlob) {
     reg_entry_t e = entryOf("app", "1.0.0");
 
@@ -989,6 +1025,9 @@ TEST_GROUP_RUNNER(registry_core) {
     RUN_TEST_CASE(registry_core, Unmap_OfAListedBlob_ReadsNoRecord);
     RUN_TEST_CASE(registry_core,
                   Unmap_AfterARemoveThatCouldNotList_FreesTheBlob);
+    RUN_TEST_CASE(registry_core,
+                  Unmap_AfterACommitOverAnUnreadableRecord_FreesTheBlob);
+    RUN_TEST_CASE(registry_core, Unmap_AfterAFirstInstall_ReadsNoRecord);
     RUN_TEST_CASE(registry_core,
                   SharedLayer_StaysMapped_UntilItsLastWappUnloads);
     RUN_TEST_CASE(registry_core, Load_MapsLayersTopmostFirst);
