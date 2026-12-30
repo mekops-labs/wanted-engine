@@ -517,6 +517,7 @@ static int commitLocked(const registry_key_t *key, unsigned count,
     uint8_t freed[MAX_PENDING][REGISTRY_DIGEST_LEN];
     size_t nFreed = 0;
     bool hadOld;
+    bool unreadable = false;
     int64_t now;
     int rc;
 
@@ -552,10 +553,15 @@ static int commitLocked(const registry_key_t *key, unsigned count,
     if (hasCreated)
         meta.created = created;
     hadOld = readMeta(key, &old) == 0;
-    if (!hadOld && recordCount() >= REGISTRY_MAX_ENTRIES) {
-        LOG_ERROR("%s:%s commit refused: the registry holds %u entries",
-                  key->name, key->version, REGISTRY_MAX_ENTRIES);
-        return -ENOSPC;
+    if (!hadOld) {
+        int n = recordCount();
+
+        if (n >= REGISTRY_MAX_ENTRIES) {
+            LOG_ERROR("%s:%s commit refused: the registry holds %u entries",
+                      key->name, key->version, REGISTRY_MAX_ENTRIES);
+            return -ENOSPC;
+        }
+        unreadable = mayBeListed(key, n);
     }
     syncSeq();
     meta.installSeq = g.seq + 1;
@@ -579,6 +585,9 @@ static int commitLocked(const registry_key_t *key, unsigned count,
             memcpy(freed[nFreed++], p->digest, REGISTRY_DIGEST_LEN);
         memset(p, 0, sizeof(*p));
     }
+    /* The old record did not say which blobs it held: each unmap checks. */
+    for (size_t i = 0; unreadable && i < MAX_MAPS; i++)
+        g.maps[i].unlisted = g.maps[i].used;
     dropAllIfFree(freed, nFreed);
     return 0;
 }
