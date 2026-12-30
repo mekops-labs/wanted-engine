@@ -34,6 +34,10 @@ Unreleased
   alone.
 - A `.wapp` file copied into `./registry/` while the engine runs starts by name
   and version at once. It was unknown until something listed the images.
+- An RP2350 build uses its configured launch config when the console
+  provisioning prompt is off. Sheriff started without its drivers and mounts.
+- An RP2350 with the A/B partition table can be flashed over USB. The table
+  gave the USB loader no access, so `make rp2350-flash-slot` was refused.
 
 0.43.0 (2026-12-29)
 -------------------

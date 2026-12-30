@@ -242,8 +242,8 @@ int wanted_rp2350_main(int argc, char *argv[]) {
     } else {
         DEBUG_TRACE("chdir %s ok", REGISTRY_VOLUME);
         WantedSeedRegistry(SEED_DIR);
-#ifdef CONFIG_SYSTEM_WANTED_PROVISION_PROMPT
         startConfigured = true;
+#ifdef CONFIG_SYSTEM_WANTED_PROVISION_PROMPT
         prompt_provision();
 #endif
     }
