@@ -476,7 +476,7 @@ int WantedProcReadInfo(vfs_ctx_t c, void *buf, size_t bufLen) {
         "max_args:\t%d\n"
         "max_envs:\t%d\n"
         "log_slots:\t%d\n"
-        "reg_slots:\t%zu\n"
+        "reg_slots:\t%d\n"
         "image_verify:\t%s\n"
         "image_verify_floor:\t%s\n"
         "reset_reason:\t%s\n",
@@ -486,7 +486,8 @@ int WantedProcReadInfo(vfs_ctx_t c, void *buf, size_t bufLen) {
         PlatformWorkerStackSize(), CONFIG_WANTED_WASM_MAX_MEMORY_PAGES,
         CONFIG_WANTED_MAX_DRIVERS_CNT, CONFIG_WANTED_MAX_OPTIONS_SIZE,
         TARFS_MAX_LAYERS, WAPP_MAX_ARGS, WAPP_MAX_ENVS, CONFIG_WANTED_LOG_SLOTS,
-        (size_t)0, WantedImageVerifyEnforced() ? "enforcing" : "reporting",
+        REGISTRY_MAX_ENTRIES,
+        WantedImageVerifyEnforced() ? "enforcing" : "reporting",
         WantedImageVerifyFloor() ? "enforcing" : "reporting", resetReason());
 
     if (w < 0)

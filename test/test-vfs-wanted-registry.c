@@ -365,6 +365,53 @@ TEST(vfs_registry_driver, Unlink_NamePrefix_ReturnsEnoent) {
     TEST_ASSERT_EQUAL_INT(-ENOENT, drv->Unlink(drv->ctx, 0, "images/app1x"));
 }
 
+/* A lookup that names the version costs the same however many images there
+ * are: a record read opens a file on a board. */
+TEST(vfs_registry_driver, OpenEntry_ByNameVersion_ReadsOneRecord) {
+    SeedTwo();
+    TEST_ASSERT_EQUAL_INT(2, RegistryRead(NULL, 0));
+    unsigned before = RegistryMemRecReads();
+
+    int fd = OpenEntry("app2:2.3.4");
+    TEST_ASSERT_EQUAL_UINT(before + 1, RegistryMemRecReads());
+
+    vfs_stat_t st;
+    TEST_ASSERT_EQUAL_INT(0, drv->Stat(drv->ctx, fd, &st));
+    TEST_ASSERT_EQUAL_UINT32(84, st.size);
+
+    TEST_ASSERT_EQUAL_INT(
+        -ENOENT, drv->Open(drv->ctx, "images/app2:9.9.9", VFS_O_RDONLY));
+    TEST_ASSERT_EQUAL_UINT(before + 2, RegistryMemRecReads());
+}
+
+/* The remove reads the record it drops, then the ones that remain, for the
+ * blobs they share. */
+TEST(vfs_registry_driver, Unlink_ByNameVersion_ReadsEachRecordOnce) {
+    SeedTwo();
+    TEST_ASSERT_EQUAL_INT(2, RegistryRead(NULL, 0));
+    unsigned before = RegistryMemRecReads();
+
+    TEST_ASSERT_EQUAL_INT(0, drv->Unlink(drv->ctx, 0, "images/app2:2.3.4"));
+    TEST_ASSERT_EQUAL_UINT(before + 2, RegistryMemRecReads());
+}
+
+/* A ref past the length of a name or a version names no image, and one cut to
+ * fit must not answer for another. */
+TEST(vfs_registry_driver, OpenEntry_RefTooLong_ReturnsEnoent) {
+    char path[160];
+    char name[WAPP_MAX_NAME_LEN + 1];
+
+    memset(name, 'a', sizeof(name) - 1);
+    name[sizeof(name) - 1] = '\0';
+    name[WAPP_MAX_NAME_LEN - 1] = '\0';
+    reg_entry_t seed[1] = {MakeEntry(name, "1.0.0", 42)};
+    DummyRegistrySeed(seed, 1);
+    snprintf(path, sizeof(path), "images/%sa:1.0.0", name);
+    TEST_ASSERT_EQUAL_INT(-ENOENT, drv->Open(drv->ctx, path, VFS_O_RDONLY));
+    TEST_ASSERT_EQUAL_INT(-ENOENT, drv->Unlink(drv->ctx, 0, path));
+    TEST_ASSERT_EQUAL_INT(1, RegistryRead(NULL, 0));
+}
+
 /* State is per descriptor: opening and closing another one must not
  * disturb an install. */
 TEST(vfs_registry_driver, Install_SurvivesAnotherDescriptorClosing) {
@@ -690,6 +737,10 @@ TEST_GROUP_RUNNER(vfs_registry_driver) {
     RUN_TEST_CASE(vfs_registry_driver, OpenEntry_WithoutOpeningRoot_Resolves);
     RUN_TEST_CASE(vfs_registry_driver, OpenEntry_NamePrefix_ReturnsEnoent);
     RUN_TEST_CASE(vfs_registry_driver, OpenEntry_WrongVersion_ReturnsEnoent);
+    RUN_TEST_CASE(vfs_registry_driver, OpenEntry_ByNameVersion_ReadsOneRecord);
+    RUN_TEST_CASE(vfs_registry_driver,
+                  Unlink_ByNameVersion_ReadsEachRecordOnce);
+    RUN_TEST_CASE(vfs_registry_driver, OpenEntry_RefTooLong_ReturnsEnoent);
     RUN_TEST_CASE(vfs_registry_driver, Unlink_WithoutOpeningRoot_RemovesEntry);
     RUN_TEST_CASE(vfs_registry_driver, Unlink_NamePrefix_ReturnsEnoent);
     RUN_TEST_CASE(vfs_registry_driver, Sig_Write_RecordsSignatureOnEntry);

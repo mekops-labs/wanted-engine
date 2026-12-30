@@ -300,6 +300,40 @@ TEST(registry_core, SecondUser_OfAMappedImage_SharesTheStoreMap) {
     TEST_ASSERT_FALSE(RegistryIsMapped(&e));
 }
 
+/* A walk reads the layers of each image. Letting one go must not cost a read
+ * of every record. */
+TEST(registry_core, Unmap_OfAListedBlob_ReadsNoRecord) {
+    uint8_t *layers[REGISTRY_META_MAX_LAYERS];
+    size_t lens[REGISTRY_META_MAX_LAYERS];
+    uint8_t count = 0;
+    reg_entry_t e = entryOf("app", "1");
+    unsigned before;
+
+    TEST_ASSERT_EQUAL_INT(0, installPlain("app:1", "one"));
+    TEST_ASSERT_EQUAL_INT(0, installPlain("other:1", "two"));
+    TEST_ASSERT_EQUAL_INT(0, RegistryMapLayers(&e, layers, lens, &count));
+    before = RegistryMemRecReads();
+    RegistryUnmapLayers(layers, count);
+    TEST_ASSERT_EQUAL_UINT(before, RegistryMemRecReads());
+}
+
+/* The remove could not tell whether the blob was free, so the unmap must. */
+TEST(registry_core, Unmap_AfterARemoveThatCouldNotList_FreesTheBlob) {
+    uint8_t *layers[REGISTRY_META_MAX_LAYERS];
+    size_t lens[REGISTRY_META_MAX_LAYERS];
+    uint8_t count = 0;
+    reg_entry_t e = entryOf("app", "1");
+
+    TEST_ASSERT_EQUAL_INT(0, installPlain("app:1", "one"));
+    TEST_ASSERT_EQUAL_INT(0, RegistryMapLayers(&e, layers, lens, &count));
+    RegistryMemFailList(true);
+    TEST_ASSERT_EQUAL_INT(0, RegistryRemove(&e));
+    RegistryMemFailList(false);
+    TEST_ASSERT_EQUAL_INT(1, blobCount());
+    RegistryUnmapLayers(layers, count);
+    TEST_ASSERT_EQUAL_INT(0, blobCount());
+}
+
 TEST(registry_core, SharedLayer_StaysMapped_UntilItsLastWappUnloads) {
     reg_entry_t a = entryOf("one", "1.0.0");
     reg_entry_t b = entryOf("two", "1.0.0");
@@ -952,6 +986,9 @@ TEST_GROUP_RUNNER(registry_core) {
                   MappedBlob_SurvivesRemoval_UntilTheWappUnloads);
     RUN_TEST_CASE(registry_core, ReplaceWhileRunning_KeepsTheOldBlobMapped);
     RUN_TEST_CASE(registry_core, SecondUser_OfAMappedImage_SharesTheStoreMap);
+    RUN_TEST_CASE(registry_core, Unmap_OfAListedBlob_ReadsNoRecord);
+    RUN_TEST_CASE(registry_core,
+                  Unmap_AfterARemoveThatCouldNotList_FreesTheBlob);
     RUN_TEST_CASE(registry_core,
                   SharedLayer_StaysMapped_UntilItsLastWappUnloads);
     RUN_TEST_CASE(registry_core, Load_MapsLayersTopmostFirst);

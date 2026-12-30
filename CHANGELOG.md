@@ -8,6 +8,8 @@ Unreleased
 
 - The bundled Sheriff is v0.22.1. The provisioning prompt opens beside the
   join retries after three failed joins.
+- `reg_slots` in `/proc/wanted` is 50, the most images the registry holds. It
+  was always 0.
 
 ### Fixed
 
@@ -17,6 +19,10 @@ Unreleased
   tried again. Sheriff refused that version for good.
 - A decommission also deletes the wapps that run.
 - The first State Report after a boot shows the wapps that came up.
+- Opening or removing one image by name and version reads one record. It read
+  the record of every image, about 1 s on an ESP32-S3 with 50 images.
+- Reading the descriptor of an image that no wapp runs also reads its record
+  alone.
 
 0.43.0 (2026-12-29)
 -------------------

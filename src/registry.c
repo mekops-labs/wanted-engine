@@ -24,6 +24,8 @@ typedef struct {
     registry_blob_map_t map;
     uint8_t digest[REGISTRY_DIGEST_LEN];
     unsigned users;
+    /* The blob may have lost its last entry while mapped. */
+    bool unlisted;
 } map_t;
 
 typedef struct {
@@ -324,10 +326,14 @@ static bool held(const uint8_t digest[REGISTRY_DIGEST_LEN]) {
 }
 
 /* Frees each of `digests` that nothing lists, stages, or maps. A listing that
- * may be short frees nothing. */
+ * may be short frees nothing. The last unmap tries again for a mapped one. */
 static void dropAllIfFree(uint8_t (*digests)[REGISTRY_DIGEST_LEN], size_t n) {
     size_t nRefs;
 
+    for (size_t i = 0; i < MAX_MAPS; i++) {
+        if (g.maps[i].used && digestIn(digests, n, g.maps[i].digest))
+            g.maps[i].unlisted = true;
+    }
     if (n == 0 || !listedDigests(&nRefs))
         return;
     for (size_t d = 0; d < n; d++) {
@@ -838,16 +844,19 @@ static void unmapPtr(const uint8_t *ptr) {
     for (size_t i = 0; i < MAX_MAPS; i++) {
         map_t *m = &g.maps[i];
         uint8_t digest[REGISTRY_DIGEST_LEN];
+        bool unlisted;
 
         if (!m->used || m->map.ptr != ptr)
             continue;
         if (--m->users > 0)
             return;
         memcpy(digest, m->digest, sizeof(digest));
+        unlisted = m->unlisted;
         if (m->store != NULL)
             m->store->ops->blobUnmap(m->store, &m->map);
         memset(m, 0, sizeof(*m));
-        dropIfFree(digest);
+        if (unlisted)
+            dropIfFree(digest);
         return;
     }
 }

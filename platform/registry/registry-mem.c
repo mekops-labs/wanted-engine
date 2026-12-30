@@ -38,6 +38,7 @@ static struct {
     size_t used;
     size_t limit;
     bool failList;
+    unsigned recReads;
 } g;
 
 static registry_store_t store;
@@ -239,6 +240,7 @@ static int _RecGet(registry_store_t *s, const registry_key_t *key, uint8_t *rec,
     const rec_t *r = findRec(key);
 
     (void)s;
+    g.recReads++;
     if (r == NULL)
         return -ENOENT;
     if (r->len > cap)
@@ -317,5 +319,7 @@ void RegistryMemReset(void) {
 }
 
 void RegistryMemSetLimit(size_t bytes) { g.limit = bytes; }
+
+unsigned RegistryMemRecReads(void) { return g.recReads; }
 
 void RegistryMemFailList(bool fail) { g.failList = fail; }
