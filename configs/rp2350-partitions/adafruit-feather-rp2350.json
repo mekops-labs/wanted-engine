@@ -2,7 +2,7 @@
   "version": [1, 0],
   "unpartitioned": {
     "families": ["absolute"],
-    "permissions": { "secure": "rw" }
+    "permissions": { "secure": "rw", "bootloader": "rw" }
   },
   "partitions": [
     {
@@ -11,7 +11,7 @@
       "start": 4096,
       "size": 2097152,
       "families": ["rp2350-arm-s"],
-      "permissions": { "secure": "rw" }
+      "permissions": { "secure": "rw", "bootloader": "rw" }
     },
     {
       "name": "B",
@@ -19,7 +19,7 @@
       "start": 2101248,
       "size": 2097152,
       "families": ["rp2350-arm-s"],
-      "permissions": { "secure": "rw" },
+      "permissions": { "secure": "rw", "bootloader": "rw" },
       "link": ["a", 0]
     }
   ]

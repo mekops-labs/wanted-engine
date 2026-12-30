@@ -19,6 +19,8 @@ Unreleased
 - The first State Report after a boot shows the wapps that came up.
 - An RP2350 build uses its configured launch config when the console
   provisioning prompt is off. Sheriff started without its drivers and mounts.
+- An RP2350 with the A/B partition table can be flashed over USB. The table
+  gave the USB loader no access, so `make rp2350-flash-slot` was refused.
 
 0.43.0 (2026-12-29)
 -------------------

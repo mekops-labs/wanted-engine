@@ -298,8 +298,10 @@ rp2350-seal: ## stamp $(RP2350_BIN) with a version and hash -> $(RP2350_SEALED) 
 	            $(RP2350_BIN) $(RP2350_SEALED) $(RP2350_SIGN_KEY); \
 	    fi'
 
-rp2350-flash-partition-table: ## write the partition table over USB; wipes the part, so re-flash a slot after [RP2350_PT_BIN=...]
+# The loader reads the table when it starts, so BOOTSEL restarts to use it.
+rp2350-flash-partition-table: ## write the partition table over USB; it replaces the start of an image at offset 0, so flash a slot after [RP2350_PT_BIN=...]
 	picotool load $(RP2350_PT_BIN)
+	picotool reboot -u
 
 rp2350-flash-slot: ## flash $(RP2350_SEALED) into slot $(RP2350_SLOT) over USB (0=A, 1=B) [RP2350_SLOT=...]
 	picotool load -p $(RP2350_SLOT) -x $(RP2350_SEALED)
