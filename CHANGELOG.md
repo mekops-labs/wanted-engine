@@ -19,6 +19,8 @@ Unreleased
   tried again. Sheriff refused that version for good.
 - A decommission also deletes the wapps that run.
 - The first State Report after a boot shows the wapps that came up.
+- Opening or removing one image by name and version reads one record. It read
+  the record of every image, about 1 s on an ESP32-S3 with 50 images.
 
 0.43.0 (2026-12-29)
 -------------------

@@ -73,8 +73,8 @@ _Static_assert(REG_LINK_MAX <= REGISTRY_SIG_PAYLOAD_LEN,
 
 typedef struct {
     reg_fd_kind_t kind;
-    /* ENTRY: holds its own copy, since an unlink or another open
-     * reloads the shared table underneath an open descriptor. */
+    /* ENTRY: holds its own copy, since another open can reload the shared
+     * table underneath an open descriptor. */
     reg_entry_t entry;
     bool readDone;
     /* WRITE: the install target, used to name the stored file at finalize,
@@ -96,8 +96,8 @@ typedef struct {
 } reg_fd_t;
 
 static struct vfs_driver_ctx_t {
-    /* Shared: the enumeration a root descriptor walks. Reloaded on every open
-     * that resolves a ref, so a walk in progress can see it change. */
+    /* Shared: the enumeration a root descriptor walks. An open of the
+     * directory or of a bare name reloads it under a walk in progress. */
     size_t nEntries;
     reg_entry_t entries[MAX_REG_ENTRIES];
     reg_fd_t fds[MAX_REG_FDS];
@@ -171,9 +171,7 @@ static bool validInstallRef(const char *ref) {
                              WAPP_MAX_VERSION_LEN);
 }
 
-/* Load the entry table from the platform. Every lookup by ref needs it, and a
- * lookup is not always preceded by an open of the root — a caller that asks
- * whether one image is installed never enumerates the directory. */
+/* Load the entry table from the platform. This reads every record. */
 static int refreshEntries(vfs_driver_ctx_t d) {
     int ret = RegistryRead(d->entries, MAX_REG_ENTRIES);
 
@@ -200,6 +198,51 @@ static bool matchesRef(const reg_entry_t *e, const char *path) {
         return true;
 
     return strncmp(colon + 1, e->version, WAPP_MAX_VERSION_LEN) == 0;
+}
+
+/* Fills `e` with the ref when it names a version: 1, 0 for a bare name, and
+ * -ENOENT for a ref longer than any stored one. */
+static int exactRef(const char *path, reg_entry_t *e) {
+    const char *colon = strchr(path, (int)VERSION_SEPARATOR);
+    size_t nameLen;
+    size_t verLen;
+
+    if (colon == NULL || colon[1] == '\0')
+        return 0;
+    nameLen = (size_t)(colon - path);
+    verLen = strlen(colon + 1);
+    if (nameLen >= WAPP_MAX_NAME_LEN || verLen >= WAPP_MAX_VERSION_LEN)
+        return -ENOENT;
+    memset(e, 0, sizeof(*e));
+    memcpy(e->name, path, nameLen);
+    memcpy(e->version, colon + 1, verLen);
+    return 1;
+}
+
+/* Finds the entry `path` names. A ref with a version reads one record; a bare
+ * name reads them all. */
+static int findEntry(vfs_driver_ctx_t d, const char *path, reg_entry_t *out) {
+    registry_meta_t meta;
+    int ret = exactRef(path, out);
+
+    if (ret < 0)
+        return ret;
+    if (ret > 0) {
+        ret = RegistryMetaRead(out, &meta);
+        if (ret == 0)
+            out->size = meta.size;
+        return ret;
+    }
+    ret = refreshEntries(d);
+    if (ret < 0)
+        return ret;
+    for (size_t i = 0; i < d->nEntries; i++) {
+        if (matchesRef(&d->entries[i], path)) {
+            *out = d->entries[i];
+            return 0;
+        }
+    }
+    return -ENOENT;
 }
 
 /* Claim a descriptor slot, zeroed but for its kind. */
@@ -270,6 +313,7 @@ static int openLayerRoute(vfs_driver_ctx_t d, const char *path) {
 /* Opens "images/<rest>": the directory itself, one image to read, or an install
  * route to write. */
 static int openImage(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
+    reg_entry_t entry;
     int ret;
 
     if (path[0] == '\0') {
@@ -320,20 +364,13 @@ static int openImage(vfs_driver_ctx_t d, const char *path, vfs_oflags_t flags) {
         return ret;
     }
 
-    ret = refreshEntries(d);
+    ret = findEntry(d, path, &entry);
     if (ret < 0)
         return ret;
-    for (size_t i = 0; i < d->nEntries; i++) {
-        if (!matchesRef(&d->entries[i], path))
-            continue;
-        ret = allocFd(d, REG_FD_ENTRY);
-        if (ret < 0)
-            return ret;
-        d->fds[ret].entry = d->entries[i];
-        return ret;
-    }
-
-    return -ENOENT;
+    ret = allocFd(d, REG_FD_ENTRY);
+    if (ret >= 0)
+        d->fds[ret].entry = entry;
+    return ret;
 }
 
 /* Opens "blobs/<rest>": the directory, or one blob named by its digest. */
@@ -683,6 +720,7 @@ static int _ReadDir(vfs_driver_ctx_t d, int fd, void *buf, size_t bufLen,
 }
 
 static int _Unlink(vfs_driver_ctx_t d, int fd, const char *path) {
+    reg_entry_t entry;
     int ret;
     (void)fd;
 
@@ -693,14 +731,9 @@ static int _Unlink(vfs_driver_ctx_t d, int fd, const char *path) {
     if (!takeSegment(path, REG_DIR_IMAGES, &path))
         return -EPERM; /* the root, blobs and capacity are not removable */
 
-    ret = refreshEntries(d);
-    if (ret < 0)
-        return ret;
-
-    for (size_t i = 0; i < d->nEntries; i++) {
-        if (matchesRef(&d->entries[i], path))
-            return WantedRegistryRemove(&d->entries[i]);
-    }
-
-    return -ENOENT;
+    /* The remove reads the record itself, so a full ref needs no search. */
+    ret = exactRef(path, &entry);
+    if (ret == 0)
+        ret = findEntry(d, path, &entry);
+    return ret < 0 ? ret : WantedRegistryRemove(&entry);
 }

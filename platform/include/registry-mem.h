@@ -24,6 +24,9 @@ void RegistryMemSetLimit(size_t bytes);
 /* Makes every record listing fail with -EIO until called with false. */
 void RegistryMemFailList(bool fail);
 
+/* How many records were read since the last reset. */
+unsigned RegistryMemRecReads(void);
+
 /* The maps of the blob `digest` the store holds open; 0 for an unknown blob. */
 unsigned RegistryMemMapCount(const uint8_t *digest);
 
