@@ -1,8 +1,8 @@
 Changelog
 =========
 
-Unreleased
-----------
+0.43.1 (2026-12-30)
+-------------------
 
 ### Added
 
@@ -20,6 +20,8 @@ Unreleased
   for the next generation.
 - `reg_slots` in `/proc/wanted` is 50, the most images the registry holds. It
   was always 0.
+- `make rp2350-flash-partition-table` restarts the board into BOOTSEL, so the
+  next command uses the new table.
 
 ### Fixed
 
