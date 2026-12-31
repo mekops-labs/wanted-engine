@@ -77,7 +77,7 @@ Linux and the NuttX simulator are both POSIX environments, so most of the seam h
 | `posix/socket.c` | `PlatformNet*` — the BSD socket calls (open, connect, recv, send, accept, shutdown, close) |
 | `posix/mutex.c` | `PlatformMutex*` |
 | `posix/thread.c` | `PlatformThreadCaptureBase` / `Start` / `Join`, the helper threads of drivers such as `graph`, round-robin at the priority steps asked above the wapp base; `PlatformThreadCpuClock` / `CpuNs`, a thread's CPU clock |
-| `posix/thread-data.c` | `PlatformThreadSetData` / `GetData`, one pointer for each thread, in a pthread key; `PlatformThreadSelf`, the thread's identity |
+| `posix/thread-data.c` | `PlatformThreadSetData` / `GetData`, one pointer for each thread, in a pthread key; `PlatformThreadSelf`, the thread's identity (the task handle on ESP-IDF, where `pthread_self()` aborts outside a pthread) |
 | `posix/clock.c` | `PlatformClockGetRes` / `GetTime` / `SetTime` |
 | `posix/fs.c` | `PlatformOpenStateDir`, `PlatformFsRename`, `PlatformFsMkdir` |
 | `posix/registry-fs.c` | the filesystem registry store: one file for each blob, named by its digest, and one for each entry record |

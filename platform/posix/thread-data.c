@@ -11,11 +11,22 @@
 #ifdef __NuttX__
 #include <nuttx/config.h>
 #endif
+#ifdef ESP_PLATFORM
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#endif
 
 #include <platform.h>
 #include <wanted-autoconf.h>
 
+#ifdef ESP_PLATFORM
+/* pthread_self() aborts on a task that is not a pthread, such as app_main. */
+uintptr_t PlatformThreadSelf(void) {
+    return (uintptr_t)xTaskGetCurrentTaskHandle();
+}
+#else
 uintptr_t PlatformThreadSelf(void) { return (uintptr_t)pthread_self(); }
+#endif
 
 #if defined(__NuttX__) && (!defined(CONFIG_TLS_NELEM) || CONFIG_TLS_NELEM == 0)
 
