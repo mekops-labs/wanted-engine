@@ -24,6 +24,19 @@ void PlatformMemoryStats(size_t *heap_used, size_t *heap_total) {
         *heap_used = (total > freeb) ? total - freeb : 0;
 }
 
+static platform_ram_t ramOf(uint32_t caps) {
+    platform_ram_t ram = {
+        .free_b = heap_caps_get_free_size(caps),
+        .total_b = heap_caps_get_total_size(caps),
+    };
+    return ram;
+}
+
+void PlatformRamStats(platform_ram_t *internal, platform_ram_t *external) {
+    *internal = ramOf(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    *external = ramOf(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
 /* Registry and volumes live on the "persist" littlefs partition the app mounts
  * at boot; 0 when it is unmounted. The label must match app_main.c's. */
 #define PERSIST_PARTITION_LABEL "persist"

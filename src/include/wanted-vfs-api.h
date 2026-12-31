@@ -115,6 +115,9 @@ int WantedProcReadClockQuality(vfs_ctx_t c, void *buf, size_t bufLen);
  * `charging` (yes, no or n/a) and `wake_alarm_s`. */
 int WantedProcReadPower(vfs_ctx_t c, void *buf, size_t bufLen);
 
+/* Renders /proc/memory: the RAM, the store, and the free wasm pages. */
+int WantedProcReadMemory(vfs_ctx_t c, void *buf, size_t bufLen);
+
 /* Renders /proc/wanted: engine identity and the compile-time ceilings a
  * supervisor checks a launch config against. */
 int WantedProcReadInfo(vfs_ctx_t c, void *buf, size_t bufLen);

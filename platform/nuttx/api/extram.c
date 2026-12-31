@@ -5,6 +5,7 @@
  * is PSRAM-backed. Without PSRAM the calls fall back to the ordinary heap. */
 
 #include <stdlib.h>
+#include <string.h>
 
 #include <platform.h>
 
@@ -133,7 +134,34 @@ void PlatformExtramFree(void *ptr) {
         free(ptr);
 }
 
+#ifdef CONFIG_RP23XX_PSRAM_HEAP_SEPARATE
+static platform_ram_t ramOf(struct mallinfo mi) {
+    platform_ram_t ram = {
+        .free_b = (size_t)mi.fordblks,
+        .total_b = (size_t)mi.arena,
+    };
+    return ram;
+}
+#endif
+
+/* A heap that merges both kinds of RAM cannot tell them apart. */
+void PlatformRamStats(platform_ram_t *internal, platform_ram_t *external) {
+    memset(internal, 0, sizeof(*internal));
+    memset(external, 0, sizeof(*external));
+#ifdef CONFIG_RP23XX_PSRAM_HEAP_SEPARATE
+    extram_init();
+    *internal = ramOf(mallinfo());
+    if (g_extram != NULL)
+        *external = ramOf(mm_mallinfo(g_extram));
+#endif
+}
+
 #else /* !__NuttX__ — host scaffolding, no PSRAM */
+
+void PlatformRamStats(platform_ram_t *internal, platform_ram_t *external) {
+    memset(internal, 0, sizeof(*internal));
+    memset(external, 0, sizeof(*external));
+}
 
 void *PlatformExtramMalloc(size_t size) { return malloc(size); }
 void *PlatformExtramRealloc(void *ptr, size_t size) {

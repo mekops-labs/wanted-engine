@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "dummy-fs.h"
 #include <platform.h>
 
 /* Clock, PRNG, VFS driver and fs calls live in dummy-fs.c; the registry in
@@ -45,6 +46,19 @@ void PlatformMemoryStats(size_t *heap_used, size_t *heap_total) {
         *heap_used = 0;
     if (heap_total)
         *heap_total = 0;
+}
+
+static platform_ram_t dummyInternal;
+static platform_ram_t dummyExternal;
+
+void DummyRamSet(platform_ram_t internal, platform_ram_t external) {
+    dummyInternal = internal;
+    dummyExternal = external;
+}
+
+void PlatformRamStats(platform_ram_t *internal, platform_ram_t *external) {
+    *internal = dummyInternal;
+    *external = dummyExternal;
 }
 
 int PlatformCpuStats(char *out, size_t cap) {

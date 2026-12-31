@@ -222,7 +222,18 @@ void *PlatformPersistMem(size_t *len);
 int PlatformWappRelease(const char *name);
 void PlatformWappLoop(void);
 int PlatformWappGetState(wapp_state_t *apps, size_t appsLen);
+/* All RAM the engine allocates from, external RAM included. */
 void PlatformMemoryStats(size_t *heap_used, size_t *heap_total);
+
+/* Free and total bytes of one kind of RAM; a total of 0 means none, or a
+ * platform that cannot tell. */
+typedef struct platform_ram_t {
+    size_t free_b;
+    size_t total_b;
+} platform_ram_t;
+
+/* The same RAM split into the chip's own and external (PSRAM). */
+void PlatformRamStats(platform_ram_t *internal, platform_ram_t *external);
 /* The scheduler's per-task run times as text, see docs/vfs-reference.md;
  * the length, or -ENOTSUP where the platform keeps none. */
 int PlatformCpuStats(char *out, size_t cap);

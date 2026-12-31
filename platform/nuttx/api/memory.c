@@ -17,11 +17,15 @@
 
 void PlatformMemoryStats(size_t *heap_used, size_t *heap_total) {
     struct mallinfo mi = mallinfo();
+    platform_ram_t internal, external;
+
+    /* External RAM in a heap of its own is not in mallinfo()'s figures. */
+    PlatformRamStats(&internal, &external);
     if (heap_used) {
-        *heap_used = (size_t)mi.uordblks;
+        *heap_used = (size_t)mi.uordblks + (external.total_b - external.free_b);
     }
     if (heap_total) {
-        *heap_total = (size_t)mi.arena;
+        *heap_total = (size_t)mi.arena + external.total_b;
     }
 }
 

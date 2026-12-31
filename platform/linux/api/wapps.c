@@ -456,6 +456,12 @@ int PlatformCpuStats(char *out, size_t cap) {
     return -ENOTSUP;
 }
 
+/* A host has one kind of RAM. */
+void PlatformRamStats(platform_ram_t *internal, platform_ram_t *external) {
+    memset(internal, 0, sizeof(*internal));
+    memset(external, 0, sizeof(*external));
+}
+
 #if defined(__GLIBC__)
 #include <malloc.h>
 void PlatformMemoryStats(size_t *heap_used, size_t *heap_total) {

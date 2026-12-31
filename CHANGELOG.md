@@ -1,6 +1,19 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Added
+
+- `/proc/memory` ends with `internal_free`, `internal_total`, `external_free`
+  and `external_total`. A kind of RAM the platform does not report has no line.
+
+### Fixed
+
+- `heap_used` and `heap_total` in `/proc/memory` count the PSRAM of an RP2350
+  that keeps it in a heap of its own. They counted the internal RAM only.
+
 0.43.1 (2026-12-30)
 -------------------
 

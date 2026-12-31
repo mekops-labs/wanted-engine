@@ -370,8 +370,21 @@ static int procReadCpu(vfs_ctx_t c, void *buf, size_t bufLen) {
     return PlatformCpuStats((char *)buf, bufLen);
 }
 
-/* /proc/memory — wasm stack size + platform heap via PlatformMemoryStats. */
-static int procReadMemory(vfs_ctx_t c, void *buf, size_t bufLen) {
+/* One kind of RAM as two lines, or nothing where the platform reports none. */
+static int renderRam(char *out, size_t cap, const char *kind,
+                     const platform_ram_t *ram) {
+    out[0] = '\0';
+    if (ram->total_b == 0)
+        return 0;
+    return snprintf(out, cap, "%s_free:\t%zu B\n%s_total:\t%zu B\n", kind,
+                    ram->free_b, kind, ram->total_b);
+}
+
+/* Two lines of renderRam with 64-bit sizes. */
+#define RAM_LINES_MAX 96
+
+/* The RAM lines stay last: a reader with a short buffer loses the end. */
+int WantedProcReadMemory(vfs_ctx_t c, void *buf, size_t bufLen) {
     (void)c;
     size_t heap_used = 0, heap_total = 0;
     size_t store_free = 0, store_total = 0;
@@ -396,13 +409,23 @@ static int procReadMemory(vfs_ctx_t c, void *buf, size_t bufLen) {
         wasm_pages_free += (uint64_t)(CONFIG_WANTED_MAX_WAPPS - n) *
                            CONFIG_WANTED_WASM_MAX_MEMORY_PAGES;
 
+    platform_ram_t internal, external;
+    char internal_lines[RAM_LINES_MAX], external_lines[RAM_LINES_MAX];
+    PlatformRamStats(&internal, &external);
+    if (renderRam(internal_lines, sizeof(internal_lines), "internal",
+                  &internal) < 0 ||
+        renderRam(external_lines, sizeof(external_lines), "external",
+                  &external) < 0)
+        return -EIO;
+
     int w =
         snprintf((char *)buf, bufLen,
                  "stack_size:\t%d B\nheap_used:\t%zu B\nheap_total:\t%zu B\n"
                  "store_free:\t%zu B\nstore_total:\t%zu B\n"
-                 "wasm_pages_free:\t%llu\n",
+                 "wasm_pages_free:\t%llu\n%s%s",
                  CONFIG_WANTED_WASM_STACK_SIZE, heap_used, heap_total,
-                 store_free, store_total, (unsigned long long)wasm_pages_free);
+                 store_free, store_total, (unsigned long long)wasm_pages_free,
+                 internal_lines, external_lines);
     if (w < 0)
         return -EIO;
     return w < (int)bufLen ? w : (int)bufLen;
@@ -841,7 +864,7 @@ static int wappRun(wapp_data_t *ctx) {
      * entries. */
     VfsSetPrivileged(ctx->vfs, wapp->cfg.privileged);
     ProcFs_RegisterDir(ctx->vfs, "wapps", &WappsProcDirOps, true);
-    ProcFs_Register(ctx->vfs, "memory", procReadMemory, true);
+    ProcFs_Register(ctx->vfs, "memory", WantedProcReadMemory, true);
     if (PlatformCpuStats(NULL, 0) != -ENOTSUP)
         ProcFs_Register(ctx->vfs, "cpu", procReadCpu, true);
     /* clock_quality is unprivileged — any wapp may read it to decide whether

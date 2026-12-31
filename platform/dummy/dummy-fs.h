@@ -6,9 +6,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <platform.h>
 #include <registry-meta.h>
 #include <registry-store.h>
 #include <wanted-api.h>
+
+/* What PlatformRamStats reports; the default is zeros. */
+void DummyRamSet(platform_ram_t internal, platform_ram_t external);
 
 /* Reset all in-memory file/directory/fd state. Call in TEST_SETUP. */
 void DummyFsReset(void);
