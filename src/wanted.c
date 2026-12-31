@@ -36,6 +36,7 @@
 #include <wanted-vfs-api.h>
 #include <wanted.h>
 #include <wapp-burst.h>
+#include <wapp-ram.h>
 
 #include <log-store.h>
 #include <platform.h>
@@ -48,11 +49,33 @@ struct wamrData_t {
     uint8_t *wasm_bytes; /* writable copy passed to wasm_runtime_load */
 };
 
-void WantedWappMemStats(const struct wamrData_t *wamr, wapp_state_t *out) {
+/* The layers of an image the platform copied to RAM. A stopped wapp keeps them
+ * until its slot is reused, and wapps of one image each count them. */
+static size_t imageRam(const wapp_t *wapp) {
+    size_t bytes = 0;
+
+    if (wapp == NULL || !PlatformImageInRam())
+        return 0;
+    for (uint8_t i = 0; i < wapp->layer_cnt && i < TARFS_MAX_LAYERS; i++)
+        bytes += wapp->layer_lens[i];
+    return bytes;
+}
+
+void WantedWappMemStats(const wapp_data_t *ctx, bool running,
+                        wapp_state_t *out) {
     out->mem_pages_cur = 0;
     out->mem_pages_max = 0;
     out->mem_bytes_cur = 0;
     out->mem_bytes_max = 0;
+    out->ram_bytes = 0;
+    if (ctx == NULL)
+        return;
+    out->ram_bytes = imageRam(ctx->wapp);
+    if (!running)
+        return;
+    out->ram_bytes += PlatformWorkerStackSize() + WappRamHeld(ctx->id);
+
+    const struct wamrData_t *wamr = ctx->wamr;
     if (wamr == NULL || wamr->instance == NULL)
         return;
 
@@ -68,6 +91,7 @@ void WantedWappMemStats(const struct wamrData_t *wamr, wapp_state_t *out) {
     out->mem_pages_max = (uint32_t)pages_max;
     out->mem_bytes_cur = (size_t)(pages_cur * bytes_per_page);
     out->mem_bytes_max = (size_t)(pages_max * bytes_per_page);
+    out->ram_bytes += out->mem_bytes_cur;
 }
 
 /* Default backing for a stdio slot the config leaves unset: `null` for stdin,
@@ -327,17 +351,6 @@ static int buildWasiArgs(wasi_ctx_t *wasiCtx, const wapp_t *wapp) {
 
 /* WAMR runtime init is global and one-shot. Called lazily from both
  * WantedStart and WantedWappRun so direct callers (tests) work too. */
-/* WAMR custom-allocator hooks routing runtime and linear-memory allocation to
- * external RAM, keeping internal RAM for task stacks. The signature varies with
- * WASM_MEM_ALLOC_WITH_USAGE, which the NuttX build enables. */
-static void *wamrMalloc(unsigned int size) {
-    return PlatformExtramMalloc(size);
-}
-static void *wamrRealloc(void *ptr, unsigned int size) {
-    return PlatformExtramRealloc(ptr, size);
-}
-static void wamrFree(void *ptr) { PlatformExtramFree(ptr); }
-
 static int ensureWamrInit(void) {
     static bool initialized = false;
     if (initialized)
@@ -346,12 +359,12 @@ static int ensureWamrInit(void) {
     RuntimeInitArgs init_args;
     memset(&init_args, 0, sizeof(init_args));
     /* Allocate WAMR's runtime and linear memory from external RAM so internal
-     * RAM is left for worker task stacks, which can only live there. Without
-     * external RAM these resolve to the ordinary heap. */
+     * RAM is left for worker task stacks. Without external RAM these resolve to
+     * the ordinary heap. The hooks also count what each wapp holds. */
     init_args.mem_alloc_type = Alloc_With_Allocator;
-    init_args.mem_alloc_option.allocator.malloc_func = (void *)wamrMalloc;
-    init_args.mem_alloc_option.allocator.realloc_func = (void *)wamrRealloc;
-    init_args.mem_alloc_option.allocator.free_func = (void *)wamrFree;
+    init_args.mem_alloc_option.allocator.malloc_func = (void *)WappRamMalloc;
+    init_args.mem_alloc_option.allocator.realloc_func = (void *)WappRamRealloc;
+    init_args.mem_alloc_option.allocator.free_func = (void *)WappRamFree;
     if (!wasm_runtime_full_init(&init_args)) {
         DEBUG_TRACE("wasm_runtime_full_init failed");
         return -1;
@@ -721,6 +734,7 @@ static int wappRun(wapp_data_t *ctx) {
         return -1;
     }
 
+    WappRamBind(ctx->id);
     wapp = ctx->wapp;
 
     DEBUG_TRACE("entering thread: %d", ctx->id);
@@ -758,7 +772,7 @@ static int wappRun(wapp_data_t *ctx) {
     /* WAMR's loader patches the buffer in place and holds references into it
      * for the module's lifetime. TarFS layer memory is shared with other
      * consumers, so copy to a heap buffer freed after wasm_runtime_unload. */
-    ctx->wamr->wasm_bytes = PlatformExtramMalloc(wasmLen);
+    ctx->wamr->wasm_bytes = WappRamMalloc((unsigned int)wasmLen);
     if (!ctx->wamr->wasm_bytes) {
         launchFailed(ctx, ENOMEM, "out of memory for the module");
         ret = -1;
@@ -1177,7 +1191,7 @@ _deinstantiate:
 _unloadModule:
     wasm_runtime_unload(ctx->wamr->module);
 _freeWasmBytes:
-    PlatformExtramFree(ctx->wamr->wasm_bytes);
+    WappRamFree(ctx->wamr->wasm_bytes);
 _freeWamr:
     setEnding(ctx, true);
     WantedFree(ctx->wamr);
@@ -1242,12 +1256,14 @@ void WantedWappStop(wapp_data_t *ctx) {
         wasm_runtime_destroy_exec_env(ctx->wamr->exec_env);
         wasm_runtime_deinstantiate(ctx->wamr->instance);
         wasm_runtime_unload(ctx->wamr->module);
-        PlatformExtramFree(ctx->wamr->wasm_bytes);
+        WappRamFree(ctx->wamr->wasm_bytes);
         WantedFree(ctx->wamr);
         ctx->wamr = NULL;
 
         DEBUG_TRACE("end");
     }
+
+    WappRamUnbind(ctx->id);
 
     /* Symmetric counterpart to wasm_runtime_init_thread_env(), run on every
      * exit path: it restores this thread's stack guard pages and frees its

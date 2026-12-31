@@ -5,6 +5,7 @@
  * platform guide. */
 
 #include <errno.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -98,6 +99,8 @@ int PlatformFileMap(const char *path, uint8_t **ptr, size_t *len) {
     return 0;
 }
 
+bool PlatformImageInRam(void) { return true; }
+
 int PlatformFileUnmap(uint8_t *ptr, size_t len) {
     (void)len;
     PlatformExtramFree(ptr);
@@ -140,6 +143,8 @@ int PlatformFileMap(const char *path, uint8_t **ptr, size_t *len) {
     fclose(f);
     return 0;
 }
+
+bool PlatformImageInRam(void) { return false; }
 
 int PlatformFileUnmap(uint8_t *ptr, size_t len) {
     if (munmap(ptr, len) < 0)

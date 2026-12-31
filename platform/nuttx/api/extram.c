@@ -134,6 +134,11 @@ void PlatformExtramFree(void *ptr) {
         free(ptr);
 }
 
+size_t PlatformExtramSize(const void *ptr) {
+    return in_extram(ptr) ? mm_malloc_size(g_extram, (void *)ptr)
+                          : malloc_size((void *)ptr);
+}
+
 #ifdef CONFIG_RP23XX_PSRAM_HEAP_SEPARATE
 static platform_ram_t ramOf(struct mallinfo mi) {
     platform_ram_t ram = {
@@ -168,6 +173,10 @@ void *PlatformExtramRealloc(void *ptr, size_t size) {
     return realloc(ptr, size);
 }
 void PlatformExtramFree(void *ptr) { free(ptr); }
+size_t PlatformExtramSize(const void *ptr) {
+    (void)ptr;
+    return 0;
+}
 void PlatformExtramEarlyInit(void) {}
 
 #endif /* __NuttX__ */

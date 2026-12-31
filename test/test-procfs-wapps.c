@@ -34,6 +34,7 @@ static wapp_state_t mkstate(const char *name) {
     s.mem_pages_max = 2;
     s.mem_bytes_cur = 65536;
     s.mem_bytes_max = 131072;
+    s.ram_bytes = 4294901760u;
     return s;
 }
 
@@ -112,10 +113,12 @@ TEST(procfs_wapps, MemoryLeafRendersAccounting) {
     int n = VfsRead(vfs, fd, buf, sizeof(buf) - 1);
     TEST_ASSERT_TRUE(n > 0);
     buf[n] = '\0';
-    TEST_ASSERT_NOT_NULL(strstr(buf, "linear_cur:\t65536 B"));
-    TEST_ASSERT_NOT_NULL(strstr(buf, "linear_max:\t131072 B"));
-    TEST_ASSERT_NOT_NULL(strstr(buf, "pages_cur:\t1"));
-    TEST_ASSERT_NOT_NULL(strstr(buf, "pages_max:\t2"));
+    TEST_ASSERT_EQUAL_STRING("linear_cur:\t65536 B\n"
+                             "linear_max:\t131072 B\n"
+                             "pages_cur:\t1\n"
+                             "pages_max:\t2\n"
+                             "ram_used:\t4294901760 B\n",
+                             buf);
     VfsClose(vfs, fd);
 }
 

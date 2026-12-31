@@ -25,7 +25,7 @@ Every platform implements the contract in `platform/include/platform.h`. A confo
 | Random | `PlatfromGetRandom` |
 | Storage | `PlatformStorageStats` — free/total bytes of the store backing the registry and volumes, reported at `/proc/memory`; zeroes where the platform cannot answer |
 | Identity | `PlatformName`, `PlatformFirmwareDigest` — the build-time image digest reported at `/proc/wanted`; `-ENOSYS` where the platform stamps none |
-| Memory | `PlatformMemoryStats` — all RAM, external included; `PlatformRamStats` — the same split into internal and external; `PlatformExtram*` (`Malloc` / `Realloc` / `Free` / `EarlyInit`) — the external-RAM (PSRAM) heap backing the engine's large allocations (image cache, WAMR runtime) where one exists |
+| Memory | `PlatformMemoryStats` — all RAM, external included; `PlatformRamStats` — the same split into internal and external; `PlatformExtram*` (`Malloc` / `Realloc` / `Free` / `Size` / `EarlyInit`) — the external-RAM (PSRAM) heap backing the engine's large allocations (image cache, WAMR runtime) where one exists; `PlatformImageInRam` — whether a loaded wapp image is a RAM copy, which `/proc/wapps/<name>/memory` then counts |
 | CPU | `PlatformCpuStats` — the scheduler's per-task run times reported at `/proc/cpu`; `-ENOTSUP` where the platform keeps none, and the entry is then absent |
 | Concurrency | `PlatformMutexNew` / `Lock` / `Unlock` / `Free` |
 | Drivers | `PlatformDriverTable` — the platform's additions to the launch-config driver names (`wifi` on NuttX and ESP-IDF, none on Linux). `gpio`, `uart` and `ota` are core drivers instead: their tree and grant grammar are identical everywhere, and only the line, port or slot behind them is per-platform, behind `PlatformGpio*`/`PlatformUart*`/`PlatformOta*`. A build may add a third table from a tree outside this repo; see [Out-of-tree drivers](#out-of-tree-drivers) |
@@ -77,7 +77,7 @@ Linux and the NuttX simulator are both POSIX environments, so most of the seam h
 | `posix/socket.c` | `PlatformNet*` — the BSD socket calls (open, connect, recv, send, accept, shutdown, close) |
 | `posix/mutex.c` | `PlatformMutex*` |
 | `posix/thread.c` | `PlatformThreadCaptureBase` / `Start` / `Join`, the helper threads of drivers such as `graph`, round-robin at the priority steps asked above the wapp base; `PlatformThreadCpuClock` / `CpuNs`, a thread's CPU clock |
-| `posix/thread-data.c` | `PlatformThreadSetData` / `GetData`, one pointer for each thread, in a pthread key |
+| `posix/thread-data.c` | `PlatformThreadSetData` / `GetData`, one pointer for each thread, in a pthread key; `PlatformThreadSelf`, the thread's identity |
 | `posix/clock.c` | `PlatformClockGetRes` / `GetTime` / `SetTime` |
 | `posix/fs.c` | `PlatformOpenStateDir`, `PlatformFsRename`, `PlatformFsMkdir` |
 | `posix/registry-fs.c` | the filesystem registry store: one file for each blob, named by its digest, and one for each entry record |

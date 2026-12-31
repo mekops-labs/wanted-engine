@@ -22,7 +22,7 @@
 
 /* Upper bound on a rendered leaf body. The single-value leaves fit easily; the
  * multi-line `memory` body is the widest. */
-#define WAPP_READ_MAX 128
+#define WAPP_READ_MAX 192
 
 /* Leaves under /proc/wapps/<name>/. */
 static const char *const LEAVES[] = {"state", "image",       "version",
@@ -106,10 +106,11 @@ static int renderLeaf(const char *leaf, const wapp_state_t *st, char *out,
                         "linear_cur:\t%zu B\n"
                         "linear_max:\t%zu B\n"
                         "pages_cur:\t%u\n"
-                        "pages_max:\t%u\n",
+                        "pages_max:\t%u\n"
+                        "ram_used:\t%zu B\n",
                         st->mem_bytes_cur, st->mem_bytes_max,
                         (unsigned int)st->mem_pages_cur,
-                        (unsigned int)st->mem_pages_max);
+                        (unsigned int)st->mem_pages_max, st->ram_bytes);
     if (strcmp(leaf, "cpu") == 0)
         return snprintf(out, cap, "cpu_us:\t%lld\n", (long long)st->cpu_us);
     return -ENOENT;

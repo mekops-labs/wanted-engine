@@ -8,6 +8,8 @@ Unreleased
 
 - `/proc/memory` ends with `internal_free`, `internal_total`, `external_free`
   and `external_total`. A kind of RAM the platform does not report has no line.
+- `/proc/wapps/<name>/memory` ends with `ram_used`: the linear memory, the
+  runtime's data, the thread stack, and an image copied to RAM.
 
 ### Fixed
 

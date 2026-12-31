@@ -410,9 +410,8 @@ int PlatformWappGetState(wapp_state_t *wapps, size_t appsLen) {
         wapps[r].exit_code = state.threads[i].data.exit_code;
         wapps[r].launch_error = state.threads[i].data.launch_error;
         /* Only a running wapp has a live WAMR instance to sample. */
-        WantedWappMemStats(
-            wapps[r].status == RUNNING ? state.threads[i].data.wamr : NULL,
-            &wapps[r]);
+        WantedWappMemStats((const wapp_data_t *)&state.threads[i].data,
+                           wapps[r].status == RUNNING, &wapps[r]);
         WantedWappCpuStats((const wapp_data_t *)&state.threads[i].data,
                            wapps[r].status == RUNNING, &wapps[r]);
         r++;

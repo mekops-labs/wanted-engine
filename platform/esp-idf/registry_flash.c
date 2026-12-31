@@ -369,6 +369,8 @@ size_t PlatformRegistryStores(registry_store_t **out, size_t max) {
     return 1;
 }
 
+bool PlatformImageInRam(void) { return false; }
+
 int PlatformWappUnload(const wapp_t *wapp) {
     if (wapp == NULL)
         return -EINVAL;

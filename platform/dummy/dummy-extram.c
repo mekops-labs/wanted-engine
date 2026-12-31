@@ -3,6 +3,7 @@
 /* Unit-test platform: no external RAM, so the PSRAM allocator is the ordinary
  * heap. Keeps PlatformExtram* resolvable in the test build. */
 
+#include <malloc.h>
 #include <stdbool.h>
 #include <stdlib.h>
 
@@ -35,6 +36,9 @@ void *PlatformExtramMalloc(size_t size) {
 }
 void *PlatformExtramRealloc(void *ptr, size_t size) {
     return realloc(ptr, size);
+}
+size_t PlatformExtramSize(const void *ptr) {
+    return malloc_usable_size((void *)ptr);
 }
 void PlatformExtramFree(void *ptr) {
     if (onFree != NULL)

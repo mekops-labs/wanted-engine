@@ -143,6 +143,8 @@ void PlatformThreadJoin(plat_thread_t *t);
 /* One pointer the calling thread owns; NULL until it sets one. */
 void PlatformThreadSetData(void *data);
 void *PlatformThreadGetData(void);
+/* A value that tells the calling thread from every other live one. */
+uintptr_t PlatformThreadSelf(void);
 
 /* A thread's CPU clock: taken on the thread, read from any thread. A platform
  * that samples its clock keeps the last sample here. */
@@ -176,6 +178,8 @@ int PlatformWappStart(wapp_t *wapp);
 /* Native C-stack size a worker thread actually gets: the configured
  * CONFIG_WANTED_WASM_WORKER_STACK_SIZE after the platform's own flooring. */
 size_t PlatformWorkerStackSize(void);
+/* Whether a loaded wapp image is a copy in RAM, not a mapping of its store. */
+bool PlatformImageInRam(void);
 int PlatformWappStop(const char *name);
 int PlatformWappAbort(const char *name);
 
@@ -277,6 +281,8 @@ static inline void PlatformMappedCopy(void *dst, const void *src, size_t n) {
 }
 void *PlatformExtramRealloc(void *ptr, size_t size);
 void PlatformExtramFree(void *ptr);
+/* Usable bytes of a live block from this allocator. */
+size_t PlatformExtramSize(const void *ptr);
 
 /* Carve out the extram pool now, before other allocations fragment the region
  * it needs a contiguous block from. Idempotent; call as early as possible. */

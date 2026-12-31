@@ -41,3 +41,7 @@ void *PlatformExtramRealloc(void *ptr, size_t size) {
 }
 
 void PlatformExtramFree(void *ptr) { heap_caps_free(ptr); }
+
+size_t PlatformExtramSize(const void *ptr) {
+    return heap_caps_get_allocated_size((void *)ptr);
+}

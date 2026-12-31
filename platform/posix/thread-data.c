@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __NuttX__
 #include <nuttx/config.h>
@@ -13,6 +14,8 @@
 
 #include <platform.h>
 #include <wanted-autoconf.h>
+
+uintptr_t PlatformThreadSelf(void) { return (uintptr_t)pthread_self(); }
 
 #if defined(__NuttX__) && (!defined(CONFIG_TLS_NELEM) || CONFIG_TLS_NELEM == 0)
 

@@ -151,15 +151,18 @@ typedef struct wapp_state_t {
     uint32_t mem_pages_max; /* linear-memory page ceiling (per-wapp cap) */
     size_t mem_bytes_cur;   /* mem_pages_cur in bytes */
     size_t mem_bytes_max;   /* mem_pages_max in bytes */
+    /* RAM the wapp takes: linear memory, runtime data with the module copy,
+     * thread stack, and an image copied to RAM. */
+    size_t ram_bytes;
     /* CPU time the wapp's thread has run since its start, or -1 with no
      * clock. */
     int64_t cpu_us;
 } wapp_state_t;
 
-/* Sample a running instance's linear-memory accounting into *out's mem_* fields
- * (zeroed with no live instance). WAMR types live in the engine core, so the
- * platform calls this rather than dereferencing its opaque wamrData_t. */
-void WantedWappMemStats(const struct wamrData_t *wamr, wapp_state_t *out);
+/* Sample a wapp's memory into *out's mem_* and ram_bytes fields. `running` is
+ * false for a slot with no live instance, whose image alone can hold RAM. */
+void WantedWappMemStats(const wapp_data_t *ctx, bool running,
+                        wapp_state_t *out);
 /* Fills out->cpu_us for a running wapp, or -1 for any other. */
 void WantedWappCpuStats(const wapp_data_t *ctx, bool running,
                         wapp_state_t *out);

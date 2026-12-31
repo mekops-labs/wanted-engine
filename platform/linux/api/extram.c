@@ -4,6 +4,7 @@
  * heap. Keeps PlatformExtram* resolvable so the shared engine/posix code links
  * on every platform. */
 
+#include <malloc.h>
 #include <stdlib.h>
 
 #include <platform.h>
@@ -13,3 +14,6 @@ void *PlatformExtramRealloc(void *ptr, size_t size) {
     return realloc(ptr, size);
 }
 void PlatformExtramFree(void *ptr) { free(ptr); }
+size_t PlatformExtramSize(const void *ptr) {
+    return malloc_usable_size((void *)ptr);
+}
