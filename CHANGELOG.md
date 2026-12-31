@@ -11,6 +11,11 @@ Unreleased
 - `/proc/wapps/<name>/memory` ends with `ram_used`: the linear memory, the
   runtime's data, the thread stack, and an image copied to RAM.
 
+### Changed
+
+- The bundled Sheriff is v0.24.0. It reports the new memory figures, and cuts a
+  log that is too long for a report on a board with one page of memory.
+
 ### Fixed
 
 - `heap_used` and `heap_total` in `/proc/memory` count the PSRAM of an RP2350
