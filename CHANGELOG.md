@@ -15,6 +15,8 @@ Unreleased
 
 - `heap_used` and `heap_total` in `/proc/memory` count the PSRAM of an RP2350
   that keeps it in a heap of its own. They counted the internal RAM only.
+- Reading the state or the memory of a wapp while it stops no longer reads its
+  freed runtime. The engine could crash.
 
 0.43.1 (2026-12-30)
 -------------------

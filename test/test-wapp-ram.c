@@ -110,6 +110,21 @@ TEST(wapp_ram, StatsAddTheStackAndTheRuntime) {
     WappRamFree(p);
 }
 
+/* A wapp whose teardown has begun still reads RUNNING, over a freed runtime. */
+TEST(wapp_ram, StatsLeaveAnEndingWappAlone) {
+    wapp_data_t ctx;
+    wapp_state_t st;
+    uint8_t freed[64];
+    memset(freed, 0xa5, sizeof(freed));
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.id = 1;
+    ctx.ending = true;
+    ctx.wamr = (struct wamrData_t *)freed;
+    WantedWappMemStats(&ctx, true, &st);
+    TEST_ASSERT_EQUAL_size_t(0, st.mem_bytes_cur);
+    TEST_ASSERT_EQUAL_size_t(0, st.mem_bytes_max);
+}
+
 TEST_GROUP_RUNNER(wapp_ram) {
     RUN_TEST_CASE(wapp_ram, CountsWhatTheThreadHolds);
     RUN_TEST_CASE(wapp_ram, FollowsAResize);
@@ -117,4 +132,5 @@ TEST_GROUP_RUNNER(wapp_ram) {
     RUN_TEST_CASE(wapp_ram, KeepsThreadsApart);
     RUN_TEST_CASE(wapp_ram, AnUnboundSlotHoldsNothing);
     RUN_TEST_CASE(wapp_ram, StatsAddTheStackAndTheRuntime);
+    RUN_TEST_CASE(wapp_ram, StatsLeaveAnEndingWappAlone);
 }

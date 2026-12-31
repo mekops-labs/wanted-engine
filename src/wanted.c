@@ -61,39 +61,6 @@ static size_t imageRam(const wapp_t *wapp) {
     return bytes;
 }
 
-void WantedWappMemStats(const wapp_data_t *ctx, bool running,
-                        wapp_state_t *out) {
-    out->mem_pages_cur = 0;
-    out->mem_pages_max = 0;
-    out->mem_bytes_cur = 0;
-    out->mem_bytes_max = 0;
-    out->ram_bytes = 0;
-    if (ctx == NULL)
-        return;
-    out->ram_bytes = imageRam(ctx->wapp);
-    if (!running)
-        return;
-    out->ram_bytes += PlatformWorkerStackSize() + WappRamHeld(ctx->id);
-
-    const struct wamrData_t *wamr = ctx->wamr;
-    if (wamr == NULL || wamr->instance == NULL)
-        return;
-
-    wasm_memory_inst_t mem = wasm_runtime_get_default_memory(wamr->instance);
-    if (mem == NULL)
-        return; /* a module that declares no linear memory */
-
-    uint64_t pages_cur = wasm_memory_get_cur_page_count(mem);
-    uint64_t pages_max = wasm_memory_get_max_page_count(mem);
-    uint64_t bytes_per_page = wasm_memory_get_bytes_per_page(mem);
-
-    out->mem_pages_cur = (uint32_t)pages_cur;
-    out->mem_pages_max = (uint32_t)pages_max;
-    out->mem_bytes_cur = (size_t)(pages_cur * bytes_per_page);
-    out->mem_bytes_max = (size_t)(pages_max * bytes_per_page);
-    out->ram_bytes += out->mem_bytes_cur;
-}
-
 /* Default backing for a stdio slot the config leaves unset: `null` for stdin,
  * `log` for stdout/stderr, so output is captured rather than silently lost.
  * All three fds must be wired or the wapp fails to launch. */
@@ -761,13 +728,15 @@ static int wappRun(wapp_data_t *ctx) {
         goto _freeTarfs;
     }
 
-    ctx->wamr = (struct wamrData_t *)WantedMalloc(sizeof(struct wamrData_t));
-    if (!ctx->wamr) {
+    struct wamrData_t *wamr = WantedMalloc(sizeof(*wamr));
+    if (!wamr) {
         launchFailed(ctx, ENOMEM, "out of memory for the runtime state");
         ret = -1;
         goto _freeTarfs;
     }
-    memset(ctx->wamr, 0, sizeof(struct wamrData_t));
+    /* Zeroed first: PlatformWappGetState can sample it once it is set. */
+    memset(wamr, 0, sizeof(*wamr));
+    ctx->wamr = wamr;
 
     /* WAMR's loader patches the buffer in place and holds references into it
      * for the module's lifetime. TarFS layer memory is shared with other
@@ -1225,6 +1194,50 @@ int WantedWappRun(wapp_data_t *ctx) {
     wappCpu[ctx->id].valid = false;
     PlatformMutexUnlock(wappTeardownLock);
     return r;
+}
+
+/* Fill the figures of a live instance. The caller holds wappTeardownLock. */
+static void instanceMemStats(const wapp_data_t *ctx, wapp_state_t *out) {
+    const struct wamrData_t *wamr = ctx->wamr;
+    if (wamr == NULL || wamr->instance == NULL)
+        return;
+
+    wasm_memory_inst_t mem = wasm_runtime_get_default_memory(wamr->instance);
+    if (mem == NULL)
+        return; /* a module that declares no linear memory */
+
+    uint64_t pages_cur = wasm_memory_get_cur_page_count(mem);
+    uint64_t pages_max = wasm_memory_get_max_page_count(mem);
+    uint64_t bytes_per_page = wasm_memory_get_bytes_per_page(mem);
+
+    out->mem_pages_cur = (uint32_t)pages_cur;
+    out->mem_pages_max = (uint32_t)pages_max;
+    out->mem_bytes_cur = (size_t)(pages_cur * bytes_per_page);
+    out->mem_bytes_max = (size_t)(pages_max * bytes_per_page);
+    out->ram_bytes += out->mem_bytes_cur;
+}
+
+void WantedWappMemStats(const wapp_data_t *ctx, bool running,
+                        wapp_state_t *out) {
+    out->mem_pages_cur = 0;
+    out->mem_pages_max = 0;
+    out->mem_bytes_cur = 0;
+    out->mem_bytes_max = 0;
+    out->ram_bytes = 0;
+    if (ctx == NULL)
+        return;
+    out->ram_bytes = imageRam(ctx->wapp);
+    if (!running)
+        return;
+    out->ram_bytes += PlatformWorkerStackSize() + WappRamHeld(ctx->id);
+    if (wappTeardownLock == NULL)
+        return;
+    /* A wapp reads RUNNING until its teardown is over; `ending` is set first,
+     * under this lock. */
+    PlatformMutexLock(wappTeardownLock);
+    if (!ctx->ending)
+        instanceMemStats(ctx, out);
+    PlatformMutexUnlock(wappTeardownLock);
 }
 
 void WantedWappCpuStats(const wapp_data_t *ctx, bool running,
