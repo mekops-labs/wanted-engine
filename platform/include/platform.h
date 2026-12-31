@@ -232,7 +232,8 @@ typedef struct platform_ram_t {
     size_t total_b;
 } platform_ram_t;
 
-/* The same RAM split into the chip's own and external (PSRAM). */
+/* RAM by kind: the chip's own and external (PSRAM). RAM kept for drivers may
+ * count here and not in PlatformMemoryStats. */
 void PlatformRamStats(platform_ram_t *internal, platform_ram_t *external);
 /* The scheduler's per-task run times as text, see docs/vfs-reference.md;
  * the length, or -ENOTSUP where the platform keeps none. */
