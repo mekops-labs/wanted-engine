@@ -112,6 +112,18 @@ target name: _config
     {{ kconfig }} python3 {{ kcl }}/setconfig.py --kconfig Kconfig \
         WANTED_TARGET_$(echo {{ name }} | tr 'a-z-' 'A-Z_')=y
 
+# Select the OpenWrt SDK of this build dir: aarch64, mipsel, or the URL or directory of another
+openwrt-sdk sdk: _config
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sdk={{ quote(sdk) }}
+    case "$sdk" in
+    aarch64) set -- WANTED_OPENWRT_SDK_AARCH64=y ;;
+    mipsel) set -- WANTED_OPENWRT_SDK_MIPSEL=y ;;
+    *) set -- WANTED_OPENWRT_SDK_CUSTOM=y "WANTED_TARGET_OPENWRT_SDK_URL=$sdk" ;;
+    esac
+    {{ kconfig }} python3 {{ kcl }}/setconfig.py --kconfig Kconfig "$@"
+
 # Set one symbol in this build dir's .config, e.g.: setconfig 'WANTED_TARGET_ESP_IDF_CHIP="esp32"'
 setconfig assignment: _config
     {{ kconfig }} python3 {{ kcl }}/setconfig.py --kconfig Kconfig {{ assignment }}

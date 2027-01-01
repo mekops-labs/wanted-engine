@@ -61,17 +61,19 @@ supervisor is updated without replacing the package.
 
 ## Building
 
-One command builds a production `.apk` for any router — pass the target's SDK
+`make build` builds a production `.apk` for any router — pass the target's SDK
 URL from [downloads.openwrt.org](https://downloads.openwrt.org/) (find your
 router's target/subtarget there):
 
 ```sh
-make openwrt-package SDK=aarch64   # generic 64-bit ARM (armsr/armv8)
-make openwrt-package SDK=mipsel    # generic 32-bit MIPS (malta/le)
+make sheriff                               # the supervisor image the package carries
+make build DEFCONFIG=openwrt SDK=aarch64   # generic 64-bit ARM (armsr/armv8)
+make build DEFCONFIG=openwrt SDK=mipsel    # generic 32-bit MIPS (malta/le)
 
 # or point it at the SDK for whichever target the deployment runs:
-make openwrt-package SDK=<sdk-url-or-dir>
-# inside the devcontainer/CI: just openwrt-package <sdk-url>
+make build DEFCONFIG=openwrt SDK=<sdk-url-or-dir>
+# inside the devcontainer/CI:
+DEFCONFIG=openwrt just openwrt-sdk <sdk> && just build
 ```
 
 The recipe downloads + caches the SDK (under `.openwrt-sdk/`), stages OpenSSL
@@ -84,9 +86,9 @@ menuconfig` last wrote — and nothing else. No defconfig is applied implicitly;
 load the router envelope explicitly when you want it:
 
 ```sh
-make openwrt-package DEFCONFIG=openwrt SDK=aarch64  # seeds a build dir that has no .config yet
-make menuconfig                                     # adjust, including the supervisor variant
-make defconfig openwrt                              # reload the envelope, discarding local edits
+make build DEFCONFIG=openwrt SDK=aarch64  # seeds a build dir that has no .config yet
+make menuconfig                           # adjust, including the supervisor variant
+make defconfig openwrt                    # reload the envelope, discarding local edits
 ```
 
 The supervisor variant selected there decides which image the `.apk` carries, so

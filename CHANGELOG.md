@@ -1,6 +1,14 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Fixed
+
+- `make build SDK=` selects the OpenWrt SDK: `aarch64`, `mipsel`, or the URL or
+  directory of another one. Every value but `aarch64` stopped the build.
+
 0.44.0 (2026-12-31)
 -------------------
 

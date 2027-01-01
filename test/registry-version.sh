@@ -111,4 +111,22 @@ board_build "ESP32" 'CONFIG_WANTED_TARGET="esp-idf"' \
 board_build "RP2350" 'CONFIG_WANTED_TARGET="nuttx"' \
     'CONFIG_WANTED_TARGET_NUTTX_BOARD="feather:sheriff"'
 
+# `make build SDK=` hands its value to this recipe.
+sdk_of() { # sdk_of <sdk>
+    rm -rf "$T/owrt"
+    (cd "$ROOT" && BUILD_DIR="$T/owrt" DEFCONFIG=openwrt just openwrt-sdk "$1") \
+        >/dev/null 2>&1
+    sed -n 's/^CONFIG_WANTED_TARGET_OPENWRT_SDK=//p' "$T/owrt/.config"
+}
+
+if command -v just >/dev/null; then
+    for sdk in aarch64 mipsel https://example.org/sdk.tar.zst; do
+        check "OpenWrt SDK $sdk is selected" "$(sdk_of "$sdk")" "\"$sdk\""
+    done
+fi
+make -s -C "$ROOT" build RUNNER_CMD="echo" BUILD_DIR="$T/build" \
+    DEFCONFIG= SDK=mipsel BOARD_DIR= 2>/dev/null |
+    grep -q 'openwrt-sdk mipsel$'
+check "make build passes SDK on" "$?" 0
+
 [ "$fails" -eq 0 ]

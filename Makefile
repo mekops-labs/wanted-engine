@@ -75,7 +75,7 @@ setconfig:
 	@echo "make cannot forward NAME=value: it reads that word as a variable" >&2
 	@echo "assignment, not as an argument. Run it in the container instead:" >&2
 	@echo "  make shell" >&2
-	@echo "  just setconfig 'WANTED_TARGET_OPENWRT_SDK=\"aarch64\"'" >&2
+	@echo "  just setconfig WANTED_OPENWRT_SDK_MIPSEL=y" >&2
 	@exit 1
 
 FORCE:
@@ -108,7 +108,7 @@ menuconfig: ## edit the build configuration in the terminal UI [BUILD_DIR=...]
 # not just a cleaner error pointing at another command to run by hand.
 build: ## build the configured target [DEFCONFIG=... seeds a fresh .config; SDK=... for openwrt]
 	$(JUST) _config
-	$(if $(SDK),$(JUST) setconfig 'WANTED_TARGET_OPENWRT_SDK="$(SDK)"',)
+	$(if $(SDK),$(JUST) openwrt-sdk '$(SDK)',)
 	@target=$$(sed -n 's/^CONFIG_WANTED_TARGET="\(.*\)"$$/\1/p' $(BUILD_DIR)/.config); \
 	case "$$target" in \
 	    esp-idf) \
