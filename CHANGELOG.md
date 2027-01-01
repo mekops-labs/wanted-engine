@@ -4,6 +4,10 @@ Changelog
 Unreleased
 ----------
 
+### Changed
+
+- The bundled Sheriff is v0.25.0. It reports its own RAM and linear memory.
+
 ### Fixed
 
 - `make build SDK=` selects the OpenWrt SDK: `aarch64`, `mipsel`, or the URL or
