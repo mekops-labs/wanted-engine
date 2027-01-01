@@ -474,7 +474,7 @@ The static memory envelope is set here. Every symbol is prefixed `CONFIG_WANTED_
 |---|---|---|
 | `CONFIG_WANTED_MAX_WAPPS` | 3 | concurrent wapp instances (and, via the log slots, the per-wapp log rings) |
 | `CONFIG_WANTED_WASM_STACK_SIZE` | 8192 | per-instance operand (interpreter) stack |
-| `CONFIG_WANTED_WASM_HEAP_SIZE` | 8192 | per-instance app heap |
+| `CONFIG_WANTED_WASM_HEAP_SIZE` | 0 | per-instance app heap |
 | `CONFIG_WANTED_WASM_MAX_MEMORY_PAGES` | 1 | per-instance linear-memory ceiling, in 64 KiB pages (`0` = uncapped) |
 | `CONFIG_WANTED_MAX_PATH_LEN` | 256 | VFS path buffers |
 
@@ -506,7 +506,7 @@ A launch config that names a driver the build did not compile in fails the launc
 Three engine-controlled regions are passed to WAMR per instance:
 
 - **Operand stack** (`WASM_STACK_SIZE`) — the interpreter's evaluation stack, in host memory, **outside** linear memory. Distinct from the wapp's C aux stack, which lives inside linear memory and is fixed by the wapp's own linker (`wasm-ld -z stack-size`).
-- **App heap** (`WASM_HEAP_SIZE`) — a host-managed heap for `wasm_runtime_module_malloc`, **outside** linear memory. WAMR disables it when the module exports its own `malloc`/`free`, so a WASI wapp (which allocates from its libc heap at the top of linear memory) usually does not use it.
+- **App heap** (`WASM_HEAP_SIZE`) — memory WAMR adds to the **linear memory** of each instance, for a module that imports `malloc` from the host. Off by default: a WASI wapp allocates from its own libc heap. When on, every wapp that does not export `malloc` and `free` takes the whole size, and `/proc/wapps/<name>/memory` counts it.
 - **Linear memory** (`WASM_MAX_MEMORY_PAGES`) — the memory the wapp actually addresses: its data, C aux stack, and libc heap. Enforced two ways: WAMR bounds `memory.grow` to the cap at runtime, and the engine refuses at load any image whose declared *initial* memory exceeds it (otherwise WAMR clamps the cap up to the module's initial, letting a large initial bypass the runtime bound). `0` disables both. The engine reads the initial pages from the image's memory section before the load: WAMR collapses a module containing no `memory.grow` to a single page of the size it uses (`WAMR_BUILD_SHRUNK_MEMORY` is on by default), and a count read after the load would let such a module past any cap.
 
 ### Defconfigs

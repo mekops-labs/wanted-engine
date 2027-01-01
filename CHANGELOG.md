@@ -8,6 +8,8 @@ Unreleased
 
 - `make build SDK=` selects the OpenWrt SDK: `aarch64`, `mipsel`, or the URL or
   directory of another one. Every value but `aarch64` stopped the build.
+- The WASM app heap is off by default and in every configuration. It added up to
+  1 MiB to each wapp, 256 KiB on the RP2350 boards, and nothing used it.
 
 0.44.0 (2026-12-31)
 -------------------

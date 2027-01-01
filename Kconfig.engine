@@ -869,10 +869,11 @@ config WANTED_WASM_STACK_SIZE
 
 config WANTED_WASM_HEAP_SIZE
 	int "WASM app heap per instance (bytes)"
-	default 8192
+	default 0
 	range 0 1048576
 	help
-	  Host-managed allocator outside linear memory. Zero disables it.
+	  Memory WAMR adds to the linear memory of each wapp, for a module that
+	  imports malloc from the host. Zero disables it.
 
 config WANTED_WASM_MAX_MEMORY_PAGES
 	int "Linear-memory cap per wapp (64 KiB pages, 0 = unbounded)"

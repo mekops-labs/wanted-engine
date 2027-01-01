@@ -141,6 +141,11 @@ if echo "$mem" | grep -q 'pages_cur:[[:space:]]*1' && \
 else
     echo "FAIL: looper did not report pages_cur == pages_max == 1"; rc=1
 fi
+if echo "$mem" | grep -q 'linear_cur:[[:space:]]*65536 B'; then
+    echo "PASS: a one-page wapp takes one page"
+else
+    echo "FAIL: looper holds more than the page it declares"; rc=1
+fi
 if [ -n "$free" ] && [ "$free" -gt 0 ] 2>/dev/null; then
     echo "PASS: wasm_pages_free counts free slots ($free pages)"
 else
