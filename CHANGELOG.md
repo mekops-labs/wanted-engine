@@ -1,6 +1,14 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+### Fixed
+
+- On Linux, a write to a socket whose peer has closed fails with `EPIPE`, or
+  `EIO` over TLS. It ended the engine and every wapp.
+
 0.45.0 (2027-01-01)
 -------------------
 

@@ -47,7 +47,7 @@ the same code can mean different things than it would on a native filesystem.
 | `ECONNABORTED` | The connection could not be established or was torn down. | `open` on a socket node whose connect failed. |
 | `EMSGSIZE` | The datagram or framed message exceeds the transport limit. | A UDP/pipe write larger than the buffer. |
 | `EAGAIN` | A non-blocking operation would block. | Reading an empty pipe or socket with no data ready. |
-| `EPIPE` | A write to a pipe whose reader has gone. | Writing a pipe whose `eof` console `in` end ended with its wapp, until a reader opens the pipe again. |
+| `EPIPE` | A write to a pipe whose reader has gone, or to a socket whose peer has closed (`EIO` over TLS). | Writing a pipe whose `eof` console `in` end ended with its wapp, until a reader opens the pipe again. Answering a client that disconnected. |
 | `EINTR` | A blocking call was interrupted. | A wapp `stop` interrupting a blocked `read`/`sleep` so the interpreter can unwind. |
 
 ## Resource limits

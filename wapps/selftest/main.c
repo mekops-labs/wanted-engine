@@ -1402,10 +1402,18 @@ static void listen_check(void) {
     tap_ok(served && n > 0 && strcmp(buf, LISTEN_RES) == 0,
            "listen: closing one connection leaves the other serving");
 
-    if (a2fd >= 0)
-        close(a2fd);
+    /* The first write can still pass, before the peer answers that it is gone. */
     if (c2fd >= 0)
         close(c2fd);
+    int failed = 0;
+    for (int i = 0; i < 20 && a2fd >= 0 && !failed; i++) {
+        failed = write(a2fd, LISTEN_RES, strlen(LISTEN_RES)) < 0;
+        usleep(10000);
+    }
+    tap_ok(failed, "listen: writing to a closed peer fails with an error");
+
+    if (a2fd >= 0)
+        close(a2fd);
     close(lfd);
 }
 

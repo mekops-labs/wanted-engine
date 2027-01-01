@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <platform.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,9 @@
 int main(int argc, char *argv[]) {
     int ret;
     char *cfg;
+
+    /* A write to a closed peer must fail, not end the engine. */
+    signal(SIGPIPE, SIG_IGN);
 
     /* Hand argv to the platform so a reboot request can re-exec this image. */
     PlatformSetProcessArgs(argc, argv);
